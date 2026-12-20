@@ -1,0 +1,107 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1026,6 +1026,13 @@
+ 	 */
+ 	bsd_init_kprintf("calling net_init_run\n");
+ 	net_init_run();
++#if DEVELOPMENT || DEBUG
++	int ethernet = 0;
++	if (PE_parse_boot_argn("ethernet", &ethernet, sizeof(ethernet)) && ethernet == 1) {
++		extern void liuqin_identity_ethernet_start(void);
++		liuqin_identity_ethernet_start();
++	}
++#endif
+ #endif /* NETWORKING */
+ 
+ 	bsd_init_kprintf("calling inittodr\n");
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1606,6 +1606,24 @@
+ void
+ exit(proc_t p, struct exit_args *uap, int *retval)
+ {
++	int diag = 0;
++	if (!strcmp(p->p_comm, "digest-service") && PE_parse_boot_argn("lqdiag", &diag, sizeof(diag)) && diag) {
++		uintptr_t bt[20];
++		struct backtrace_user_info info = BTUINFO_INIT;
++		unsigned count = backtrace_user(bt, 20, NULL, &info);
++		extern uintptr_t liuqin_main_address(void);
++		uintptr_t base = liuqin_main_address();
++		extern unsigned lq_ws_execs;
++		unsigned off[4] = {}, n = 0;
++		for (unsigned i = 0; i < count && n < 4; i++) {
++			if (bt[i] >= base && bt[i] - base < 0x40000) {
++				off[n++] = (unsigned)(bt[i] - base);
++			}
++		}
++		printf("LQ digest pid=%d exit=%d bt=%u err=%d offsets=%x/%x/%x/%x WSexec=%u\n",
++		    proc_getpid(p), uap->rval, count, info.btui_error, off[0], off[1], off[2], off[3],
++		    os_atomic_load(&lq_ws_execs, relaxed));
++	}
+ 	/* exit-trace (BootUiTraceProbe.c, the board's): the user frames of a listed process's exit(), with the cache slide. */
+ 	extern void native_exit_trace(int pid, const char *name, int status) __attribute__((weak_import));
+ 	if (native_exit_trace) {
+@@ -2384,7 +2402,8 @@
+ 	/* exec-log=1 (bring-up, default off): also report every exit with its wait status and exit reason. */
+ 	{
+ 		int exec_log = 0;
+-		if (PE_parse_boot_argn("exec-log", &exec_log, sizeof(exec_log)) && exec_log) {
++		if (PE_parse_boot_argn("exec-log", &exec_log, sizeof(exec_log)) && exec_log &&
++		    (exec_log != 2 || (strcmp(p->p_comm, "digest-service") && strcmp(p->p_comm, "xpcproxy") && exitval))) {
+ 			os_reason_t reason = p->p_exit_reason;
+ 			if (reason != OS_REASON_NULL) {
+ 				char *desc = exit_reason_get_string_desc(reason);
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -2819,7 +2819,11 @@
+ 			PE_parse_boot_argn("exec-log", &value, sizeof(value));
+ 			exec_log = value;
+ 		}
+-		if (exec_log) {
++		extern unsigned lq_ws_execs;
++		if (exec_log == 2 && !strcmp(p->p_comm, "WindowServer")) {
++			os_atomic_inc(&lq_ws_execs, relaxed);
++		}
++		if (exec_log && (exec_log != 2 || (strcmp(p->p_comm, "digest-service") && strcmp(p->p_comm, "xpcproxy")))) {
+ 			printf("exec: pid %d %s\n", proc_getpid(p), p->p_comm);
+ 		}
+ 	}
+--- a/bsd/vm/vm_unix.c
++++ b/bsd/vm/vm_unix.c
+@@ -57,6 +57,7 @@
+ 
+ #include <sys/file_internal.h>
+ #include <sys/param.h>
++#include <pexpert/pexpert.h>
+ #include <sys/systm.h>
+ #include <sys/dir.h>
+ #include <sys/namei.h>
+@@ -827,7 +828,10 @@
+ {
+ 	struct timeval  tv;
+ 
+-	if (shared_region_unnest_logging == 0) {
++	int mode = 0;
++	if (shared_region_unnest_logging == 0 ||
++	    ((!strcmp(current_proc()->p_comm, "digest-service") || !strcmp(current_proc()->p_comm, "xpcproxy")) &&
++	    PE_parse_boot_argn("exec-log", &mode, sizeof(mode)) && mode == 2)) {
+ 		return;
+ 	}
+ 
+--- a/osfmk/kern/task.c
++++ b/osfmk/kern/task.c
+@@ -870,6 +870,14 @@
+ 	task_t task)
+ {
+ 	return task->donates_own_pages;
++}
++
++unsigned lq_ws_execs;
++uintptr_t liuqin_main_address(void);
++uintptr_t
++liuqin_main_address(void)
++{
++	return current_task()->mach_header_vm_address;
+ }
+ 
+ void

@@ -1,0 +1,23 @@
+--- a/scripts/make-macos-data-seed.py
++++ b/scripts/make-macos-data-seed.py
+@@ -350,3 +350,3 @@
+-    if not 3 <= args.gib <= 1024:
+-        parser.error('--gib must be in 3..1024')
++    if args.gib != 2 or not args.auto_login or not args.skip_setup:
++        parser.error('expected a 2 GiB disposable test desktop')
+     owner = os.environ.get('SUDO_UID'), os.environ.get('SUDO_GID')
+@@ -378,3 +378,3 @@
+-            with new_volume(raw, '512m') as mount:
++            with new_volume(raw, '2g') as mount:
+                 subprocess.run(['ditto', scratch, mount], check=True)
+                 remove_volume_logs(mount)
+@@ -386,6 +386,5 @@
+-        base = work / 'base.dbr'
+-        packed_ramdisk.pack(raw, base)
+         candidate = work / 'data.dbr'
+-        subprocess.run([sys.executable, ROOT / 'scripts/seed-data-grow.py', '--gib', str(args.gib), base, candidate],
+-                       check=True)
++        if raw.stat().st_size != 2 * 1024**3:
++            parser.error('unexpected RAM volume size')
++        packed_ramdisk.pack(raw, candidate)
+         if owner[0] and owner[1]:

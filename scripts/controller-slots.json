@@ -1,0 +1,2002 @@
+[
+  {
+    "names": [
+      "__ZN20IOEthernetControllerD1Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetControllerD0Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK8OSObject7releaseEi"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK8OSObject14getRetainCountEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK8OSObject6retainEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK8OSObject7releaseEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK8OSObject9serializeEP11OSSerialize"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK20IOEthernetController12getMetaClassEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15OSMetaClassBase9isEqualToEPKS_"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK8OSObject12taggedRetainEPKv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK8OSObject13taggedReleaseEPKv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK8OSObject13taggedReleaseEPKvi"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService8DispatchE5IORPC"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15OSMetaClassBase25_RESERVEDOSMetaClassBase0Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15OSMetaClassBase25_RESERVEDOSMetaClassBase1Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15OSMetaClassBase25_RESERVEDOSMetaClassBase2Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15OSMetaClassBase8DispatchE5IORPC"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15OSMetaClassBase25_RESERVEDOSMetaClassBase4Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15OSMetaClassBase25_RESERVEDOSMetaClassBase5Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15OSMetaClassBase25_RESERVEDOSMetaClassBase6Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15OSMetaClassBase25_RESERVEDOSMetaClassBase7Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject4initEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController4freeEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject18_RESERVEDOSObject0Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject18_RESERVEDOSObject1Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject18_RESERVEDOSObject2Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject18_RESERVEDOSObject3Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject18_RESERVEDOSObject4Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject18_RESERVEDOSObject5Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject18_RESERVEDOSObject6Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject18_RESERVEDOSObject7Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject18_RESERVEDOSObject8Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject18_RESERVEDOSObject9Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject19_RESERVEDOSObject10Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject19_RESERVEDOSObject11Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject19_RESERVEDOSObject12Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject19_RESERVEDOSObject13Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject19_RESERVEDOSObject14Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN8OSObject19_RESERVEDOSObject15Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry12copyPropertyEPKcPK15IORegistryPlanej"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry12copyPropertyEPK8OSStringPK15IORegistryPlanej"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry12copyPropertyEPK8OSSymbolPK15IORegistryPlanej"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry15copyParentEntryEPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry14copyChildEntryEPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry17runPropertyActionEPFiP8OSObjectPvS2_S2_S2_ES1_S2_S2_S2_S2_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry25_RESERVEDIORegistryEntry0Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry25_RESERVEDIORegistryEntry1Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry25_RESERVEDIORegistryEntry2Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry25_RESERVEDIORegistryEntry3Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry25_RESERVEDIORegistryEntry4Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry25_RESERVEDIORegistryEntry5Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry25_RESERVEDIORegistryEntry6Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry25_RESERVEDIORegistryEntry7Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry25_RESERVEDIORegistryEntry8Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry25_RESERVEDIORegistryEntry9Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry10Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry11Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry12Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry13Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry14Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry15Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry16Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry17Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry18Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry19Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry20Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry21Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry22Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry23Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry24Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry25Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry26Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry27Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry28Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry29Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry30Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry26_RESERVEDIORegistryEntry31Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController4initEP12OSDictionary"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry16setPropertyTableEP12OSDictionary"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry11setPropertyEPK8OSSymbolP8OSObject"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry11setPropertyEPK8OSStringP8OSObject"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry11setPropertyEPKcP8OSObject"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry11setPropertyEPKcS1_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry11setPropertyEPKcb"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry11setPropertyEPKcyj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry11setPropertyEPKcPvj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry14removePropertyEPK8OSSymbol"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry14removePropertyEPK8OSString"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry14removePropertyEPKc"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry11getPropertyEPK8OSSymbol"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry11getPropertyEPK8OSString"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry11getPropertyEPKc"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry11getPropertyEPK8OSSymbolPK15IORegistryPlanej"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry11getPropertyEPK8OSStringPK15IORegistryPlanej"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry11getPropertyEPKcPK15IORegistryPlanej"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry12copyPropertyEPK8OSSymbol"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry12copyPropertyEPK8OSString"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry12copyPropertyEPKc"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry24dictionaryWithPropertiesEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK9IOService19serializePropertiesEP11OSSerialize"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry13setPropertiesEP8OSObject"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry17getParentIteratorEPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry14applyToParentsEPFvPS_PvES1_PK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry14getParentEntryEPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry16getChildIteratorEPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry15applyToChildrenEPFvPS_PvES1_PK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry13getChildEntryEPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry7isChildEPS_PK15IORegistryPlaneb"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry8isParentEPS_PK15IORegistryPlaneb"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry7inPlaneEPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry8getDepthEPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry14attachToParentEPS_PK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry16detachFromParentEPS_PK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry13attachToChildEPS_PK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry15detachFromChildEPS_PK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry11detachAboveEPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry9detachAllEPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry7getNameEPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry8copyNameEPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry12compareNamesEP8OSObjectPP8OSString"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry11compareNameEP8OSStringPS1_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry7setNameEPK8OSSymbolPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry7setNameEPKcPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry11getLocationEPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry12copyLocationEPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry11setLocationEPK8OSSymbolPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry11setLocationEPKcPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry7getPathEPcPiPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK15IORegistryEntry16getPathComponentEPcPiPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZN15IORegistryEntry13childFromPathEPKcPK15IORegistryPlanePcPi"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService4initEP15IORegistryEntryPK15IORegistryPlane"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService16requestTerminateEPS_j"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService13willTerminateEPS_j"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService12didTerminateEPS_jPb"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService15nextIdleTimeoutEyyj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController18systemWillShutdownEj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService22copyClientWithCategoryEPK8OSSymbol"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService15configureReportEP19IOReportChannelListjPvS2_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService12updateReportEP19IOReportChannelListjPvS2_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService19_RESERVEDIOService0Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService19_RESERVEDIOService1Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService19_RESERVEDIOService2Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService19_RESERVEDIOService3Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService19_RESERVEDIOService4Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService19_RESERVEDIOService5Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService19_RESERVEDIOService6Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService19_RESERVEDIOService7Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService19_RESERVEDIOService8Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService19_RESERVEDIOService9Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService10Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService11Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService12Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService13Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService14Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService15Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService16Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService17Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService18Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService19Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService20Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService21Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService22Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService23Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService24Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService25Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService26Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService27Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService28Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService29Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService30Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService31Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService32Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService33Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService34Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService35Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService36Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService37Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService38Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService39Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService40Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService41Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService42Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService43Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService44Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService45Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService46Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20_RESERVEDIOService47Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK9IOService8getStateEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService15registerServiceEj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService5probeEPS_Pi"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController5startEP9IOService"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController4stopEP9IOService"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService4openEPS_jPv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService5closeEPS_j"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK9IOService6isOpenEPKS_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController10handleOpenEP9IOServicejPv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController11handleCloseEP9IOServicej"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK19IONetworkController12handleIsOpenEPK9IOService"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService9terminateEj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService8finalizeEj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService18lockForArbitrationEb"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20unlockForArbitrationEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService15terminateClientEPS_j"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService12getBusyStateEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService10adjustBusyEi"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService18matchPropertyTableEP12OSDictionaryPi"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService18matchPropertyTableEP12OSDictionary"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService13matchLocationEPS_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService17addNeededResourceEPKc"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService15comparePropertyEP12OSDictionaryPKc"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService15comparePropertyEP12OSDictionaryPK8OSString"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService17comparePropertiesEP12OSDictionaryP12OSCollection"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService6attachEPS_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService6detachEPS_"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK9IOService11getProviderEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK9IOService11getWorkLoopEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK9IOService19getProviderIteratorEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK9IOService23getOpenProviderIteratorEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK9IOService9getClientEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK9IOService17getClientIteratorEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK9IOService21getOpenClientIteratorEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20callPlatformFunctionEPK8OSSymbolbPvS3_S3_S3_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20callPlatformFunctionEPKcbPvS2_S2_S2_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService12getResourcesEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService20getDeviceMemoryCountEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService24getDeviceMemoryWithIndexEj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService24mapDeviceMemoryWithIndexEjj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService15getDeviceMemoryEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService15setDeviceMemoryEP7OSArray"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService17registerInterruptEiP8OSObjectPFvS1_PvPS_iES2_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService19unregisterInterruptEi"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService16getInterruptTypeEiPi"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService15enableInterruptEi"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService16disableInterruptEi"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService14causeInterruptEi"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService12requestProbeEj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController7messageEjP9IOServicePv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService13messageClientEjP8OSObjectPvm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService14messageClientsEjPvm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService16registerInterestEPK8OSSymbolPFiPvS3_jPS_S3_mES3_S3_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService16applyToProvidersEPFvPS_PvES1_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService14applyToClientsEPFvPS_PvES1_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService17applyToInterestedEPK8OSSymbolPFvP8OSObjectPvES5_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService23acknowledgeNotificationEPvj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService13newUserClientEP4taskPvjP12OSDictionaryPP12IOUserClient"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService13newUserClientEP4taskPvjPP12IOUserClient"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService16stringFromReturnEi"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService15errnoFromReturnEi"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService6PMinitEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService6PMstopEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService10joinPMtreeEPS_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService19registerPowerDriverEPS_P14IOPMPowerStatem"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService23requestPowerDomainStateEmP17IOPowerConnectionm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService14activityTickleEmm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController17setAggressivenessEmm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService17getAggressivenessEmPm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService13addPowerChildEPS_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService16removePowerChildEP17IOPowerConnection"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService18setIdleTimerPeriodEm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService13setPowerStateEmPS_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService27maxCapabilityForDomainStateEm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService31initialPowerStateForDomainStateEm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService24powerStateForDomainStateEm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService22powerStateWillChangeToEmmPS_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService21powerStateDidChangeToEmmPS_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService13askChangeDownEm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService14tellChangeDownEm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService16tellNoChangeDownEm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService12tellChangeUpEm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService16allowPowerChangeEm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService17cancelPowerChangeEm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN9IOService15powerChangeDoneEm"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController14executeCommandEP8OSObjectPFiPvS2_S2_S2_S2_ES2_S2_S2_S2_S2_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController12outputPacketEP6__mbufPv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK19IONetworkController11getFeaturesEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK19IONetworkController15newVendorStringEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK19IONetworkController14newModelStringEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK19IONetworkController17newRevisionStringEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK19IONetworkController17getSelectedMediumEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK19IONetworkController19getMediumDictionaryEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK19IONetworkController20copyMediumDictionaryEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK19IONetworkController16getOutputHandlerEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController8doEnableEP9IOService"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController9doDisableEP9IOService"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK19IONetworkController14getCommandGateEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController18getHardwareAddressEPvPj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController18setHardwareAddressEPKvj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController6enableEP9IOService"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController7disableEP9IOService"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController16setMaxPacketSizeEj"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK20IOEthernetController16getMaxPacketSizeEPj"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK20IOEthernetController16getMinPacketSizeEPj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController12selectMediumEPK15IONetworkMedium"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController20selectMediumWithNameEPK8OSSymbol"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK20IOEthernetController16getPacketFiltersEPK8OSSymbolPj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController18enablePacketFilterEPK8OSSymboljjj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController19disablePacketFilterEPK8OSSymboljjj"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK19IONetworkController14getOutputQueueEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK19IONetworkController26getPacketBufferConstraintsEP25IOPacketBufferConstraints"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController14allocatePacketEj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController10copyPacketEP6__mbufj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController13replacePacketEPP6__mbufj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController19replaceOrCopyPacketEPP6__mbufjPb"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController10freePacketEP6__mbufj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController18releaseFreePacketsEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController18getChecksumSupportEPjjb"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController17setChecksumResultEP6__mbufjjjjj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController17getChecksumDemandEP6__mbufjPjPvS3_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController23publishMediumDictionaryEPK12OSDictionary"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController17setSelectedMediumEPK15IONetworkMedium"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController13setLinkStatusEjPK15IONetworkMediumyP6OSData"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController23registerWithPolicyMakerEP9IOService"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController14createWorkLoopEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController7prepareEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController17publishPropertiesEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK19IONetworkController16getCommandClientEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController6enableEP18IONetworkInterface"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController7disableEP18IONetworkInterface"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController15attachInterfaceEPP18IONetworkInterfaceb"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController15detachInterfaceEP18IONetworkInterfaceb"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController15createInterfaceEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController18configureInterfaceEP18IONetworkInterface"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController17createOutputQueueEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController6enableEP16IOKernelDebugger"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController7disableEP16IOKernelDebugger"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController20attachDebuggerClientEPP16IOKernelDebugger"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController20detachDebuggerClientEP16IOKernelDebugger"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController13receivePacketEPvPjj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController10sendPacketEPvj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController21getDebuggerLinkStatusEv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController15setDebuggerModeEb"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController11outputStartEP18IONetworkInterfacej"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController27setInputPacketPollingEnableEP18IONetworkInterfaceb"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController16pollInputPacketsEP18IONetworkInterfacejP11IOMbufQueuePv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController28networkInterfaceNotificationEP18IONetworkInterfacejPv"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController20allocatePacketNoWaitEj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController18setHardwareAssistsEjj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController29_RESERVEDIONetworkController8Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController29_RESERVEDIONetworkController9Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController10Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController11Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController12Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController13Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController14Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController15Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController16Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController17Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController18Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController19Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController20Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController21Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController22Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController23Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController24Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController25Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController26Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController27Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController28Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController29Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController30Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN19IONetworkController30_RESERVEDIONetworkController31Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZNK20IOEthernetController16getPacketFiltersEPj"
+    ]
+  },
+  {
+    "names": [
+      "___cxa_pure_virtual"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController18setHardwareAddressEPK17IOEthernetAddress"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController16setMulticastModeEb"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController16setMulticastListEP17IOEthernetAddressj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController18setPromiscuousModeEb"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController20setWakeOnMagicPacketEb"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController16getVlanTagDemandEP6__mbufPj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController10setVlanTagEP6__mbufj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController21setAVBControllerStateE28IOEthernetControllerAVBState"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController23transmitRealtimePacketsEjPPNS_19IOEthernetAVBPacketEjbPj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController20cleanupTransmitQueueEj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController29setRealtimeReceiveQueueFilterEjPNS_33IOEthernetAVBIngressFilterElementEj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController29getRealtimeReceiveQueueFilterEjPNS_33IOEthernetAVBIngressFilterElementEPj"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController36setRealtimeReceiveQueuePacketHandlerEjPFvPvPNS_19IOEthernetAVBPacketEES0_"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController36setRealtimeReceiveDestinationMACListEjP17IOEthernetAddressi"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController22transmitTimeSyncPacketEPNS_19IOEthernetAVBPacketEy"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController10Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController11Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController12Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController13Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController14Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController15Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController16Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController17Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController18Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController19Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController20Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController21Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController22Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController23Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController24Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController25Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController26Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController27Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController28Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController29Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController30Ev"
+    ]
+  },
+  {
+    "names": [
+      "__ZN20IOEthernetController31_RESERVEDIOEthernetController31Ev"
+    ]
+  }
+]

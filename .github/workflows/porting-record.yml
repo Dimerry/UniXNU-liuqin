@@ -1,35 +1,27 @@
 name: Porting record
 
 on:
-  workflow_call:
+  push:
+  pull_request:
 
 permissions:
   contents: read
 
 jobs:
-  validate:
-    name: Porting record
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           path: device
-          fetch-depth: 0
       - uses: actions/checkout@v4
         with:
           repository: UniXNU/UniXNU
-          ref: main
-          path: tools
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Validate structure and changed areas
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          path: UniXNU
+      - name: Validate porting.toml
+        run: python3 UniXNU/scripts/porting-record.py check --device device
+      - name: Check read-only amplifier identification
+        working-directory: device
         run: |
-          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]] ||
-             ! git -C device cat-file -e "${BASE}^{commit}" 2>/dev/null; then
-            BASE="refs/remotes/origin/$DEFAULT_BRANCH"
-          fi
-          python3 tools/scripts/porting-record.py check --device device --base "$BASE"
+          cc -std=c11 -Wall -Wextra -Werror package/tests/cs35_identify.c package/LiuqinCs35l41.c -o "$RUNNER_TEMP/cs35-identify"
+          "$RUNNER_TEMP/cs35-identify"

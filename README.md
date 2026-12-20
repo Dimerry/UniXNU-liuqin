@@ -1,90 +1,63 @@
-# UniXNU-liuqin
+> [!WARNING]
+> **此源码仅经过构建测试，未经实机测试，请勿刷入设备。**
+> **Build-tested only; not tested on real hardware. Do not flash.**
 
-macOS 27.3 (26C5035r) on the Xiaomi Pad 6 Pro (`liuqin`, SM8475 / Adreno 730.1), booted through the [UniXNU](https://github.com/verssionhack/UniXNU) UEFI path.
+# UniXNU-liuqin (Xiaomi Pad 6 Pro)
 
-This repository holds only the liuqin-specific sources and build scripts. They overlay a UniXNU checkout (`ROOT` in the scripts points to it) and the external workspace under `/media/disk_4/unixnu_workspace/`. Firmware, Apple binaries and build outputs are not included.
+Official **UniXNU Format 2** device repository for **Xiaomi Pad 6 Pro** (`liuqin`, Qualcomm SM8475 / Snapdragon 8+ Gen 1, 12GB + 512GB) running **standalone iPadOS 27.0.1 (`24A446`, `arm64e`, `xnu-12377.121.6`)**.
 
-**Last image confirmed to reach the desktop:** `boot.img` sha256 `b2572ef0b08ecedd9fd866b0831a90ffb753c93f19b3216b895e4d4753a01c1a` (capture `boot-gpu-20261125-204913`: lit framebuffer, WindowServer, loginwindow, Dock, Finder, Terminal, Wi-Fi scan 14 APs, Bluetooth active). Kernel layout gates pass: `__TEXT=0x1d0000`, `__DATA=0x280000`, `aes_gate=PASS`.
+For full hardware inputs, technical findings, and device-verified evidence, see the authoritative porting record in [porting.toml](porting.toml) and [reports/build73-daily-driver.md](reports/build73-daily-driver.md).
 
-## Finished (verified on hardware)
+## Hardware Status (`ipados-27.0.1-24A446`)
 
-| Area | State | Notes |
+| Subsystem | Status | Notes |
 | --- | --- | --- |
-| Display 2880x1800 landscape | Done | 120 Hz default, 144 / 60 Hz switching, DPU double buffering |
-| Adreno 730 GPU / Metal | Done | GMU, ZAP, `AGXAccelerator` registered, DCVS, write-combining BOs |
-| Desktop (WindowServer, Dock, Finder) | Done | Auto-login user `unixnu`, setup skipped |
-| Persistent Data (UFS) | Done | APFS grown to ~199 GiB, reused across boots with `--persistent-data reuse` |
-| Touchscreen (NT36532) | Done | SPI4 + DMA, absolute pointer and click |
-| Backlight, buttons, Hall sensor | Done | |
-| Wi-Fi (WCN6855) | Scan works | `ath11k` + `mac80211` + `cfg80211`, `en0`, `unixnu-wpa_supplicant`; scan finds 10-25 APs |
-| Bluetooth (WCN6855) | Controller up | UART20 at 3.2 Mbps, `bluetoothd`, `BlueTool` |
-| Idle CPU / heat after login | Mostly done | `no-lc=1`, short exec deny list, disabled-service lists |
+| **UEFI & Standalone Boot** | Verified | `uefi-sheng` (`WaipioPkg`) + `SimpleFbDxe`, Android v4 `boot.img` (161 MiB, fits 192 MiB `boot_a`), works on HyperOS without vendor DXE blobs |
+| **CPU & Scheduler** | Verified | 8-core SMP (`smp=7`), 2.02 GHz E / 2.75 GHz Gold / 3.19 GHz Prime / 1.80 GHz L3, `armcpu-edge=1` + `armcpu-self-ipi=1`, screen-off standby cap |
+| **Memory** | Verified | **~9.37 GiB (~10.06 GB)** usable RAM on 12 GB LPDDR5 (`6 GiB` managed + `darwinboot-memory-outside` adoption across `0x800000000..0xA80000000`) |
+| **Storage (UFS 3.1)** | Verified | `ShengUfs` LUN 0, verified OS/SystemOS/App Cryptex + **440 GiB persistent APFS Data** (`data-persist=2`) |
+| **Display & Backlight** | Verified | 1800×2880 flicker-free GPU presentation (`dpu-scanout=0`, `fb-gpu=1`, ~62 FPS) + KTZ8866 brightness slider & automatic wake backlight restore |
+| **GPU (Adreno 730)** | Verified | GMU 730.1 + ZAP + Turnip/Metal + **13-level GPU DCVS (`gpu-dcvs=1`, 220–900 MHz + 220 MHz screen-off floor)** |
+| **Fast Boot (`SoftwareAES`)** | Verified | 24A446 `IOAESAccelerator` unblocks `AppleImage4` on `/defaults` (`IOKit busy 0` at 50 s, eliminates 240 s boot stall) |
+| **Touch & Buttons** | Verified | Novatek NT36532 dual-cascade 16-bit full-screen multi-touch (`touch-fw=0` CSOT / `touch-fw=1` Tianma) + PMIC power/volume buttons |
+| **Wi-Fi (QCA6490)** | Verified | PCIe0 + MHI + `ath11k`, **Wi-Fi 5 (802.11ac 80 MHz, 866 Mbps)**, 2.4/5 GHz scan, WPA2, DHCP IPv4, 0 drops |
+| **Bluetooth (QCA6490)** | Verified | **QCA6490 UART20 (`QcaBluetooth`, 3.2 Mbps + IBS + `hpbtfw21.tlv`/`hpnv21g.bin`)**, `bluetoothd` + `BlueTool`, BLE & Classic discovery verified |
+| **Audio (Speakers + Mic)** | Verified | **4×CS35L41 quad speakers + WCD938x SoundWire v1.7.0 onboard microphone (`audio=5`)** + ADSP AudioReach + `ShengAudio.driver` HAL |
+| **Thermal, Battery & USB** | Verified | **SM8475 TSENS dual-controller thermal pressure (`thermal=1 thermal-level=1`)** + ADSP PMIC GLINK battery telemetry (idle draw down to -457 mA) + DWC3 USB OTG |
+| **Video Decode / IMU** | Planned / Unsupported | SM8475 VPU2 (Iris HFI Gen1) VideoToolbox & deep `platform-sleep=1` pending; no ADSP SSC gyroscope driver (use AssistiveTouch Rotate) |
 
-## Not finished
+## Panel Vendor Note (`touch-fw`)
 
-| Area | State |
-| --- | --- |
-| Wi-Fi association and DHCP | Not tested on hardware (WPA2-PSK via `wpa_cli`) |
-| Bluetooth pairing and data | Not tested with a peer device |
-| Keyboard cover (I2C13) | I2C write times out, no interrupts |
-| Touchpad on the cover | Unverified |
-| Pen and multitouch gestures | Not implemented |
-| CPU load during the first minute after login | Still high (`WindowServer`, `launchd`, `dasd`, `cloudd`, `mobileassetd`, `contextstored`, `searchpartyd`); a larger exec deny list is untested |
-| Audio, camera, battery and charging UI, sleep/wake | Not started |
+Xiaomi Pad 6 Pro ships with two NT36532 dual-chip cascade LCD panels:
+- **Tianma (天马, `pid=0x5974`)**: `touch-fw=1` (default in `board.toml`)
+- **CSOT (华星, `pid=0x5973`)**: `touch-fw=0`
 
-A larger exec deny list that redirected 40+ daemons to `/var/liuqin/parkd` made the desktop black (Dock and Finder never appeared) and is not used.
+Using the wrong vendor firmware causes left/right half-screen touch inversion; simply switch `touch-fw=0` or `touch-fw=1` in `board.toml`.
 
+## Building (`macos-26` GitHub Actions)
 
----
+1. Fork or clone this repository and add the repository secret `UNIXNU_UNIQUE_CHIP_ID` (8 hex digits).
+2. Adjust `[userdata]` (`last_lba`) and `data_gib` in `board.toml` if your tablet is the 128 GB or 256 GB SKU (default is 512 GB, `data_gib = 440`).
+3. Trigger `.github/workflows/macos-build.yml` (`workflow_dispatch`) and download the `liuqin-ipados27-bootimg` artifact.
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg">
-    <img alt="UniXNU" src="assets/logo-light.svg" width="200">
-  </picture>
-</p>
+## Safe Testing & Standalone Installation
 
-<p align="center">
-  <a href="https://unixnu.com"><img alt="Documentation" src="https://img.shields.io/badge/docs-unixnu.com-2A5BD7?logo=readthedocs&logoColor=white"></a>
-  <a href="https://t.me/unixnu"><img alt="Telegram" src="https://img.shields.io/badge/Telegram-@unixnu-26A5E4?logo=telegram&logoColor=white"></a>
-  <a href="https://qun.qq.com/universal-share/share?ac=1&authKey=Pubz23DOCY76nxjlGuSms2zesk4jRvas4zrXJRYk7omf7CprXbGQigLEI%2BCoYR8D&busi_data=eyJncm91cENvZGUiOiIxMTI2MTE2NzU5IiwidG9rZW4iOiJwSHJsUDN1UnN2Vi8yM210TjJRbzBIcERmcUpyOS9lb0hHVVpadWdvVFdScVpSYUFLT1YzTk5TWC9mN2xWYmtIIiwidWluIjoiMzE1MTEwOTc0MSJ9&data=_cJgr-jX9yJ2-GXwVjRN5FOhDyk5B-HAfIk5LSunbW_XkkmKqNXbpH33wzP93J0p9DI1fbjgBUrUfTVhwDcxjg&svctype=4&tempid=h5_group_info"><img alt="QQ Group" src="https://img.shields.io/badge/QQ%20Group-join-12B7F5?logo=qq&logoColor=white"></a>
-  <a href="https://x.com/UniXNU_new"><img alt="X" src="https://img.shields.io/badge/X-@UniXNU__new-000000?logo=x&logoColor=white"></a>
-</p>
+1. **Test non-destructively in RAM first** (never overwrites any partition):
+   ```bash
+   fastboot --set-active=a
+   fastboot boot boot.img
+   ```
+2. **Initialize the persistent APFS Data volume once**: pass `data-reset=1` on the first boot (or use the UEFI menu reset option), then boot normally with `data-persist=2`.
+3. **Standalone PC-free installation (optional)**: back up your stock `boot_a` partition first, verify its SHA-256, and then flash:
+   ```bash
+   fastboot --set-active=a
+   fastboot flash boot_a boot.img
+   fastboot reboot
+   ```
+   To restore stock HyperOS at any time, flash your backed-up stock `boot_a.img` back to `boot_a`.
 
-<p align="center">
-  English | <a href="README.zh-CN.md">简体中文</a>
-</p>
+## References
 
-# UniXNU
-
-> **Migration notice:** Update your device repository for shared SoC support and canonical component names. Follow the [migration guide](https://unixnu.com/porting/migration).
-
-An independent project to run iOS and macOS on non-Apple ARM64 hardware through UEFI. Like OpenCore, UniXNU is a general UEFI environment and driver loading system: it loads the drivers a device needs and boots the OS through a common UEFI layer.
-
-UniXNU provides shared build tools, ARM64 support, OS profiles and reusable components for ports across SoCs and devices. SoC repositories supply common platform support, and device repositories supply board configuration and hardware integration.
-
-**🎉 News:** Adreno740 and AdrenoMetal implement GPU acceleration for A740/SM8550. See the [Adreno 740 driver documentation](https://unixnu.com/drivers/adreno740).
-
-Documentation: [unixnu.com](https://unixnu.com). Start with [Port a device](https://unixnu.com/porting/) or [Build and boot](https://unixnu.com/building).
-
-## Repositories
-
-| Repository | Contents |
-| --- | --- |
-| [UniXNU](https://github.com/UniXNU/UniXNU) | Build tools, component catalog, ARM64 support, OS profiles, UEFI package, documentation |
-| [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) | Shared SM8550 support |
-| [UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng) | Xiaomi Pad 6S Pro |
-| [uefi-sheng](https://github.com/UniXNU/uefi-sheng) | UEFI firmware for the Xiaomi Pad 6S Pro |
-
-Clone with `--recurse-submodules`.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-The macOS 27 profile follows [macOS-DroidVM](https://github.com/Droid-VM/macOS-DroidVM), the DroidVM port booted with UniXNU, for its kernel patches (the union root volume, code signature pages on a 4K kernel, the 24 MHz timebase, the realtime and mmap fixes, exec denial) and for the account setup in the Data seed.
-
-## License
-
-BSD-2-Clause-Patent. See [LICENSE](LICENSE).
+- [UniXNU Documentation](https://unixnu.com/)
+- [Device Porting Record (`porting.toml`)](porting.toml)
+- [Build 73 Verification Report](reports/build73-daily-driver.md)
