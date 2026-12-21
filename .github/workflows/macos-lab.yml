@@ -1,0 +1,206 @@
+name: liuqin macOS 27.3 build
+
+on:
+  workflow_dispatch:
+    inputs:
+      core_ref:
+        description: UniXNU core branch or commit (empty matches this branch if present, else main)
+        type: string
+        default: ""
+      page_size:
+        description: CPU page size (16k = 16 KiB CPU + 4 KiB GPU hybrid default; 4k optional)
+        type: choice
+        options: ["16k", "4k"]
+        default: "16k"
+      root_storage:
+        description: Build the userdata root image (outputs stay on the runner; no image artifacts)
+        type: boolean
+        default: true
+      unique_chip_id:
+        description: Optional synthetic 8-hex-digit platform seed (default 00000001; never a physical device ID)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: liuqin-macos-build-${{ github.ref }}-${{ inputs.page_size }}
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+  UNIXNU_IPSW_JOBS: 16
+  GITHUB_TOKEN: ${{ github.token }}
+  UNIXNU_DEVICE: ${{ github.workspace }}/device
+  UNIXNU_UEFI: ${{ github.workspace }}/uefi-sheng
+  UNIXNU_IPSW_BUILD: 26C5035r
+  UNIXNU_XNU_TARGET: macosx
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 360
+    steps:
+      - name: Resolve build target
+        id: refs
+        env:
+          INPUT_CORE_REF: ${{ inputs.core_ref }}
+        run: |
+          resolve_ref() {
+            local repo="$1" override="$2"
+            if [ -n "$override" ]; then echo "$override"; return; fi
+            if [ -n "$GITHUB_REF_NAME" ] && git ls-remote --exit-code --heads "https://github.com/$repo.git" "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+              echo "$GITHUB_REF_NAME"
+            else
+              echo "main"
+            fi
+          }
+          CORE_REF=$(resolve_ref "UniXNU/UniXNU" "$INPUT_CORE_REF")
+          CFG_DIR=$([ "${{ inputs.page_size }}" = "4k" ] && echo "liuqin_macos_4k" || echo "liuqin_macos")
+          {
+            echo "core_ref=$CORE_REF"
+            echo "cfg_dir=$CFG_DIR"
+            echo "work_dir=UniXNU/out/liuqin/macos-27.3-26C5035r/$CFG_DIR"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check out device sources
+        uses: actions/checkout@v4
+        with:
+          path: device
+          persist-credentials: false
+
+      - name: Check out UniXNU core
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ steps.refs.outputs.core_ref }}
+          path: UniXNU
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Apply device-side UniXNU patches
+        working-directory: UniXNU
+        run: |
+          shopt -s nullglob
+          for patch in ../device/patches/unixnu/*.patch; do
+            echo "Applying $(basename "$patch")"
+            git apply "$patch"
+          done
+
+      - name: Check out uefi-sheng
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/uefi-sheng
+          ref: f8cd5789f33614fabee0901fbb512b050efbaa58
+          path: uefi-sheng
+          submodules: false
+          persist-credentials: false
+
+      - name: Initialize uefi-sheng submodules
+        working-directory: uefi-sheng
+        run: |
+          git submodule update --init --depth 1 -- \
+            Common/Mu Common/Mu_OEM_Sample Mu_Basecore Silicium-ACPI \
+            Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Select Xcode
+        run: |
+          XCODE_DEV=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            XCODE_DEV="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            LATEST_26=$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$LATEST_26" ] && [ -d "$LATEST_26/Contents/Developer" ]; then
+              XCODE_DEV="$LATEST_26/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              XCODE_DEV="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+          [ -n "$XCODE_DEV" ] || { echo "No usable Xcode installation found" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
+
+      - name: Install host tools
+        run: |
+          brew install openssl@3 llvm lld mtools dtc nasm glslang shaderc spirv-tools \
+            blacktop/tap/ipsw unifdef zstd cmake ninja pkgconf rustup bison
+          LLVM_PREFIX=$(brew --prefix llvm)
+          LLD_PREFIX=$(brew --prefix lld)
+          BISON_PREFIX=$(brew --prefix bison)
+          TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
+          mkdir -p "$TOOLCHAIN_DIR"
+          for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
+          done
+          ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
+          {
+            echo "CLANG_BIN=$TOOLCHAIN_DIR/"
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            echo "$BISON_PREFIX/bin" >> "$GITHUB_PATH"
+          } >> "$GITHUB_ENV"
+          rustup toolchain install 1.98.0 --profile minimal --component rust-src
+          rustup run 1.98.0 rustc --version
+
+      - name: Prepare installation
+        working-directory: UniXNU
+        env:
+          UNIXNU_PAGE_SIZE: ${{ inputs.page_size == '4k' && '4096' || '16384' }}
+        run: |
+          python3 ../device/scripts/prepare-macos-install.py --page-size "${{ inputs.page_size }}"
+
+      - name: Build images
+        working-directory: device
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ inputs.unique_chip_id || '00000001' }}
+          UNIXNU_PAGE_SIZE: ${{ inputs.page_size == '4k' && '4096' || '16384' }}
+        run: |
+          chmod +x scripts/package.sh
+          scripts/package.sh --os macos --page-size "${{ inputs.page_size }}" \
+            --gpu-backend m2v --uefi ../uefi-sheng
+
+      - name: Build root storage
+        if: inputs.root_storage
+        working-directory: UniXNU
+        env:
+          UNIXNU_PAGE_SIZE: ${{ inputs.page_size == '4k' && '4096' || '16384' }}
+        run: |
+          python3 ../device/scripts/build-userdata-macos.py --page-size "${{ inputs.page_size }}"
+
+      - name: Stage build reports (no images)
+        if: always()
+        run: |
+          mkdir -p artifacts
+          WORK="${{ steps.refs.outputs.work_dir }}"
+          for f in boot/boot.json kernel/kernel.json payload/payload.json package.manifest.json userdata/userdata-root.json runtime/inputs.json; do
+            [ -f "$WORK/$f" ] && cp "$WORK/$f" "artifacts/$(echo "$f" | tr '/' '-')" || true
+          done
+          tar -C "$WORK" -cf artifacts/build-reports.tar logs 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: liuqin-macos-${{ inputs.page_size }}-reports
+          path: artifacts/
+          retention-days: 3
+          if-no-files-found: warn
+
+      - name: Print failure logs inline
+        if: failure()
+        working-directory: UniXNU
+        run: |
+          for f in $(find out/liuqin -name '*.log' -type f | sort); do
+            if grep -qE "Undefined symbols|error:|failed|regression" "$f" 2>/dev/null; then
+              echo "=== $f (tail) ==="
+              tail -n 35 "$f"
+            fi
+          done

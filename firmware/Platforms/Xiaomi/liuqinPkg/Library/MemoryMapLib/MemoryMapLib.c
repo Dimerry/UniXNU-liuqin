@@ -48,12 +48,11 @@ gMemoryDescriptor[] = {
   {"DXE Heap",            0xF8100000,  0x07B00000,  AddMem,    SYS_MEM,      SYS_MEM_CAP,       Conv,       WRITE_BACK_XN},
 
   // High DRAM Regions (8GB Xiaomi Pad 6 Pro: 0x800000000..0x980000000 = 6.00 GiB, from this device's
-  // abl.dts memory node and ABL grants; the 12GB map's 0x830000000 HYP hole and 0x8E8000000 window do
-  // not exist here):
-  //   free 0x800000000..0x83AF00000 (943 MiB) and 0x83B500000..0x83D300000 (30 MiB) are adopted through
-  //   darwinboot-memory-outside. The managed window (owned_memory_size 0x13FE00000 = 5 GiB - 2 MiB) is
-  //   placed by DarwinWindowStart at 0x840004000 inside 0x840000000..0x97FF00000; the 1 MiB top
-  //   (0x97FF00000) stays reserved.
+  // abl.dts memory node and ABL grants):
+  //   free 0x800000000..0x83AF00000 (943 MiB), 0x83B500000..0x83D300000 (30 MiB) and the balance of
+  //   0x840000000..0x97FF00000 are reported through darwinboot-memory-outside. board.toml selects the
+  //   4 GiB managed window (owned_memory_size = 0x100000000), placed by DarwinWindowStart inside
+  //   0x840000000..0x97FF00000 with firmware headroom; the 1 MiB top (0x97FF00000) stays reserved.
   {"DRAM High Low",       0x800000000, 0x3AF00000,  AddMem,    SYS_MEM,      SYS_MEM_CAP,       Conv,       WRITE_BACK_XN},
   {"DRAM Gap A",          0x83AF00000, 0x00600000,  AddMem,    SYS_MEM,      SYS_MEM_CAP,       Reserv,     WRITE_BACK_XN},
   {"DRAM High Low2",      0x83B500000, 0x01E00000,  AddMem,    SYS_MEM,      SYS_MEM_CAP,       Conv,       WRITE_BACK_XN},

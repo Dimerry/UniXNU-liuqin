@@ -1,3 +1,5 @@
 # Local overrides (copy to local.toml; never commit local.toml).
-[sources.sm8475]
-local = "../UniXNU-sm8475-common"
+# The SM8475 SoC source is vendored in this repository (feeds.toml: soc/sm8475).
+# Add local source or toolchain overrides below when needed, for example:
+# [sources.sm8475]
+# local = "soc/sm8475"

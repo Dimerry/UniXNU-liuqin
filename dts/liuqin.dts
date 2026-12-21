@@ -8,7 +8,7 @@
 //   - Panel: 1800x2880 dual-DSI DSC video mode LCD (CSOT m81_42_02_0b / Tianma m81_36_02_0a)
 //   - ABL cont_splash framebuffer: 0xb8000000 + 0x2b00000 (45 MiB)
 //   - ramoops: 0xa7000000 + 0x400000 (4 MiB)
-//   - UFS: 0x1d84000 (HC), 0x1d80000 (QMP v6 PHY), 512GB LUN0 userdata 0x2A1600..0x76753FA
+//   - UFS: 0x1d84000 (HC), 0x1d80000 (QMP v6 PHY), 8GB+128GB LUN0 userdata 0x2A1600..0x1D15CDA
 
 /dts-v1/;
 /include/ "sm8475.dtsi"
@@ -46,8 +46,8 @@
         status = "okay";
     };
 
-    // Nominal handoff window matching sheng/cupid; DarwinBoot selects the
-    // owned window from the UEFI memory map (12 GiB high bank >= 0x840000000).
+    // Nominal 2 GiB handoff range; DarwinBoot selects the real owned window
+    // from the UEFI 8 GB high-bank memory map (0x800000000..0x980000000).
     memory@80000000 {
         device_type = "memory";
         reg = <0x0 0x80000000 0x0 0x80000000>;
@@ -91,3 +91,6 @@
 
 &ufs { status = "okay"; };
 &ufsphy { status = "okay"; };
+&gpu { status = "okay"; };
+&gmu { status = "okay"; };
+&gpu_smmu { status = "okay"; };

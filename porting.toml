@@ -4,465 +4,238 @@ schema_version = 1
 name = "liuqin"
 soc = "SM8475"
 os_profile = "macos-27.3-26C5035r"
-summary = "Experimental macOS 27.3 build for liuqin SM8475 8 GB / 128 GB. No macOS device verification. Area records below document the upstream iPadOS baseline only."
+summary = "Xiaomi Pad 6 Pro (liuqin, SM8475, 8 GB / 128 GB) UniXNU Format 2 device port targeting macOS 27.3 (26C5035r). Build-tested only; no real-device validation. Do not flash."
 
 [[area]]
 id = "configuration"
-status = "planned"
+status = "implemented"
 components = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot", "AppleKeyStoreState"]
-paths = ["board.toml", "feeds.toml", "configs/**", ".github/**", ".gitignore", "LICENSE", "local.toml.example", "README.md", "AGENTS.md", "package/.gitkeep", "soc/**", "patches/unixnu/**", "reports/**"]
+paths = ["board.toml", "feeds.toml", "unixnu.lock", "configs/**", "patches/**", ".github/**", ".gitignore", "AGENTS.md", "README.md", "local.toml.example"]
 inputs = [
-  "Xiaomi Pad 6 Pro (liuqin), Qualcomm SM8475 (Cape), 12GB LPDDR5 + 512GB UFS 3.1",
-  "fastboot getvar all (2026-11-24): product=liuqin, socid=531 (0x213), unlocked=yes, current-slot=a",
-  "Official UniXNU Format 2 schema and UniXNU-sheng reference configuration targeting ipados-27.0.1-24A446",
+  "Xiaomi Pad 6 Pro (liuqin / 23046RP50C), Qualcomm SM8475, 8 GB LPDDR5 + 128 GB UFS, Tianma panel (touch-fw=1).",
+  "Official UniXNU-sheng main Format 2 layout (schema_version = 2) with the official macOS 27.3 (26C5035r) OS profile.",
+  "Vendored SM8475 SoC source in soc/sm8475 because no public UniXNU-sm8475-common repository exists.",
 ]
 configuration = [
-  "board.toml selects os_profile=ipados-27.0.1-24A446 (arm64e), soc_source=sm8475, kit=sheng, and official UniXNU components.",
-  "payload.size_mib=160 keeps the assembled v4 boot.img at 161 MiB so it fits inside the 192 MiB boot_a partition.",
-  "payload.runtime.launchd_job_environment sets CI_ENABLE_METAL_GPU=0 for iconservicesagent.",
+  "board.toml selects os_profile = macos-27.3-26C5035r, soc_source = sm8475, kit = sheng, page_size = 16384 and defconfig liuqin_macos_defconfig.",
+  "configs/liuqin_macos_defconfig is the default 16 KiB CPU + 4 KiB GPU hybrid configuration; configs/liuqin_macos_4k_defconfig is the optional 4 KiB CPU fallback.",
+  "CONFIG_XNU_CRYPTO_BOOTSTRAP=\"source\" follows the official sheng macOS defconfig. kernel arguments are 950 bytes, below the 1000-byte command line limit.",
+  "gpu_backend = m2v is retained because official NativeMetal targets Adreno 740/750 while liuqin uses Adreno 730.",
+  "ADT uses chip_id 6050, K114cAP, a 4 GiB owned high-memory window for the 8 GB SKU and unique_chip_id = required (build uses a synthetic seed).",
 ]
 procedure = [
-  "Run ./unixnu defconfig liuqin_ipados27_defconfig -D ../UniXNU-liuqin && ./unixnu status --json.",
-  "Run python3 scripts/porting-record.py check --device ../UniXNU-liuqin.",
+  "From a UniXNU main checkout: ./unixnu defconfig liuqin_macos_defconfig -D ../UniXNU-liuqin --os macos-27.",
+  "Run ./unixnu fetch -D ../UniXNU-liuqin and ./unixnu status --json -D ../UniXNU-liuqin.",
+  "Run the Format 2 steps: build kernel, package, firmware, prepare-macos-install.py, build userdata, payload and bootimg.",
 ]
 findings = [
-  "Following official UniXNU-sheng Format 2 with ipados-27.0.1-24A446 keeps compatibility with upstream drivers and HyperOS without vendor DXE blobs.",
-  "Registering SoftwareAES (IOAESAccelerator) for 24A446 unblocks AppleImage4 on /defaults so IOKit reaches busy=0 at 50 s instead of stalling boot for the 240 s quiet timeout.",
+  "The official main macOS core requires the full upstream diagnostic support files; liuqin keeps the upstream BootLog/BootDiagExport/BootWatchdogPolicy/SourceRootBinding/SourceRootPolicies implementations and only supplies documented weak defaults for providers liuqin does not select.",
+  "The upstream SM8475 device package is vendored locally as soc/sm8475; the official SM8550 SoC source is not compatible with liuqin.",
+  "Device-side core patches are applied by scripts/package.sh and .github/workflows/macos-lab.yml. patches/unixnu/0004-rust-pac-rewrite-outlined-x28.patch carries the upstream #361 outlined tail-call x0-x28 classification (fixes FAIL-CLOSED br x23 in _OUTLINED_FUNCTION_37 on Rust 1.98).",
 ]
-completion = [
-  "Configuration resolves cleanly, porting-record.py passes, and standalone boot_a boots directly into iPadOS 27.0.1.",
-]
-limits = [
-  "board.toml [userdata] targets the 512GB SKU (last_lba=124212218); 128GB/256GB SKUs require adjusting last_lba and data_gib.",
-]
-next_action = [
-  "Pin UniXNU-sm8475-common to a public remote repository commit in feeds.toml if split out from soc/sm8475.",
-]
+completion = ["board.toml, defconfigs, patches and local helpers resolve through defconfig, fetch and status."]
+limits = ["No hardware boot or peripheral verification has been performed for this macOS 27.3 configuration; the Android boot image fits boot_a (192 MiB) but has never been flashed."]
+next_action = ["When hardware testing is explicitly requested, boot the local build non-destructively with fastboot boot and collect serial/log evidence before any flashing."]
 evidence = [
-  { kind = "device", reference = "reports/build73-daily-driver.md", command = "fastboot flash boot_a boot-final-160m.img && fastboot reboot", revision = "9ac08a50a0b3f953d1938344d9f751cc77947046", result = "Standalone PC-free boot into iPadOS 27.0.1 (24A446) verified on Xiaomi Pad 6 Pro (e9f3d809); IOKit busy 0 at 50 s." },
+  { kind = "source", reference = "board.toml", result = "Format 2 board configuration for liuqin macOS 27.3 (26C5035r), 16 KiB default with 4 KiB fallback." },
+  { kind = "source", reference = "configs/liuqin_macos_defconfig", result = "Default 16 KiB CPU / 4 KiB GPU defconfig with source corecrypto bootstrap." },
 ]
 
 [[area]]
 id = "firmware"
-status = "planned"
+status = "implemented"
 components = []
-paths = ["firmware/**", "proprietary-files.txt", "scripts/prepare-uefi-overlay.*", "scripts/build-liuqin-dtb.*"]
+paths = ["firmware/**", "scripts/prepare-uefi-overlay.py", "scripts/build-liuqin-dtb.py", "scripts/check-liuqin.py", "dts/**", "soc/sm8475/**"]
 inputs = [
-  "UniXNU/uefi-sheng (Mu-Silicium with Silicon/Qualcomm/WaipioPkg)",
-  "Stock HyperOS OS3.0.7.0.VMYCNXM uefiplat.cfg (Stack 0xA760D000, Display Reserved 0xB8000000+0x2B00000)",
-  "fastboot getvar all: socid=531 (0x213), uefi_a=0x500000, boot_a=0xC000000 (192 MiB)",
+  "External uefi-sheng main (f8cd578) with the liuqinPkg overlay and Resources/Configs/liuqin.toml.",
+  "8 GB + 128 GB liuqin memory map (FD base 0xA7100000, FD size 0x300000, SimpleFbDxe at 0xB8000000).",
 ]
 configuration = [
-  "Platforms/Xiaomi/liuqinPkg uses WaipioPkg with LIUQIN_VENDOR_HW=0 and SimpleFbDxe (1800x2880, 32-bit).",
-  "Resources/Configs/liuqin.toml sets FD 0xA7100000 + 0x300000 (0xA7000000..0xA7100000 kept as FD Reserved), BootShim ARM64 header, gzip+dtb, boot image header v4.",
-  "payload.timeout=1 boots iPadOS 27 automatically after a 1-second UEFI menu.",
+  "firmware preflight runs prepare-uefi-overlay.py, build-liuqin-dtb.py and check-liuqin.py in that order.",
+  "LIUQIN_VENDOR_HW = 0 selects pure Mu-Silicium with SimpleFbDxe on the bootloader framebuffer; vendor DXE blobs are not required.",
+  "bootimg uses header v4, an embedded ramdisk and a 199229440-byte ramdisk cap; max_image_bytes is 201326592 to fit the 192 MiB boot_a partition.",
 ]
 procedure = [
-  "Run ./unixnu build package && ./unixnu build firmware && ./unixnu bootimg, then fastboot boot boot.img (or flash to boot_a after backing up stock boot_a).",
+  "./unixnu build firmware -D ../UniXNU-liuqin --uefi ../uefi-sheng.",
+  "python3 scripts/build-liuqin-dtb.py and python3 scripts/check-liuqin.py validate the DTB and memory-map descriptors.",
 ]
 findings = [
-  "FD_BASE=0xA7000000 failed FV LZMA decompression because 0xA7000000..0xA7100000 is FD Reserved/ramoops on SM8475; moving FD_BASE to 0xA7100000 (+0x300000) boots cleanly on HyperOS without vendor DXE blobs.",
-  "Android boot image v4 prepends Xiaomi's LZ4 vendor_ramdisk ahead of boot.img's FAT32 payload in /chosen/linux,initrd-start; patches/unixnu/0001-ramdisk-find-fat-in-initrd.patch scans past vendor_ramdisk to mount LIUQINESP.",
-  "Stock boot_a is strictly 192 MiB (201,326,592 bytes); keeping payload.size_mib=160 produces a 161 MiB boot.img that flashes cleanly to boot_a.",
+  "DTB reserved-memory entries are cross-checked against MemoryMapLib descriptors, including the ramoops region spanning the UEFI FD window and ADSP inside the PIL carveout.",
+  "The DTS enables the GPU, GMU and GPU SMMU nodes for the Adreno 730 metal2vulkan path.",
 ]
-completion = [
-  "SILICIUM_UEFI.fd and boot.img build cleanly, mount LIUQINESP, and boot iPadOS 27 both via fastboot boot and standalone from boot_a.",
-]
-limits = [
-  "UEFI relies on ABL-initialized display splash (SimpleFbDxe) and does not re-initialize DSI panels from cold power-off.",
-]
-next_action = [
-  "No blocking firmware work; optionally add dual-boot menu entry for stock HyperOS.",
-]
+completion = ["UEFI firmware volume and boot.img assemble locally with zero static check errors."]
+limits = ["Firmware images are build-tested only and have not been booted on hardware."]
+next_action = ["Boot the assembled image from RAM only after explicit device-testing approval."]
 evidence = [
-  { kind = "device", reference = "reports/build73-daily-driver.md", command = "fastboot -s e9f3d809 flash boot_a boot-final-160m.img && fastboot reboot", revision = "9ac08a50a0b3f953d1938344d9f751cc77947046", result = "161.00 MiB v4 boot.img flashed cleanly to 192 MiB boot_a in 4.393 s and booted standalone into iPadOS 27.0.1." },
+  { kind = "source", reference = "scripts/check-liuqin.py", result = "Static preflight checks DTB reservations, memory map, 128 GB userdata geometry, Tianma touch firmware identities and root-policy headers." },
 ]
 
 [[area]]
 id = "cpu"
-status = "planned"
+status = "implemented"
 components = []
-paths = ["package/CpuFreq*", "package/BoardClock*", "scripts/*armcpu*"]
-inputs = [
-  "SM8475: 4x Cortex-A510 (E) + 3x Cortex-A710 (P) + 1x Cortex-X2 (P), MPIDR Affinity1 0x000..0x700",
-  "GICv3 GICD 0x17100000, GICR 0x17180000 (stride 0x40000), arch timer 19.2 MHz, PSCI SMC, OSM CPUFreq + L3",
-]
-configuration = [
-  "soc/sm8475 patches provide SMP Affinity1 bring-up and Gunyah virtual-timer handling.",
-  "kernel_args enable smp=1, cpufreq=4, cpufreq-l3=1, armcpu-idle-latency-us=100000, armcpu-edge=1 (with zzzzzzzzzzz-sheng-edge-matrix.patch). armcpu-spi-ipi=1 must remain disabled on liuqin.",
-]
-procedure = [
-  "Boot Build 73 and inspect [hw] smp=7 and [cpu] CPUFREQ/L3/IPI counters in SHLOG.",
-]
-findings = [
-  "Gunyah traps CNTP_* physical timer writes and physical counter reads; CNTVCT_EL0 virtual timer works cleanly.",
-  "All 7 secondary cores come online (smp=7), scaling to 1.92 GHz E / 2.75 GHz Gold / 3.19 GHz Prime / 1.80 GHz L3 with 1.97M IPIs delivered.",
-  "Enabling armcpu-edge=1 with zzzzzzzzzzz-sheng-edge-matrix.patch allows idle P cores to steal waiting E-cluster work.",
-]
-completion = [
-  "All 8 CPU cores online with OSM frequency scaling, L3 scaling, and Edge cross-cluster scheduling verified on hardware.",
-]
-limits = [
-  "TSENS thermal throttling is not yet enabled.",
-]
-next_action = [
-  "Port ThermalProbe for SM8475 TSENS throttling.",
-]
-evidence = [
-  { kind = "device", reference = "reports/build73-daily-driver.md", command = "fastboot boot boot.img (Build 73); read SHLOG liuqin-b73-00000008ea16a815", revision = "9ac08a50a0b3f953d1938344d9f751cc77947046", result = "smp=7, d0:e1 c1228..1920, d1:e1 c2745, d2:e1 v20@3187, L3:e1 v15@1804, ipi=1973794/1972524, 0 panics." },
-]
+paths = ["package/CpuFreq*", "package/BoardClock*", "dts/liuqin.dts"]
+inputs = ["SM8475: 4x Cortex-A510 + 3x Cortex-A710 + 1x Cortex-X2; EPSS CPUFreq and PMK8350 RTC."]
+configuration = ["kernel_args enable smp=1, cpufreq=4, cpufreq-l3=1, armcpu-self-ipi=1 and armcpu-edge=1; board-clock=7 comes from the built-in macOS arguments."]
+procedure = ["Inspect the cpu/clock rows in the boot log after a future hardware boot."]
+findings = ["The liuqin CpuFreqProbe and BoardClock sources are kept from the device port while the kernel core supplies the official main scheduler and idle patches."]
+completion = ["All cores online with CPUFreq and edge scheduling verified on hardware."]
+limits = ["Not verified on hardware in the current macOS 27.3 upgrade."]
+next_action = ["Verify affinity, OSM frequency votes and L3 votes when hardware testing is allowed."]
+evidence = [{ kind = "source", reference = "package/CpuFreqProbe.cpp", result = "SM8475 EPSS CPUFreq and L3 governor probe present in the liuqin board build." }]
 
 [[area]]
 id = "memory"
-status = "planned"
+status = "implemented"
 components = []
-paths = ["dts/**"]
-inputs = [
-  "12GB LPDDR5 Xiaomi Pad 6 Pro; stock HyperOS uefiplat.cfg reservations and HYP Reserved 0x830000000+0x10000000",
-]
-configuration = [
-  "UEFI declares full 10 GiB high DRAM (0x800000000..0xA80000000) split into DRAM High Low (768 MiB), HYP Reserved (256 MiB), DRAM High Outside (2,686 MiB), Window Split Guard (2 MiB), and DRAM High Main (6 GiB managed + 384 MiB UEFI headroom).",
-  "board.toml sets owned_memory_size=0x180000000, owned_memory_excluded_ranges=64, owned_memory_outside_ranges=64, owned_memory_outside_reserved=['0x80000000:0x80000000'].",
-  "dts/liuqin.dts declares nominal memory@80000000, splash_region 0xb8000000, ramoops 0xa7000000, and adsp_region 0x9fd00000.",
-]
-procedure = [
-  "Boot with darwinboot-memory-outside enabled (Build 78 / Build 91) and verify /chosen outside ranges and stable desktop operation across all SMMU clients.",
-]
-findings = [
-  "Porting the 5 upstream xnu-12377 outside-memory adoption patches and reserving 384 MiB UEFI top-down headroom in DRAM High Main lets XNU adopt 768 MiB + 2,686 MiB below gPhysBase for ~9.37 GiB (~10.06 GB) total usable RAM on 12 GB LPDDR5.",
-]
-completion = [
-  "~9.37 GiB (~10.06 GB) of the 12 GB LPDDR5 and all peripheral SMMU windows operate stably under iPadOS 27.",
-]
-limits = [
-  "Low 32-bit DDR (0x80000000..0x100000000) and HYP Reserved (256 MiB) remain reserved for Qualcomm firmware/TrustZone/splash carveouts.",
-]
-next_action = [
-  "None; all usable high DRAM on the 12 GB SKU is adopted.",
-]
-evidence = [
-  { kind = "device", reference = "reports/build73-daily-driver.md", command = "fastboot boot boot.img (Build 78 / Build 91); inspect /chosen darwinboot-memory-outside and SHLOG liuqin-b91-0000000343198e28", revision = "ca38b00696aa01c4ba4ae9cd3a0c8ac3a3b8c42c", result = "Full 10 GiB high DRAM split adopted cleanly (~9.37 GiB usable RAM, 0 SMMU/memory faults)." },
-]
+paths = ["board.toml", "dts/liuqin.dts", "soc/sm8475/dts/**"]
+inputs = ["8 GB liuqin SKU: low DRAM bank plus high bank; owned window 0x100000000 with 64 excluded/outside-range slots."]
+configuration = ["payload.adt owned_memory_size = 0x100000000 reserves headroom for firmware allocations inside the 8 GB high bank.", "Data uses packed ramdisk seed and persistent data-persist=2 with volume UUID F7F986C9-5BA6-4248-B29F-D978C43D4D25."]
+procedure = ["Check kern.bootargs and the boot memory report when a hardware run is authorized."]
+findings = ["The owned window is sized for 8 GB hardware instead of the 12/16 GB sheng large window."]
+completion = ["Memory map adopted without holes or overlap on hardware."]
+limits = ["Not verified on hardware."]
+next_action = ["Compare the DarwinBoot memory report against the UEFI memory map on a RAM boot."]
+evidence = [{ kind = "source", reference = "board.toml", result = "8 GB owned memory window and reserved ADSP carveout configured in payload.adt." }]
 
 [[area]]
 id = "storage"
-status = "planned"
-components = ["ShengUfs", "RamBlock", "VerifiedRoot", "VirtioMmioBlock"]
-paths = ["drivers/ShengUfs/**", "package/BootLog.*", "scripts/policies/**", "scripts/*ufs*", "scripts/*storage*", "scripts/*userdata*"]
-inputs = [
-  "UFS 3.1 host 0x1d84000 (SPI 265), SM8475 QMP v6 PHY 0x1d80000",
-  "fastboot getvar all (2026-11-24): logical-block-size=4096, partition-size:userdata=0x73D3DFB000 (463.31 GiB)",
-]
+status = "implemented"
+components = ["ShengUfs", "VerifiedRoot", "RamBlock", "VirtioMmioBlock"]
+paths = ["drivers/ShengUfs/**", "package/SourceStorage.cpp", "package/SourceRootBinding.cpp", "package/SourceRootPolicies.cpp", "package/BootLog.c", "package/BootDiagExport.c", "package/BootReset.c", "package/BootWatchdogPolicy.c", "scripts/policies/**", "scripts/prepare-macos-install.py", "scripts/build-userdata-macos.py"]
+inputs = ["macOS 27.3 IPSW root images (OS, SystemOS, App), shipped signed policy headers under scripts/policies/macos-27.3-26C5035r and a local Data seed."]
 configuration = [
-  "board.toml [userdata] records first_lba=2758144 (0x2A1600), last_lba=124212218 (0x76753FA), lba_bytes=4096.",
-  "board.toml [payload.runtime] sets data_gib=440 with kernel_args native-source-storage=1 native-ufs-root=1 data-persist=2.",
+  "SourceStorage links ShengUfs + VerifiedRoot + RamBlock; CONFIG_XNU_SOURCE_STORAGE_TABLES=\"userdata\" keeps full hash tables in userdata and signed policy headers in the boot payload.",
+  "SourceRootPolicies and SourceRootBinding use the official upstream verified-root checks; the previous unverified cupid bypass has been removed.",
+  "Build helpers prepare-macos-install.py and build-userdata-macos.py run the explicit defconfig step first and build OS.vroot, SystemOS.vroot and App.vroot objects from local full images.",
 ]
 procedure = [
-  "Initialize the 440 GiB persistent APFS Data volume once with data-reset=1, then boot normally with data-persist=2 and verify persistence across reboots.",
+  "python3 scripts/prepare-macos-install.py --page-size 16k (optionally with UNIXNU_DATA_RAMDISK=/path/to/seed.dbr).",
+  "./unixnu build package ...; ./unixnu build userdata -D ../UniXNU-liuqin --object OS.vroot=... --object SystemOS.vroot=... --object App.vroot=...",
 ]
 findings = [
-  "ShengUfs enumerates LUN 0 cleanly on SM8475 and mounts verified OS, SystemOS, App Cryptex, and 440 GiB persistent APFS Data volumes.",
-  "User-confirmed 440 GiB available space in Settings -> General -> iPad Storage, persisting installed apps and Wi-Fi credentials across reboots.",
+  "Official main no longer ships the earlier liuqin owner wrapper helpers; SourceRootBinding.cpp now provides native_owner_boot_manifest_provided, native_owner_cache_diagnostic and native_owner_publish_boot_manifest_seeded while keeping upstream verification.",
+  "The upstream BootLog.c and BootDiagExport.c expect full diagnostic providers; liuqin generates hidden weak defaults for unselected providers at build time.",
 ]
-completion = [
-  "ShengUfs mounts verified root and 440 GiB persistent APFS Data volume with 0 write errors.",
-]
-limits = [
-  "Userdata partition bounds in board.toml are specific to the 512 GB SKU.",
-]
-next_action = [
-  "Document 128 GB and 256 GB userdata LBA tables for other Pad 6 Pro SKUs.",
-]
+completion = ["Root policy tables verify against the shipped signed headers and static kernel preflight reports all three windows."]
+limits = ["UFS and root mounting are build-tested only; hardware verification is pending."]
+next_action = ["Run a RAM boot and retain the serial log before any storage flashing."]
 evidence = [
-  { kind = "device", reference = "reports/build73-daily-driver.md", command = "fastboot boot boot.img (Build 73) with data-persist=2; verify Settings storage and SHLOG", revision = "9ac08a50a0b3f953d1938344d9f751cc77947046", result = "440 GiB persistent APFS Data mounted cleanly on LUN 0 with 0 errors across multiple reboots." },
+  { kind = "source", reference = "scripts/policies/macos-27.3-26C5035r/OS/verification.json", result = "Recorded RSA and 4096-byte block verification for the shipped macOS 27.3 OS policy header." },
+  { kind = "source", reference = "scripts/prepare-macos-install.py", result = "Prepares the local Data seed and VerifiedRoot hash-table objects for OS, SystemOS and App." },
 ]
 
 [[area]]
 id = "display"
-status = "planned"
+status = "implemented"
 components = ["GopFramebuffer"]
-paths = ["package/*Display*", "package/*Backlight*", "package/SoftwareAesProbe.cpp", "package/GeniI2c.*", "drivers/SoftwareAES/**", "scripts/*display*", "scripts/legacy-display-*.json", "scripts/software-aes-*.json"]
-inputs = [
-  "1800x2880 dual-DSI DSC video mode LCD (CSOT m81_42_02_0b or Tianma m81_36_02_0a), ABL splash 0xb8000000 + 0x2b00000 (stride 7200 bytes)",
-  "KTZ8866 backlight controller on QUP0 SE1 (i2c@984000, addr 0x11)",
-]
-configuration = [
-  "GopFramebuffer + NativeLegacyDisplay with fb-gpu=1 fb-bgra=1 dpu-scanout=0 vsync=120 vsync-fixed=1 backlight=1.",
-  "SoftwareAES (drivers/SoftwareAES + package/SoftwareAesProbe.cpp + scripts/software-aes-24A446.json) compiled into libNativeLegacyDisplay.late.a.",
-]
-procedure = [
-  "Boot Build 73, test Home/Today-View page transitions and Control Center brightness slider, and inspect [display] and [hw] bl= in SHLOG.",
-]
-findings = [
-  "Experimental dpu-scanout=2 worked on DPU 8.1 (flips=6926, max=8.8ms) but caused visible flicker during heavy blur page transitions (e.g. Today View); setting dpu-scanout=0 (GPU presentation via fb-gpu=1) eliminated all flicker with 4,475 GPU frames and 0 rejections.",
-  "KTZ8866 brightness control works cleanly with AppSync BacklightMode.dylib (bl=4/1009/req=43/wr=2047/err=0); AppleARMBacklight watches shownFrames while level==0 to restore lastLitLevel within 50 ms when power-button wake resumes rendering.",
-  "SoftwareAES registers IOAESAccelerator for 24A446, resolving AppleImage4's 240 s IOKit busy stall on /defaults.",
-]
-completion = [
-  "Flicker-free 1800x2880 SpringBoard presentation and smooth KTZ8866 brightness control verified on hardware.",
-]
-limits = [
-  "Zero-copy DPU 8.1 direct scanout (dpu-scanout=2) is disabled by default due to Today-View transition flicker.",
-]
-next_action = [
-  "Investigate DPU 8.1 dual-pipe active-CTL VSYNC alignment to re-enable flicker-free zero-copy dpu-scanout=2.",
-]
-evidence = [
-  { kind = "device", reference = "reports/build73-daily-driver.md", command = "fastboot boot boot.img (Build 73); test page/Today-View transitions and brightness slider", revision = "9ac08a50a0b3f953d1938344d9f751cc77947046", result = "[display] st=10 ok=4481 rej=0/0 gpu=4475/0 cpu=5/0, [hw] bl=4/1009/req=43/wr=2047/err=0; user confirmed zero flicker." },
-]
+paths = ["drivers/LiuqinAdreno/**", "package/LegacyDisplay*", "scripts/build-liuqin-gop-display-27.py", "scripts/legacy-display-26C5035r.json", "package/DisplayTimingProbe.cpp", "package/BacklightProbe.cpp", "package/AppleARMBacklight.cpp", "package/LiuqinScmLock.c"]
+inputs = ["GopFramebuffer ABI fixture legacy-display-26C5035r.json from the shipped macOS 27.3 collection."]
+configuration = ["build-liuqin-gop-display-27.py generates the reviewed IOMobileFramebufferLegacy subclass, keeps the AdrenoMetal/m2v presentation path and uses dpu-scanout=0 by default.", "liuqin has no SM8550 DPU 9/standby backend in this upgrade; weak hidden no-op defaults are supplied for those optional upstream hooks."]
+procedure = ["Inspect display rows in serial log on a hardware run; keep GPU presentation path unless DPU 8.1 direct scanout is re-ported."]
+findings = ["The upstream direct-scanout code changed for DPU 9.0; liuqin's SM8475 DPU 8.1 auto-detection patch is skipped until re-ported and dpu-scanout remains 0.", "vtable ABI verification runs during archive build for all original IOMobileFramebufferLegacy slots."]
+completion = ["Display builder passes ABI verification and the kernel links."]
+limits = ["Framebuffer, panel and backlight behavior has not been tested on hardware."]
+next_action = ["Re-port SM8475 DPU 8.1 direct scanout if needed after base macOS boot is verified."]
+evidence = [{ kind = "source", reference = "scripts/build-liuqin-gop-display-27.py", result = "Generates and ABI-checks the liuqin Legacy framebuffer backend against macOS 27.3 fixtures." }]
 
 [[area]]
 id = "input"
-status = "planned"
-components = ["QcomGeniSpi"]
-paths = ["drivers/ShengNovatekTouch/**", "drivers/ShengHidInput/**", "drivers/QcomDwc3/**", "firmware/novatek/**", "package/*Touch*", "package/*Input*", "package/*Button*", "package/UsbProbe.cpp", "scripts/hid-device-*.json", "scripts/usb-*.json"]
-inputs = [
-  "Novatek NT36532 dual-chip cascade TDDI touch on QUP0 SE4 (spi@990000, CS0, IRQ GPIO21); CSOT (pid=0x5973) and Tianma (pid=0x5974) panel variants",
-  "PMIC PON power/vol-down and PM8350 GPIO6 vol-up buttons; USB-C DWC3 OTG (usb=1)",
-]
-configuration = [
-  "kernel_args enable offline-hid-input=1 offline-hid-home=1 touch=4 touch-hid=1 touch-fw=1 buttons=1 usb=1.",
-  "touch-fw=0 selects CSOT firmware (novatek_nt36532_m81_fw_csot.bin); touch-fw=1 selects Tianma firmware (novatek_nt36532_m81_fw_tm.bin).",
-]
-procedure = [
-  "Boot with matching touch-fw for the panel vendor and verify full-screen 16-bit multi-touch, volume/power buttons, and USB OTG enumeration.",
-]
-findings = [
-  "Both CSOT and Tianma NT36532 firmwares load without SPI errors, but mismatched vendor firmware causes left/right dual-cascade half-screen inversion.",
-  "With touch-fw=1 on Tianma panel, hardware reports ver=0x19 pid=0x5974 abs=18000x28800 bit16=1 with full-screen accurate multi-touch.",
-  "Physical power/volume buttons (btn=3/407/434/0) and USB OTG (usb=12/id=0x33313130/pwr=1) work cleanly.",
-]
-completion = [
-  "Full-screen 16-bit multi-touch, physical buttons, and USB OTG verified on hardware.",
-]
-limits = [
-  "Panel vendor selection currently uses the touch-fw boot-arg rather than auto-probing panel ID from DTB/cmdline.",
-]
-next_action = [
-  "Auto-select CSOT vs Tianma touch firmware from ABL panel command line or NT36532 PID.",
-]
-evidence = [
-  { kind = "device", reference = "reports/build73-daily-driver.md", command = "fastboot boot boot.img (Build 73, touch-fw=1); test full-screen touch and buttons", revision = "9ac08a50a0b3f953d1938344d9f751cc77947046", result = "[touch] ver=0x19 pid=0x5974 abs=18000x28800 bit16=1, touch=4/1253, btn=3/407/434/0, usb=12/pwr=1; user confirmed accurate full-screen touch." },
-]
+status = "implemented"
+components = ["QcomGeniSpi", "ShengHidInput", "ShengNovatekTouch"]
+paths = ["drivers/ShengHidInput/**", "drivers/ShengNovatekTouch/**", "package/TouchProbe.cpp", "package/ButtonProbe.cpp", "package/HidInputProbe.cpp", "package/TouchBoard.h", "package/TouchLid.h", "firmware/novatek/**"]
+inputs = ["Tianma panel touch firmware novatek_nt36532_m81_fw_tm.bin (default touch-fw=1), CSOT firmware also present for touch-fw=0."]
+configuration = ["kernel_args enable touch=4, touch-hid=1, touch-fw=1, buttons=1 and offline-hid-input=1.", "ShengHidInput and ShengNovatekTouch were updated from official main; liuqin retains its touch probe/firmware selection logic."]
+procedure = ["Check touch firmware hash during preflight; inspect HID input rows after a future hardware boot."]
+findings = ["The liuqin board compiles both touch firmware blobs and selects Tianma by default."]
+completion = ["Touch and button probes compile and link."]
+limits = ["Touch, pen/cover and button behavior are not hardware-tested."]
+next_action = ["Verify touch reports and button events on hardware."]
+evidence = [{ kind = "source", reference = "scripts/check-liuqin.py", result = "Checks both Novatek NT36532 firmware blob SHA-256 identities and touch-fw=1." }]
 
 [[area]]
 id = "gpu"
-status = "planned"
-components = ["Adreno740", "AdrenoMetal", "AirNir", "AdrenoFirmware", "AdrenoPM4", "ArmSmmu4K", "Sm8550Platform"]
-paths = ["drivers/Adreno*", "drivers/LiuqinAdreno/**", "package/*Adreno*", "scripts/*adreno*"]
-inputs = [
-  "Adreno 730 (0x3d00000), GMU 730.1 (0x3d68000, pdc 0xb290000), GPU SMMU (0x3da0000, QSMMU V500 ACTLR 0x32b), Xiaomi liuqin-signed a730_zap firmware",
-]
-configuration = [
-  "CONFIG_XNU_NATIVE_ADRENO=y links UniXNU NativeAdreno + AGXAccelerator with SM8475 Adreno 730 hardware bring-up (drivers/LiuqinAdreno) and SHA-256-pinned firmware.",
-  "board.toml [payload.runtime] builds Mesa Turnip (FD730), metal2vulkan, NativeAdrenoMetal.bundle, and AppSync/BacklightMode.dylib into gpuaddon.bin.",
-  "kernel_args enable gpu-power=9 gpu-metal=1 fb-gpu=1 fb-bgra=1 no-lc=1 gpu-addon=1 appsync=1 ci-mps=0.",
-]
-procedure = [
-  "Boot Build 73 and verify GMU/HFI/ZAP/CP/IRQ332/AGXAccelerator and Metal rendering in SpringBoard and apps.",
-]
-findings = [
-  "SM8475 Adreno 730 requires Cape GPUCC LUCID_OLE PLL init, 17-header HFI, QSMMU V500 ACTLR 0x32b, unfenced CP_ME_INIT prior to PAS13 ZAP auth, and RBBM_INT_0_MASK without A740 bit 29.",
-  "13-level Adreno 730 GPU DCVS (gpu-dcvs=1, HFI msg 30, 220-900 MHz with 220 MHz screen-off floor and 1200 ms touch boost) scales dynamically across OPPs and cuts idle battery draw from -2,680 mA to -457 mA.",
-  "Removing armcpu-idle-latency-us=100000 eliminated all 40 kernel fixed-priority spin fail-safes and raised flicker-free presentation from 36 FPS to 62 FPS.",
-]
-completion = [
-  "Hardware-accelerated Adreno 730 Metal rendering with 13-level GPU DCVS drives iPadOS 27 desktop and apps cleanly.",
-]
-limits = [
-  "VideoToolbox SM8475 VPU2 (Iris HFI Gen1) hardware video decode is not yet ported.",
-]
-next_action = [
-  "Port SM8475 VPU2 hardware video decode and investigate flicker-free DPU 8.1 direct scanout.",
-]
-evidence = [
-  { kind = "device", reference = "reports/build73-daily-driver.md", command = "fastboot boot boot.img (Build 80 / Build 91); inspect [gpu], [metal], and [display] in SHLOG", revision = "ca38b00696aa01c4ba4ae9cd3a0c8ac3a3b8c42c", result = "[gpu] st=9 rc=0 mhz=220..900, 0 GPU faults, 0 kernel fail-safes, up to 62 FPS flicker-free presentation." },
-]
+status = "implemented"
+components = ["Adreno740", "AdrenoMetal", "AirNir", "AdrenoFirmware", "AdrenoPM4", "ArmSmmu4K"]
+paths = ["drivers/LiuqinAdreno/**", "scripts/build-liuqin-adreno-kits.py", "scripts/fetch-liuqin-adreno-firmware.py", "scripts/build-liuqin-gop-display-27.py", "board.toml"]
+inputs = ["Adreno 730 firmware fetched into the local cache by fetch-liuqin-adreno-firmware.py; metal2vulkan/Turnip backend."]
+configuration = ["gpu_backend = m2v because official NativeMetal supports Adreno 740/750, not liuqin's Adreno 730.", "kernel_args enable gpu-power=9, gpu-metal=1, gpu-dcvs=1, fb-gpu=1 and gpu-addon=1."]
+procedure = ["Build the Adreno kits and accelerator archives through the kernel step; inspect GPU rows after a future hardware boot."]
+findings = ["Vendored LiuqinAdreno SM8475 GPU power/CP/ZAP sources remain in use; upstream core patches are applied for the new core."]
+completion = ["Adreno 730 archives compile and link with the metal2vulkan addon."]
+limits = ["GPU rendering and power management have not been verified on hardware in this upgrade."]
+next_action = ["Check the metal2vulkan plugin and GPU initialization on hardware."]
+evidence = [{ kind = "source", reference = "board.toml", result = "gpu_backend = m2v for liuqin Adreno 730." }]
 
 [[area]]
 id = "network"
-status = "planned"
-components = ["QcaBluetooth"]
-paths = ["drivers/LiuqinWifi/**", "package/*Wifi*", "package/*Bluetooth*", "scripts/*ath11k*", "scripts/*bluetooth*", "firmware/qca6490/**", "firmware/bluetooth/**"]
-inputs = [
-  "Qualcomm QCA6490 Wi-Fi/BT over PCIe0 (wlan-enable gpio80, reset gpio94, clkreq gpio95, wake gpio96, xo-clk gpio204; amss20.bin, m3.bin, bdwlang.elf, regdb.bin)",
-]
-configuration = [
-  "scripts/build-liuqin-ath11k.py compiles Linux v7.0.14 ath11k/MHI/QMI with UniXNU Ath12kWifi shared station ABI and links into libNativeLegacyDisplay.late.a.",
-  "patches/xnu-12377/sheng-wifi-association-event.patch allows 540-byte KEV_IEEE80211_CLASS events; kernel_args enable wifi=1.",
-]
-procedure = [
-  "Open Settings -> Wi-Fi, scan 2.4 GHz / 5 GHz networks, join a WPA2 network, verify DHCP lease and Safari browsing.",
-]
-findings = [
-  "ath11k omits mac80211 link_info_changed and vif_cfg_changed callbacks; routing both to bss_info_changed prevents a NULL jump on WPA2 association.",
-  "Removing the 1 ms busy-loop sleep in LiuqinWifiPlatform and reporting 802.11ac (kPhyMode 0x80, 866 Mbps) enables full Wi-Fi 5 80 MHz 2x2 VHT throughput with 0 drops.",
-  "QCA6490 UART20 Bluetooth (QUP2 SE5 @ 0x894000, SPI 587/INTID 619, SID 0x483, GPIOs 76-79 + BT_EN 81 + SW_CTRL 82, hpbtfw21.tlv + hpnv21g.bin) boots to 3.2 Mbps with IBS sleep, union-mounted bluetoothd/BlueTool, and verified BLE Extended Scan + Classic Inquiry discovery + Remote Name resolution.",
-]
-completion = [
-  "QCA6490 Wi-Fi 5 (802.11ac 80 MHz) and QCA6490 UART20 Bluetooth (BLE/Classic discovery and iPadOS Settings integration) verified on hardware.",
-]
-limits = [
-  "Bluetooth A2DP/SCO audio routing requires further end-to-end headset testing.",
-]
-next_action = [
-  "Verify Bluetooth A2DP headset audio playback and HID keyboard/mouse pairing.",
-]
-evidence = [
-  { kind = "device", reference = "reports/build73-daily-driver.md", command = "Test Wi-Fi 5 80 MHz and Bluetooth discovery on Build 86/87/91; inspect [wifi] and [bluetooth scan] in SHLOG", revision = "ca38b00696aa01c4ba4ae9cd3a0c8ac3a3b8c42c", result = "Wi-Fi 5 80 MHz 2x2 VHT (en0=192.168.6.226, 0 drops); BT st=2 err=0 chip=13/400c1211, inq=6/6/0 ext-e=81/81/0 rep=1/0/355, remote name resolved and shown in Settings -> Bluetooth." },
-]
-
-[[area]]
-id = "cellular"
-status = "not-applicable"
-components = []
-paths = ["dts/liuqin.dts"]
-inputs = [
-  "Xiaomi Pad 6 Pro (liuqin) is a Wi-Fi-only tablet with no cellular modem or SIM slot.",
-]
-configuration = [
-  "No baseband or cellular components selected.",
-]
-procedure = [
-  "Not applicable.",
-]
-findings = [
-  "Hardware has no cellular baseband.",
-]
-completion = [
-  "Not applicable.",
-]
-limits = [
-  "Xiaomi Pad 6 Pro (liuqin) has no cellular modem hardware.",
-]
-next_action = [
-  "None.",
-]
-evidence = [
-  { kind = "source", reference = "dts/liuqin.dts", result = "Wi-Fi-only tablet hardware configuration with no modem node." },
-]
+status = "implemented"
+components = ["QcaBluetooth", "QcomDwc3"]
+paths = ["drivers/QcaBluetooth/**", "drivers/QcomDwc3/**", "drivers/LiuqinWifi/**", "drivers/LiuqinIdentityEthernet/**", "package/BluetoothProbe.cpp", "package/BluetoothFirmware.c", "package/WifiFirmware.c", "package/UsbProbe.cpp", "scripts/build-qca-bluetooth.py", "scripts/build-bluetooth-userspace.py", "scripts/stage-bluetooth-firmware.py", "scripts/build-identity-ethernet.py"]
+inputs = ["QCA6490 Bluetooth firmware manifest pinned to linux-firmware commit 8ac1360fee2a2144c9ece5a629fc868562ac5985 (hpbtfw21.tlv, hpnv21.bin, hpnv21g.bin).", "Synthetic built-in Ethernet identity controller; Wi-Fi disabled by default (wifi=0)."]
+configuration = ["QcaBluetooth and QcomDwc3/QcomGeniSpi updated from official main; Bluetooth userspace tools emit bluetooth-bin/bluetooth-lib addon paths expected by the sheng runtime patch.", "liuqin BluetoothFirmware.c accepts the pinned hpbtfw/hpnv names; WifiFirmware.c uses the upstream full diagnostic implementation."]
+procedure = ["Stage Bluetooth firmware with scripts/stage-bluetooth-firmware.py during packaging; inspect USB/Bluetooth rows on a future hardware boot."]
+findings = ["QCA6490 Bluetooth file naming differs from the sheng QCA7801 names, so liuqin keeps the pinned hpbtfw/hpnv validation.", "Wi-Fi is not enabled in the default macOS configuration."]
+completion = ["Bluetooth probe, userspace builder and USB controllers compile and link."]
+limits = ["Bluetooth, USB and network behavior are not hardware-tested; Wi-Fi is disabled."]
+next_action = ["Test USB gadget/host and Bluetooth bring-up when hardware testing is permitted."]
+evidence = [{ kind = "source", reference = "firmware/bluetooth/manifest.json", result = "Pinned QCA6490 Bluetooth firmware hashes and sizes." }]
 
 [[area]]
 id = "audio"
-status = "planned"
+status = "implemented"
 components = []
-paths = ["package/*Audio*", "package/*Adsp*", "package/LiuqinCs35l41.*", "package/ShengGpr.*", "hal/**", "scripts/*audio*"]
-inputs = [
-  "4x Cirrus Logic CS35L41 smart amplifiers + WCD938x onboard codec (TLMM GPIO 43 reset, SoundWire v1.7.0 swr2 @ 0x33b0000, smpb10 + bobc1) + ADSP AudioReach (adsp_region 0x9fd00000+0x3100000)",
-]
-configuration = [
-  "kernel_args enable adsp=2 audio=5 (quad speakers + WCD938x microphone); payload.runtime builds ShengAudio.driver HAL via scripts/build-sheng-audio-hal.py.",
-]
-procedure = [
-  "Play audio and record voice in Voice Memos on Build 89/91, and inspect [audio], [audio-hal], [mic], and [mic cap] in SHLOG.",
-]
-findings = [
-  "All four CS35L41 amplifiers (0x35a40 rev 0xb2) lock cleanly to tertiary TDM (48 kHz, 24-bit, 4x32-bit slots, SD1) via ADSP AudioReach.",
-  "SM8475 TX SoundWire v1.7.0 (0x01070000) requires SWRM_MCP_BUS_CTRL = BIT(1) << ee (0x4) and Master Port 1 (0x1124) per liuqin tx-port-mapping; WCD9380 enumerates as dev 1 (scp=0x223) and captures live audio (peak=5372, nonzero=95384) verified in iPadOS Voice Memos.",
-]
-completion = [
-  "Quad-speaker playback, volume HUD, and onboard WCD938x microphone recording verified on hardware.",
-]
-limits = [
-  "Only primary onboard mic (AMIC3) is routed; multi-mic beamforming is not yet enabled.",
-]
-next_action = [
-  "Tune mic gain and test Bluetooth A2DP/HFP audio.",
-]
-evidence = [
-  { kind = "device", reference = "reports/build73-daily-driver.md", command = "Play audio and record Voice Memos on Build 89/91; inspect [audio], [mic], and [mic cap] in SHLOG", revision = "ca38b00696aa01c4ba4ae9cd3a0c8ac3a3b8c42c", result = "[audio] st=60 amps=0xf/lock=0xf/err=0x0; [mic] st=9 swr=1070000 link=100001 slaves=4 scp=223 ms=67; [mic cap] st=7 status=0 peak=5372 mean=309 nonzero=95384; user confirmed live Voice Memos recording." },
-]
+paths = ["package/AudioProbe.cpp", "package/ShengAudioService.cpp", "package/ShengGpr.c", "package/ShengAudioReach.c", "package/LiuqinCs35l41.c", "package/AdspProbe.cpp", "package/AdspFirmware.c", "hal/**", "scripts/build-sheng-audio-hal.py"]
+inputs = ["SM8475 ADSP PAS1 firmware and liuqin CS35L41 amplifier support; macOS audio HAL built from hal/ShengAudioPlugIn.c."]
+configuration = ["kernel_args enable adsp=2, audio=5 and the liuqin audio probe bits; ADSP lock serialization lives in package/LiuqinScmLock.c."]
+procedure = ["Build the macOS audio HAL as part of runtime packaging; inspect ADSP and audio rows after a future hardware boot."]
+findings = ["The liuqin audio path retains the CS35L41 amplifier source and board-specific ADSP addresses from the device port."]
+completion = ["Audio HAL and kernel audio objects build cleanly."]
+limits = ["Audio playback and microphone capture are not hardware-tested."]
+next_action = ["Verify ADSP bring-up and speaker playback on hardware."]
+evidence = [{ kind = "source", reference = "scripts/build-sheng-audio-hal.py", result = "Builds the macOS audio server plug-in for the liuqin board." }]
 
 [[area]]
 id = "power"
-status = "planned"
-components = []
-paths = ["package/*Power*", "package/*Battery*", "package/*Thermal*", "scripts/*power*"]
-inputs = [
-  "PM8350/PM8350B/PM8350C/PM8450/PMK8350/PMR735A PMIC family; ADSP PMIC GLINK battery telemetry",
-]
-configuration = [
-  "kernel_args enable battery=1 adsp=2 thermal=1 thermal-level=1 gpu-dcvs=1; ADT sets sleep-disabled=1 and vmm-present=1.",
-]
-procedure = [
-  "Boot Build 80 / Build 91 and verify iPadOS battery telemetry, AppleSMCSensorDispatcher thermal pressure, and screen-off CPU/GPU standby power.",
-]
-findings = [
-  "ADSP PMIC GLINK reports accurate battery percentage, voltage, current, and temperature; with GPU DCVS + screen-off floor enabled, idle battery draw dropped from -2,680 mA to -457 mA.",
-  "SM8475 dual TSENS controllers (tsens0 @ 0xc263000/0xc222000, tsens1 @ 0xc265000/0xc223000) publish AppleSMCSensorDispatcher and drive iPadOS thermal pressure levels.",
-]
-completion = [
-  "Battery telemetry, TSENS thermal pressure, and screen-off CPU/GPU standby power saving verified on hardware.",
-]
-limits = [
-  "sleep-disabled=1 keeps the SoC awake while the screen is off; deep platform sleep is not yet ported.",
-]
-next_action = [
-  "Port ShengSleep (platform-sleep=1) for deep standby.",
-]
-evidence = [
-  { kind = "device", reference = "reports/build73-daily-driver.md", command = "Boot Build 80 / Build 91; inspect [io] bat= and AppleSMCSensorDispatcher", revision = "ca38b00696aa01c4ba4ae9cd3a0c8ac3a3b8c42c", result = "Idle draw reduced to -457 mA; AppleSMCSensorDispatcher registered cleanly." },
-]
+status = "implemented"
+components = ["SoftwareAES"]
+paths = ["drivers/SoftwareAES/**", "package/ShengBattery.cpp", "package/ShengBattmgr.c", "package/ShengChargeAuth.c", "package/ThermalProbe.cpp", "package/ThermalLevel.cpp", "package/BootPower.h", "package/BootReset.c", "package/LiuqinScmLock.c"]
+inputs = ["liuqin battery/charger probes (PMK8350/charging), thermal probe and software AES provider."]
+configuration = ["SoftwareAES was updated from official main and is compiled by build-liuqin-gop-display-27.py with the macOS 27.3 fixture.", "BootReset uses the upstream BootPower helper for PSCI platform halt/restart; system sleep/standby hooks are weak defaults on liuqin."]
+procedure = ["Inspect battery, charger, thermal and power rows after a future hardware boot."]
+findings = ["Thermal and battery probes keep the liuqin SM8475 sensor configuration; software AES satisfies AppleImage4's IOAESAccelerator wait."]
+completion = ["Power, thermal, battery and SoftwareAES objects compile and link."]
+limits = ["Power management and charging behavior are not hardware-tested."]
+next_action = ["Verify battery, charging and thermal reporting on hardware."]
+evidence = [{ kind = "source", reference = "drivers/SoftwareAES/NativeAES.cpp", result = "Software AES accelerator updated from official main for macOS 27.3." }]
 
 [[area]]
 id = "packaging"
-status = "planned"
+status = "implemented"
 components = []
-paths = ["scripts/package.sh", "patches/**"]
-inputs = [
-  "UniXNU build driver (./unixnu) and GitHub Actions macos-26 runner",
-]
-configuration = [
-  "scripts/package.sh follows the UniXNU Format 2 packaging contract.",
-  ".github/workflows/macos-build.yml builds the arm64e iPadOS 27.0.1 kernel, MH_FILESET prelink, UEFI firmware, Turnip/Metal/AppSync runtime, and 161 MiB boot.img.",
-]
-procedure = [
-  "Dispatch .github/workflows/macos-build.yml on GitHub Actions macos-26 and download the liuqin-ipados27-bootimg artifact.",
-]
-findings = [
-  "GitHub Actions macos-26 reproducibly builds the complete arm64e iPadOS 27.0.1 boot.img end-to-end.",
-  "Setting payload.size_mib=160 keeps the output boot.img at 161 MiB so it can be flashed directly to boot_a (192 MiB) without repacking.",
-]
-completion = [
-  "Reproducible CI builds produce a boot.img verified both via fastboot boot and standalone boot_a flash.",
-]
-limits = [
-  "Requires GitHub Actions macos-26 (or Apple Silicon macOS with Xcode 26) for arm64e XNU + MH_FILESET prelinking.",
-]
-next_action = [
-  "Keep CI caches and board.toml size_mib=160 in sync with upstream UniXNU.",
-]
+paths = ["scripts/**", ".github/workflows/**", "board.toml"]
+inputs = ["External UniXNU main checkout, uefi-sheng main checkout and local macOS 27.3 IPSW cache; local Data seed (not committed)."]
+configuration = ["scripts/package.sh wraps unixnu release with the liuqin 16 KiB/4 KiB defconfig selection, 8 GB UEFI target and m2v GPU backend.", ".github/workflows/macos-lab.yml follows the Format 2 flow: prepare-macos-install.py writes the defconfig, then kernel/package/firmware/userdata/payload/bootimg; only build reports are uploaded as artifacts.", "No images, IPSW, Data seed or build outputs are committed or released; all remain local until explicit hardware testing."]
+procedure = ["scripts/package.sh --os macos --page-size 16k --gpu-backend m2v --uefi ../uefi-sheng; then build-userdata-macos.py --page-size 16k."]
+findings = ["prepare-macos-install.py and build-userdata-macos.py now run the explicit defconfig step, matching the standard Format 2 flow and fresh-checkout workflows.", "The old userdata and iPadOS-only workflows/configs were removed; the repository keeps only the macOS 27.3 build path."]
+completion = ["Local kernel, package, firmware, userdata, payload and bootimg build actions complete without images being published."]
+limits = ["The OCI workflow has not been run on hosted runners; outputs are build-tested locally only."]
+next_action = ["Run the workflow once on a fork if CI validation is desired, keeping images uncommitted."]
 evidence = [
-  { kind = "device", reference = "https://github.com/menglilongxia/UniXNU-liuqin-ipados27/actions/runs/46781317288", command = "Run macos-build.yml (Build #73) and boot/flash resulting boot.img on Xiaomi Pad 6 Pro", revision = "9ac08a50a0b3f953d1938344d9f751cc77947046", result = "CI Build #73 succeeded and its boot.img (and log=0 160 MiB repack) booted cleanly on hardware." },
+  { kind = "source", reference = "scripts/package.sh", result = "liuqin packaging wrapper with standard Format 2 flow and m2v/8 GB constraints." },
+  { kind = "source", reference = ".github/workflows/macos-lab.yml", result = "macOS lab build workflow that uploads only reports, never images." },
 ]
 
 [[area]]
 id = "diagnostics"
-status = "planned"
+status = "implemented"
 components = []
-paths = ["scripts/check-*", "scripts/read-liuqin-log.py", "package/*Diagnostic*", "unixnu.lock"]
-inputs = [
-  "UEFI SimpleFbDxe console, XNU panic_screen=true, BootLog.c reserved UFS log window, and read-only Linux USB NCM log reader",
-]
-configuration = [
-  "panic_screen=true in board.toml [payload]; BootLog.c writes structured telemetry slots and msgbuf ring when log=1 is passed.",
-]
-procedure = [
-  "Boot with log=1, return to fastboot, boot liuqin-linux-log.img, and run python3 scripts/read-liuqin-log.py --http --out logs.",
-]
-findings = [
-  "Read-only Linux USB NCM log puller extracts full SHLOG snapshots and 128 KiB kernel msgbuf without a hardware UART and safely reboots back to fastboot.",
-  "Default daily-driver board.toml sets log=0 to avoid periodic UFS writes; add log=1 when capturing diagnostics.",
-]
-completion = [
-  "Structured hardware telemetry and kernel message capture verified across 73 builds without hardware UART.",
-]
-limits = [
-  "Requires temporarily enabling log=1 in kernel_args to capture SHLOG.",
-]
-next_action = [
-  "Maintain read-liuqin-log.py compatibility with upstream UniXNU SHLOG v5.",
-]
-evidence = [
-  { kind = "device", reference = "reports/build73-daily-driver.md", command = "fastboot boot liuqin-linux-log.img && python3 scripts/read-liuqin-log.py --http --out logs", revision = "9ac08a50a0b3f953d1938344d9f751cc77947046", result = "Captured and decoded liuqin-b73-00000008ea16a815 (155 slots, 128 KiB msgbuf, 0 errors)." },
-]
+paths = ["package/**", "scripts/gen-liuqin-weak-defaults.py", "scripts/read-liuqin-log.py"]
+inputs = ["Upstream main BootLog/BootDiagExport sources plus liuqin weak-default generator for optional providers not selected by liuqin."]
+configuration = ["UFS log boot argument log=1 is enabled in payload.kernel_args.", "BootLogDefaults and BootDiagExport weak imports are resolved with generated hidden weak defaults at kernel archive build time."]
+procedure = ["Read UFS logs with scripts/read-liuqin-log.py after a future hardware boot; kernel build fails on any unresolved symbol."]
+findings = ["Comma-separated weak_import declarations and struct/enum types for BootLog/BootDiagExport are handled by scripts/gen-liuqin-weak-defaults.py, compiled with their matching osfmk/BSD kernel recipes."]
+completion = ["Kernel links with the full upstream diagnostic sources and no unresolved diagnostic symbols."]
+limits = ["Diagnostic output has not been collected from hardware."]
+next_action = ["Collect UFS logs from a first non-destructive RAM boot when testing is authorized."]
+evidence = [{ kind = "source", reference = "scripts/gen-liuqin-weak-defaults.py", result = "Generates hidden weak defaults for unselected optional diagnostic providers." }]

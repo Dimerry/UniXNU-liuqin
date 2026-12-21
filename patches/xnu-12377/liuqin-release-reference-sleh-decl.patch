@@ -1,0 +1,22 @@
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -762,6 +762,7 @@
+ }
+ #endif // MACH_ASSERT
+ 
++extern int proc_pid(struct proc *);
+ TUNABLE(bool, bt_h4_pacfix, "bt-h4-pacfix", true);
+ volatile uint64_t bt_h4_pacfix_count = 0;
+ 
+@@ -822,7 +823,11 @@
+ 	}
+ 
+ 	uint64_t count = os_atomic_inc(&bt_h4_pacfix_count, relaxed);
++#if HAS_SET_SAVED_STATE_PC
+ 	set_saved_state_pc(state, lr);
++#else
++	saved_state64(state)->pc = (unsigned long)lr;
++#endif
+ 	printf("[bt-h4-pacfix] guarded bluetoothd[%d] H4 NULL pre-stop PAC fault at pc=0x%llx -> ret lr=0x%llx (count=%llu)\n",
+ 	    proc_pid(p), (unsigned long long)pc, (unsigned long long)lr, (unsigned long long)count);
+ 	return true;

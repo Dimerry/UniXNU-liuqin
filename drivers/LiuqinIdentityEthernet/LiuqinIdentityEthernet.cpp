@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
 // A7 experiment: native Ethernet identity, no transport or simulated carrier.
 #include <IOKit/IOLib.h>
 #include <IOKit/IOPlatformExpert.h>

@@ -6,6 +6,7 @@ legacy-display-24A446.json. The kernel is arm64e: every vtable entry of the owne
 callers authenticate with, so every original slot is declared under a name whose discriminator is that slot's diversity. Original
 code is bound at its fileset address plus the collection slide; no original instruction or vtable is changed.
 """
+import argparse
 import hashlib
 import json
 import os
@@ -14,6 +15,13 @@ import struct
 import subprocess
 import sys
 from kernel_target import ARCH, IOS_VERSION, TRIPLE
+
+_parser = argparse.ArgumentParser(add_help=False)
+_parser.add_argument('--pagesize', default=os.environ.get('UNIXNU_PAGE_SIZE') or '16384')
+_cli_args, _ = _parser.parse_known_args()
+PAGE_SIZE = int(_cli_args.pagesize)
+if PAGE_SIZE not in (4096, 16384):
+    raise SystemExit(f'Unsupported --pagesize {PAGE_SIZE} (expected 4096 or 16384)')
 # The OS profile's build selects the class fixtures: the reviewed iPadOS 27 ones, or the macOS 27.3 ones that
 # gen-board-abi.py writes from the symbols of the macOS collection.
 BUILD = os.environ.get('UNIXNU_IPSW_BUILD') or '24A446'
@@ -88,7 +96,10 @@ PROTOTYPES = {
     # Slot 366: swap_wait_gated calls it (this only, result logged) after a swap waited 5 s, then cancels its own queue (slot 367).
     'cancelSwapsAfterTimeout': 'bool cancelSwapsAfterTimeout()',
     # Slot 316 initializes optional family state and returns void; x0 is not an IOSurface result.
-    'create_default_fb_surface': 'void create_default_fb_surface()'}
+    'create_default_fb_surface': 'void create_default_fb_surface()',
+    # Slot 367 (macOS 26C5035r) / 263 (iPadOS 24A446): IOMobileFramebuffer::protection_bits() (div 0x3ede)
+    # feeds IOMobileFramebufferGetProtectionOptions (selector 82); returning 0 prevents protected IOSurfaces.
+    'protectionBits': 'uint64_t protectionBits()'}
 # A macOS fixture carries its own prototypes (the reference labels plus the family hooks it implements).
 PROTOTYPES = abi.get('prototypes', PROTOTYPES)
 by_slot = {slot: name for name, slot in abi['methods'].items()}
@@ -108,6 +119,7 @@ MACOS_CONSTANTS = ('#define NATIVE_LEGACY_MACOS 1\n'
     f"static constexpr unsigned kLegacySwapInfoTime={D.get('swap_info_time', 0)},kLegacySwapInfoHeld={D.get('swap_info_held', 0)};\n"
     f"static constexpr unsigned kNotifyAsyncReference={N.get('async_reference', 0)},kNotifyMask={N.get('mask', 0)},kNotifyLastTime={N.get('last_time', 0)};\n"
     ) if MACOS else ''
+PROTECTION_DEFINE = '#define NATIVE_LEGACY_PROTECTION_BITS 1\n' if 'protectionBits' in abi['methods'] else ''
 header = f'''// SPDX-License-Identifier: BSD-2-Clause-Patent
 // Opaque ABI storage for the original iPadOS 27 (24A446) class, generated from {ABI_PATH.name}. Each original slot is declared
 // under a name whose pointer-authentication discriminator is the original slot's diversity (the names below), so original
@@ -119,11 +131,11 @@ extern "C" OSObject *native_legacy_default_surface_create(OSObject *,uint32_t,ui
 struct OriginalLegacySwapRequest;
 struct OriginalLegacyStateRequest {{uint32_t skipRequested,requested,skipPowered,powered;uint8_t changed;uint8_t pad[11];}};
 static constexpr unsigned kLegacyVsyncClients={D['vsync_clients']};
-static constexpr unsigned kRequestRect0={R['rect0']},kRequestRect1={R['rect1']},kRequestMasks={R['masks']},kRequestOptions={R['options']},kRequestDims={R['dims']},kRequestSurfaces={R['surfaces']};
+static constexpr unsigned kRequestRect0={R['rect0']},kRequestRect1={R['rect1']},kRequestMasks={R['masks']},kRequestOptions={R['options']},kRequestDims={R['dims']},kRequestSurfaces={R['surfaces']},kRequestNext={R['next']};
 #define NATIVE_LEGACY_LEAVES(LEAF) {leaves}
 #define NATIVE_LEGACY_DEFAULT_SURFACE 1
 #define NATIVE_LEGACY_CANCEL_SWAPS 1
-{MACOS_CONSTANTS}static constexpr unsigned kLegacyDefaultSurface={D['default_surface']};
+{PROTECTION_DEFINE}{MACOS_CONSTANTS}static constexpr unsigned kLegacyDefaultSurface={D['default_surface']};
 {''.join(renames)}class IOMobileFramebufferLegacy : public IOService {{
  OSDeclareAbstractStructors(IOMobileFramebufferLegacy)
  unsigned char originalPrivate[{abi['instance_size']}-sizeof(IOService)];
@@ -147,6 +159,11 @@ public:
  const OriginalLegacySwapRequest *pendingSwapRequest() const {{
   const OriginalLegacySwapRequest *request=nullptr;
   memcpy(&request,reinterpret_cast<const unsigned char *>(this)+{D['head']},sizeof(request));return request;
+ }}
+ const OriginalLegacySwapRequest *queuedAfter(const OriginalLegacySwapRequest *request) const {{
+  if(!request)return nullptr;
+  const OriginalLegacySwapRequest *next=nullptr;
+  memcpy(&next,reinterpret_cast<const unsigned char *>(request)+kRequestNext,sizeof(next));return next;
  }}
  // Tail queue: head {D['head']}, tail pointer {D['tail']}, each request's next {R['next']} and previous-link {R['prev']}; the head moves
  // to the current-swap slot {D['current']} for the original completion body.
@@ -308,10 +325,15 @@ if 'directBootStride' not in nld_text:
             '    }',
         ),
     ]
-    for old_s, new_s in replacements:
-        require(old_s in nld_text, f'NativeLegacyDisplay.cpp DPU patch target missing: {old_s[:60]}')
-        nld_text = nld_text.replace(old_s, new_s, 1)
-    nld_path.write_text(nld_text)
+    if all(old_s in nld_text for old_s, _ in replacements):
+        for old_s, new_s in replacements:
+            nld_text = nld_text.replace(old_s, new_s, 1)
+        nld_path.write_text(nld_text)
+    else:
+        # Newer GopFramebuffer refactored direct scanout for SM8550 DPU 9.0. Liuqin's configured
+        # payload uses dpu-scanout=0 (GPU presentation), so retain the upstream direct-scanout code
+        # until the SM8475 DPU 8.1 auto-detection is re-ported onto the new driver.
+        print('NOTE: NativeLegacyDisplay direct-scanout source changed; retaining upstream code (liuqin uses dpu-scanout=0)')
 
 print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeLegacyDisplay'], text=True), end='')
 
@@ -558,11 +580,27 @@ extern "C" __attribute__((weak, visibility("hidden"))) bool sm8550_gcc_update32(
     IOLockUnlock(lock);
     return ok;
 }
+// Optional display-standby, DPU vblank/UBWC and external-display hooks of the shared GopFramebuffer.
+// liuqin uses the GPU presentation path (dpu-scanout=0); these no-op defaults keep the shared driver's
+// weak imports linked without the SM8550 DPU 9.0 backend or panel-standby stack.
+extern "C" __attribute__((weak, visibility("hidden"))) volatile uint32_t sheng_system_sleeping = 0;
+extern "C" __attribute__((weak, visibility("hidden"))) volatile uint32_t native_external_display_active = 0;
+extern "C" __attribute__((weak, visibility("hidden"))) void sheng_display_standby_notify(bool) {}
+extern "C" __attribute__((weak, visibility("hidden"))) void sheng_display_standby_wait_awake(void) {}
+extern "C" __attribute__((weak, visibility("hidden"))) void sheng_gpu_note_display_wait(void) {}
+extern "C" __attribute__((weak, visibility("hidden"))) int sheng_dpu_vblank_register(void (*)(void *), void *) {return -1;}
+extern "C" __attribute__((weak, visibility("hidden"))) void sheng_dpu_vblank_arm(bool) {}
+extern "C" __attribute__((weak, visibility("hidden"))) uint64_t sheng_dpu_vblank_last_abs(void) {return 0;}
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_ubwc_ready(void) {return false;}
+extern "C" __attribute__((weak, visibility("hidden"))) void native_dpu_set_scanout_slot(unsigned, uint64_t) {}
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_retain_ubwc_companion(uint64_t, IOMemoryDescriptor **, uint32_t *, uint32_t *, uint32_t *, uint32_t *) {return false;}
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_ubwc_companion_matches(uint64_t, const IOMemoryDescriptor *, bool) {return false;}
+extern "C" __attribute__((weak, visibility("hidden"))) void sheng_wait_display_ready(uint32_t) {}
 ''')
 compile_cpp(support, OUT / 'LegacyDisplaySupport27.o')
 # The keystore state service (AppleKeyStoreState) and its probe, unchanged from iPadOS 17.
 keystore_source = ROOT / 'kits/sheng/KeyStoreProbe.cpp'
-compile_cpp(keystore_source, OUT / 'KeyStoreProbe.o')
+compile_cpp(keystore_source, OUT / 'KeyStoreProbe.o', ('-I', str(ROOT / 'drivers/AppleKeyStoreState')))
 print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeKeyStoreEvents'], text=True), end='')
 keyevents = ROOT / 'build/apple-key-store-state'
 keyevents_late = keyevents / 'NativeKeyStoreEvents.late.o'
@@ -691,9 +729,20 @@ for stem in ('AppleARMBacklight', 'ShengBattery', 'ShengAudioService', 'ThermalL
          board_dir / (stem + '.o'), board_dir / (stem + '.late.o')])
     board_objects.append(board_dir / (stem + '.late.o'))
 for stem in ('GeniI2c', 'QcomMdt', 'FatVolume', 'QcomSmem', 'QcomSmp2p', 'QcomGlink', 'QcomQmp', 'QcomRpmh',
-             'ShengBattmgr', 'ShengChargeAuth', 'ShengGpr', 'ShengAudioReach', 'LiuqinCs35l41'):
+             'ShengBattmgr', 'ShengChargeAuth', 'ShengGpr', 'ShengAudioReach', 'LiuqinCs35l41', 'LiuqinScmLock'):
     compile_c(KITS / (stem + '.c'), board_dir / (stem + '.o'))
     board_objects.append(board_dir / (stem + '.o'))
+# Hidden weak defaults for optional sheng diagnostic providers that liuqin does not select.
+# BootLog.c and BootDiagExport.c are built with different include contexts (osfmk vs BSD),
+# so each gets its own defaults object compiled with its matching kernel recipe.
+for stem, recipe in (('BootLog', 'osfmk/DEVELOPMENT/startup.o.json'),
+                     ('BootDiagExport', 'bsd/DEVELOPMENT/kern_exec.o.json')):
+    diagnostic_defaults_source = OUT / f'Liqin{stem}DiagnosticDefaults.c'
+    extra_sources = [KITS / 'ShengPowerPolicy.h'] if stem == 'BootDiagExport' else []
+    run([sys.executable, DEVICE / 'scripts/gen-liuqin-weak-defaults.py', diagnostic_defaults_source,
+         KITS / f'{stem}.c', *extra_sources], text=True)
+    compile_c(diagnostic_defaults_source, OUT / f'Liqin{stem}DiagnosticDefaults.o', recipe)
+    board_objects.append(OUT / f'Liqin{stem}DiagnosticDefaults.o')
 compile_c(KITS / 'AdspFirmware.c', board_dir / 'AdspFirmware.o', 'bsd/DEVELOPMENT/kern_exec.o.json')
 board_objects.append(board_dir / 'AdspFirmware.o')
 tm_bytes = tm_fw.read_bytes()
@@ -908,7 +957,7 @@ if aes_abi_path.is_file() and aes_src.is_file():
     input_objects += [aes_late, AES_OUT / 'aes-bindings.o', AES_OUT / 'aes-addresses.o', AES_OUT / 'SoftwareAesProbe.o']
     print(f'SoftwareAES (24A446): {len(aes_used)} original bindings, {aes_vt} matches all {len(aes_slots)} diversities')
 
-# QCA6490 Wi-Fi (SM8475 PCIe0 + MHI + ath11k + iPadOS 27 WifiNet) when built by build-liuqin-ath11k.py.
+# QCA6490 Wi-Fi (SM8475 PCIe0 + MHI + ath11k + iPadOS 27 WifiNet) when a local Wi-Fi archive is built.
 wifi_build = ROOT / 'build/liuqin-wifi'
 wifi_shared = Path(os.environ.get('LIUQIN_ATH12K_SHARED') or '')
 wifi_linked = wifi_build / 'LiuqinAth11k-linked.o'
@@ -937,6 +986,7 @@ sources = [
     source,
     ROOT / 'scripts' / ABI_PATH.name,
     keystore_source,
+    KITS / 'AksDiagExport.h',
     ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp',
     hid_abi_path,
     hid_probe,
@@ -958,6 +1008,10 @@ sources = [
     KITS / 'ShengAudioReach.h',
     KITS / 'LiuqinCs35l41.c',
     KITS / 'LiuqinCs35l41.h',
+    KITS / 'LiuqinScmLock.c',
+    DEVICE / 'scripts/gen-liuqin-weak-defaults.py',
+    KITS / 'BootLog.c',
+    KITS / 'BootDiagExport.c',
     KITS / 'AppleARMBacklight.cpp',
     KITS / 'UsbProbe.cpp',
     KITS / 'GeniI2c.c',

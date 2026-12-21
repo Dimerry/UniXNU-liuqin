@@ -784,31 +784,4 @@ void native_legacy_display_late_probe(void) {
 }
 }
 
-#if XNU_TARGET_OS_OSX
-// macOS XNU calls this optional diagnostic hook before exit1.
-extern "C" void native_exit_trace(int pid,const char *name,int status) {
-    if(name && (!strcmp(name,"WindowServer") || !strcmp(name,"loginwindow")))
-        printf("exit-trace: pid %d %s status %d\n",pid,name,status);
-    unsigned diag=0;
-    if(!name || !PE_parse_boot_argn("lqdiag",&diag,sizeof(diag)) || !diag)return;
-    static int keychain=-1,cert=-1,acl=-1,hod=-1;
-    static unsigned certCount;
-    int *slot=nullptr;
-    if(!strcmp(name,"systemkeychain"))slot=&keychain;
-    if(!strcmp(name,"certtool")) {
-        slot=&cert;
-        __atomic_fetch_add(&certCount,1u,__ATOMIC_RELAXED);
-    }
-    if(!strcmp(name,"lkdc_acl"))slot=&acl;
-    if(!strcmp(name,"hod-admin"))slot=&hod;
-    if(slot) {
-        __atomic_store_n(slot,status,__ATOMIC_RELAXED);
-        printf("LQ KDC %s[%d] exit=%d\n",name,pid,status);
-    }
-    if(!strcmp(name,"digest-service"))
-        printf("LQ KDC exits keychain=%d cert=%d (n=%u) acl=%d hod=%d\n",
-               __atomic_load_n(&keychain,__ATOMIC_RELAXED),__atomic_load_n(&cert,__ATOMIC_RELAXED),
-               __atomic_load_n(&certCount,__ATOMIC_RELAXED),__atomic_load_n(&acl,__ATOMIC_RELAXED),
-               __atomic_load_n(&hod,__ATOMIC_RELAXED));
-}
-#endif
+// native_exit_trace is provided by the upstream BootUiTraceProbe source.

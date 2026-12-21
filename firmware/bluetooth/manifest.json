@@ -1,7 +1,7 @@
 {
   "repository": "https://gitlab.com/kernel-firmware/linux-firmware",
-  "commit": "main",
-  "raw_base": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/qca/",
+  "commit": "8ac1360fee2a2144c9ece5a629fc868562ac5985",
+  "raw_base": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/8ac1360fee2a2144c9ece5a629fc868562ac5985/qca/",
   "files": {
     "hpbtfw21.tlv": {
       "bytes": 163332,

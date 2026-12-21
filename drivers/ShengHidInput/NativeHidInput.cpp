@@ -14,9 +14,12 @@
 #include <IOKit/IOTimerEventSource.h>
 #include <libkern/c++/OSString.h>
 #include <libkern/c++/OSIterator.h>
+#include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSNumber.h>
 #include <pexpert/pexpert.h>
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 #include <IOKit/IODeviceTreeSupport.h>
+#include <IOKit/IONotifier.h>
 #include <libkern/c++/OSData.h>
 #endif
 #if __has_feature(ptrauth_calls)
@@ -45,6 +48,15 @@ static const unsigned char descriptor[]={
     0x19,0x00,0x29,0x65,0x15,0x00,0x25,0x65,
     0x75,0x08,0x95,0x06,0x81,0x00,
     0x85,0x02,0x05,0x0c,0x09,0x40,0x09,0x30,0x09,0xe9,0x09,0xea,0x15,0x00,0x25,0x01,
+    0x75,0x01,0x95,0x04,0x81,0x02,
+    0x75,0x04,0x95,0x01,0x81,0x03,0xc0
+};
+// Consumer Control Application collection (UsagePage=0x0C / Usage=0x01) for built-in physical
+// Power/Volume buttons: matches in-kernel IOHIDEventDriver (IOProbeScore = 50000) so physical
+// Power/Volume single-press wake/lock routes directly without DriverKit swallowing Report 2.
+static const unsigned char powerKeyDescriptor[]={
+    0x05,0x0c,0x09,0x01,0xa1,0x01,0x85,0x02,
+    0x09,0x40,0x09,0x30,0x09,0xe9,0x09,0xea,0x15,0x00,0x25,0x01,
     0x75,0x01,0x95,0x04,0x81,0x02,
     0x75,0x04,0x95,0x01,0x81,0x03,0xc0
 };
@@ -83,8 +95,8 @@ static void install(IORegistryEntry *) {}
 #else
 enum {kSlots=256,kDispatch=198,kGetType=18,kGetInteger=23,kSetInteger=24,kGetFixed=25,kContacts=256};
 enum : uint32_t {kDigitizer=11,kX=0xB0000,kY=0xB0001,kIndex=0xB0005,kMask=0xB0007,kTouch=0xB0009,kMaskTouch=2,kFromEdgeTip=0x800};
-// 48 panel pixels of 1800 x 2880 (Xiaomi Pad 6 Pro liuqin portrait panel), in the driver's normalised IOFixed coordinates.
-static const int32_t kEdgeX=48*65536/1800,kEdgeY=48*65536/2880;
+// 48 panel pixels of 3048 x 2032 (the sweet reference uses 48 px), in the driver's normalised IOFixed coordinates.
+static const int32_t kEdgeX=48*65536/3048,kEdgeY=48*65536/2032;
 #if __has_feature(ptrauth_calls)
 static void (*originalDispatch)(IOService *,OSObject *,IOOptionBits);
 #else
@@ -253,6 +265,20 @@ class NativeHidInput : public IOHIDDevice {
     // The digitizer is a separate service from the keyboard: backboardd matches digitizers by primary usage page/usage
     // (Digitizer/Touch Screen) and the Built-In flag, which a combined keyboard-first descriptor would not provide.
     bool touchOnly=false;
+    IONotifier *touchMatching=nullptr;
+    static bool touchPublished(void *target, void *, IOService *driver, IONotifier *) {
+        NativeHidInput *self=static_cast<NativeHidInput *>(target);
+        IOService *provider=driver;
+        for(unsigned depth=0;provider && depth<4;++depth) {
+            provider=provider->getProvider();
+            if(provider==self) {
+                native_hid_live_checkpoint(self);
+                break;
+            }
+        }
+        return true;
+    }
+    bool powerKeyOnly=false;
     bool eventDriverFound=false;
     IOReturn submitReport(IOMemoryDescriptor *report) {
 #if defined(NATIVE_HID_SOURCE_API) && NATIVE_HID_SOURCE_API
@@ -262,22 +288,28 @@ class NativeHidInput : public IOHIDDevice {
 #endif
     }
     uint32_t lastSeq=0;
+    // Atomic mirror of whether any prevIds[] slot is currently active, checked lock-free in touchNotify.
+    volatile uint32_t hasActiveSlots=0;
     // Fingers sent as down in the previous report; a vanished identifier gets one explicit tip-up report.
     int prevIds[TOUCH_FINGERS]={-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
     int prevX[TOUCH_FINGERS]={},prevY[TOUCH_FINGERS]={};
+    bool touchRetry=false;
     static unsigned transformCoordinate(int value,int maximum) {
         if(value<0)value=0;if(value>=maximum)value=maximum-1;
         return (unsigned)((long long)value*32767/(maximum-1));
     }
-    // One finger set to the event driver. The touch thread (kits/sheng/TouchProbe.cpp) calls touchNotify after it publishes a frame; there is no timer
-    // watching the seqlock any more (it woke the work loop every 8 ms for nothing).
+    // The panel thread publishes a coherent contact set before notifying the HID work loop.
     static void touchNotify(void *context) {
         NativeHidInput *self=static_cast<NativeHidInput *>(context);
-        if(self && self->inputLoop)self->inputLoop->runAction(&NativeHidInput::touchAction,self);
+        if(!self || !self->inputLoop)return;
+        if(__atomic_load_n(&native_touch_count,__ATOMIC_ACQUIRE)==0 &&
+           !__atomic_load_n(&self->hasActiveSlots,__ATOMIC_ACQUIRE))return;
+        self->inputLoop->runAction(&NativeHidInput::touchAction,self);
     }
     static IOReturn touchAction(OSObject *owner,void *,void *,void *,void *) {
         NativeHidInput *self=OSDynamicCast(NativeHidInput,owner);if(!self)return kIOReturnSuccess;
         self->touchSend();
+        if(self->touchOnly && self->touchRetry && self->timer)self->timer->setTimeoutMS(8);
         return kIOReturnSuccess;
     }
     void touchSend() {
@@ -286,25 +318,16 @@ class NativeHidInput : public IOHIDDevice {
         uint32_t before=native_touch_seq;
         if((before&1) || before==self->lastSeq)return;
         __asm__ volatile("dmb ish":::"memory");
-        unsigned count=native_touch_count;if(count>TOUCH_FINGERS)count=TOUCH_FINGERS;
-        int ids[TOUCH_FINGERS],xs[TOUCH_FINGERS],ys[TOUCH_FINGERS];
+        const unsigned inputSlots=sizeof(native_touch_ids)/sizeof(native_touch_ids[0]);
+        unsigned count=native_touch_count;if(count>inputSlots)count=inputSlots;
+        int ids[inputSlots],xs[inputSlots],ys[inputSlots];
         for(unsigned i=0;i<count;++i){ids[i]=native_touch_ids[i];xs[i]=native_touch_xs[i];ys[i]=native_touch_ys[i];}
         __asm__ volatile("dmb ish":::"memory");
-        if(native_touch_seq!=before)return;      // torn read: retry on the next tick
-        self->lastSeq=before;
-        // Sizes follow the NT36532 coordinate range on liuqin (1800 x 2880 panel, x10 sub-pixel scale -> 18000 x 28800).
+        if(native_touch_seq!=before)return;      // torn read: retry on next notify or tick
+        // Sizes follow the axis maxima of the touch core: 30480 long, 20320 short, mapped to the same 0..32767 range.
         unsigned char report[1+TOUCH_FINGERS*6+1]={3};
         unsigned slot=0;
         int nextIds[TOUCH_FINGERS],nextX[TOUCH_FINGERS],nextY[TOUCH_FINGERS];
-        for(unsigned i=0;i<count && slot<TOUCH_FINGERS;++i,++slot) {
-            unsigned x=transformCoordinate(xs[i],18000),y=transformCoordinate(ys[i],28800);
-            unsigned char *f=report+1+slot*6;
-            f[0]=3;f[1]=(unsigned char)(ids[i]&0xff);f[2]=(unsigned char)x;f[3]=(unsigned char)(x>>8);f[4]=(unsigned char)y;f[5]=(unsigned char)(y>>8);   // tip, valid
-            nextIds[slot]=ids[i];nextX[slot]=(int)x;nextY[slot]=(int)y;
-        }
-        const unsigned downCount=slot;
-        if(downCount>=2)edge::native_touch_hid_multi[0]=edge::native_touch_hid_multi[0]+1;
-        if(downCount>edge::native_touch_hid_multi[1])edge::native_touch_hid_multi[1]=downCount;
         // Identifiers that were down and are gone: tip up at the last known position. They are matched by identifier, not by slot:
         // the producer packs its fingers, so when one lifts the others move down a slot and a slot match would lift a finger still
         // down and leave the lifted one stuck.
@@ -312,7 +335,7 @@ class NativeHidInput : public IOHIDDevice {
             const int id=self->prevIds[j];
             if(id<0)continue;
             bool kept=false;
-            for(unsigned i=0;i<downCount && !kept;++i)kept=(ids[i]&0xff)==(id&0xff);
+            for(unsigned i=0;i<count && !kept;++i)kept=ids[i]>=0 && (ids[i]&0xff)==(id&0xff);
             if(kept || slot>=TOUCH_FINGERS)continue;
             unsigned char *f=report+1+slot*6;
             f[0]=2;f[1]=(unsigned char)(id&0xff);   // tip up, valid
@@ -320,15 +343,42 @@ class NativeHidInput : public IOHIDDevice {
             f[4]=(unsigned char)self->prevY[j];f[5]=(unsigned char)(self->prevY[j]>>8);
             ++slot;edge::native_touch_hid_multi[2]=edge::native_touch_hid_multi[2]+1;
         }
-        for(unsigned j=0;j<TOUCH_FINGERS;++j) {
-            self->prevIds[j]=j<downCount?nextIds[j]:-1;
-            if(j<downCount){self->prevX[j]=nextX[j];self->prevY[j]=nextY[j];}
+        unsigned downCount=0;
+        for(unsigned pass=0;pass<2;++pass) {
+            for(unsigned i=0;i<count && slot<TOUCH_FINGERS;++i) {
+                if(ids[i]<0)continue;
+                bool dup=false;
+                for(unsigned k=0;k<downCount && !dup;++k)dup=(nextIds[k]&0xff)==(ids[i]&0xff);
+                if(dup)continue;
+                bool previouslyDown=false;
+                for(unsigned j=0;j<TOUCH_FINGERS && !previouslyDown;++j)
+                    previouslyDown=self->prevIds[j]>=0 && (ids[i]&0xff)==(self->prevIds[j]&0xff);
+                if(previouslyDown!=(pass==0))continue;
+                unsigned x=transformCoordinate(xs[i],30480),y=transformCoordinate(ys[i],20320);
+                unsigned char *f=report+1+slot*6;
+                f[0]=3;f[1]=(unsigned char)(ids[i]&0xff);f[2]=(unsigned char)x;f[3]=(unsigned char)(x>>8);f[4]=(unsigned char)y;f[5]=(unsigned char)(y>>8);
+                nextIds[downCount]=ids[i];nextX[downCount]=(int)x;nextY[downCount]=(int)y;
+                ++slot;++downCount;
+            }
         }
-        if(!slot)return;
+        __atomic_store_n(&self->hasActiveSlots,downCount>0?1u:0u,__ATOMIC_RELEASE);
+        if(downCount>=2)edge::native_touch_hid_multi[0]=edge::native_touch_hid_multi[0]+1;
+        if(downCount>edge::native_touch_hid_multi[1])edge::native_touch_hid_multi[1]=downCount;
+        if(!slot){self->lastSeq=before;self->touchRetry=false;return;}
         report[1+TOUCH_FINGERS*6]=(unsigned char)slot;
         IOBufferMemoryDescriptor *buffer=IOBufferMemoryDescriptor::withBytes(report,sizeof(report),kIODirectionNone);
         IOReturn result=buffer?self->submitReport(buffer):kIOReturnNoMemory;
         OSSafeReleaseNULL(buffer);
+        if(result==kIOReturnSuccess) {
+            self->lastSeq=before;
+            self->touchRetry=false;
+            for(unsigned j=0;j<TOUCH_FINGERS;++j) {
+                self->prevIds[j]=j<downCount?nextIds[j]:-1;
+                if(j<downCount){self->prevX[j]=nextX[j];self->prevY[j]=nextY[j];}
+            }
+        } else {
+            self->touchRetry=true;
+        }
         native_hid_input_observed(6,result);
         native_touch_hid_reports=native_touch_hid_reports+1;
     }
@@ -372,8 +422,12 @@ class NativeHidInput : public IOHIDDevice {
     }
     static void tick(OSObject *owner,IOTimerEventSource *source) {
         NativeHidInput *self=OSDynamicCast(NativeHidInput,owner);if(!self)return;
+        if(self->touchRetry)self->touchSend();
+        if(self->touchOnly) {
+            if(self->touchRetry)source->setTimeoutMS(1000);
+            return;
+        }
         native_hid_live_checkpoint(self);
-        if(self->touchOnly){source->setTimeoutMS(1000);return;}
         if(!self->down && !hasEventDriver(self,4)) {
             native_hid_input_observed(3,0);
             source->setTimeoutMS(1000);
@@ -393,11 +447,25 @@ class NativeHidInput : public IOHIDDevice {
     }
 public:
     void setTouchOnly() {touchOnly=true;}
+    void setPowerKeyOnly() {powerKeyOnly=true;}
     IOWorkLoop *getWorkLoop() const override {return inputLoop;}
-    OSString *newTransportString() const override {return OSString::withCString(touchOnly?"SPI":"Virtual");}
-    OSString *newProductString() const override {return OSString::withCString(touchOnly?"Offline touch digitizer":"Offline HID input probe");}
+    OSString *newTransportString() const override {
+        if (powerKeyOnly) return OSString::withCString("SPMI");
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+        if (touchOnly) return OSString::withCString("Virtual");
+#endif
+        return OSString::withCString(touchOnly?"SPI":"Virtual");
+    }
+    OSString *newProductString() const override {
+        if (powerKeyOnly) return OSString::withCString("Native Consumer Power/Volume Keys");
+        return OSString::withCString(touchOnly?"Offline touch digitizer":"Offline HID input probe");
+    }
     IOReturn newReportDescriptor(IOMemoryDescriptor **out) const override {
         if(!out)return kIOReturnBadArgument;
+        if (powerKeyOnly) {
+            *out = IOBufferMemoryDescriptor::withBytes(powerKeyDescriptor,sizeof powerKeyDescriptor,kIODirectionNone);
+            return *out ? kIOReturnSuccess : kIOReturnNoMemory;
+        }
         unsigned char combined[sizeof(descriptor)+sizeof(touchDescriptor)];
         size_t size;
         if(touchOnly){size=sizeof(touchDescriptor);memcpy(combined,touchDescriptor,size);}
@@ -444,12 +512,32 @@ public:
         // Request the normal generic HID event personality for this owned
         // keyboard. This is a matching property, not a client entitlement.
         if(!setProperty("HIDDefaultBehavior",true))return false;
-        unsigned touch=0;
-        touchEnabled=PE_parse_boot_argn("touch-hid",&touch,sizeof(touch)) && touch==1;
+        if (powerKeyOnly) {
+            // Dedicated Consumer Control (0x0C/0x01) service matching in-kernel
+            // IOHIDEventDriver (IOProbeScore = 50000) so physical Power/Volume
+            // single-press wake/lock works without DriverKit swallowing it.
+            if (!setProperty("Built-In",true) ||
+                !setProperty("PrimaryUsagePage",(unsigned long long)0x0c,32) ||
+                !setProperty("PrimaryUsage",(unsigned long long)0x01,32) ||
+                !setProperty("IOProbeScore",(unsigned long long)50000,32)) return false;
+            if (!IOHIDDevice::start(provider)) return false;
+            if (&native_buttons_set_sink) native_buttons_set_sink(&NativeHidInput::buttonsNotify,this);
+            return true;
+        }
+        unsigned touch=0, split=0;
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+        split=1;
+#endif
+        PE_parse_boot_argn("touch-split",&split,sizeof(split));
+        touchEnabled=!touchOnly && split!=1 && PE_parse_boot_argn("touch-hid",&touch,sizeof(touch)) && touch==1;
         // DigitizerCollectionDispatch: IOHIDEventDriver (setDigitizerProperties) reads it up the service plane and then sends each
         // report's fingers as one digitizer collection with a child per finger. Without it a touch screen gets one event per finger,
         // and backboardd takes each as the whole touch set, so no two fingers are ever down together for UIKit (no pinch, no
         // multi-finger or system gestures).
+        if(touchOnly) {
+            setProperty("PrimaryUsagePage",(unsigned long long)0x0d,32);
+            setProperty("PrimaryUsage",(unsigned long long)0x04,32);
+        }
         if(touchOnly||touchEnabled){setProperty("Built-In",true);setProperty("DisplayIntegrated",true);setProperty("DigitizerCollectionDispatch",true);}
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         // macOS: WindowServer ties a digitizer to the display whose container ID equals the digitizer's kUSBContainerID (a UUID string,
@@ -461,15 +549,28 @@ public:
         if(!timer || inputLoop->addEventSource(timer)!=kIOReturnSuccess) {
             OSSafeReleaseNULL(timer);IOHIDDevice::stop(provider);return false;
         }
+        if(touchOnly) {
+            OSDictionary *matching=IOService::serviceMatching("IOHIDEventDriver");
+            if(matching)touchMatching=IOService::addMatchingNotification(
+                gIOFirstPublishNotification,matching,touchPublished,this);
+            if(!touchMatching)native_hid_live_checkpoint(this);
+        }
         if(touchOnly||touchEnabled) {
             if(&native_touch_set_sink)native_touch_set_sink(&NativeHidInput::touchNotify,this);
         }
         if(!touchOnly && &native_buttons_set_sink)native_buttons_set_sink(&NativeHidInput::buttonsNotify,this);
         setProperty("OfflineInputProbe",true);
         native_hid_input_observed(2,0);
-        timer->setTimeoutMS(1000);return true;
+        if(!touchOnly)timer->setTimeoutMS(1000);
+        return true;
     }
     void stop(IOService *provider) override {
+        if (powerKeyOnly) {
+            if (&native_buttons_set_sink) native_buttons_set_sink(nullptr,nullptr);
+            IOHIDDevice::stop(provider);
+            return;
+        }
+        if(touchMatching){touchMatching->remove();touchMatching=nullptr;}
         if((touchOnly||touchEnabled) && &native_touch_set_sink)native_touch_set_sink(nullptr,nullptr);
         if(!touchOnly && &native_buttons_set_sink)native_buttons_set_sink(nullptr,nullptr);
         if(timer){timer->cancelTimeout();inputLoop->removeEventSource(timer);OSSafeReleaseNULL(timer);}
@@ -480,3 +581,4 @@ public:
 OSDefineMetaClassAndStructors(NativeHidInput,IOHIDDevice)
 extern "C" IOService *native_hid_input_allocate(void) {return new NativeHidInput;}
 extern "C" IOService *native_hid_touch_allocate(void) {NativeHidInput *device=new NativeHidInput;if(device)device->setTouchOnly();return device;}
+extern "C" IOService *native_hid_power_key_allocate(void) {NativeHidInput *device=new NativeHidInput;if(device)device->setPowerKeyOnly();return device;}

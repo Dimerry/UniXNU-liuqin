@@ -1,0 +1,30 @@
+diff --git a/scripts/make-root-policies.py b/scripts/make-root-policies.py
+index 5094edf..9e093b9 100755
+--- a/scripts/make-root-policies.py
++++ b/scripts/make-root-policies.py
+@@ -13,6 +13,7 @@ all windows of one run share it.
+ import argparse
+ import hashlib
+ import json
++import os
+ from pathlib import Path
+ import shutil
+ import subprocess
+@@ -23,8 +24,15 @@ ROOT = Path(__file__).resolve().parents[1]
+ 
+ 
+ def openssl_prefix():
+-    for candidate in ('/opt/homebrew/opt/openssl@3', '/usr/local/opt/openssl@3', '/usr'):
+-        if (Path(candidate) / 'include/openssl/evp.h').is_file():
++    candidates = [os.environ.get('OPENSSL_PREFIX'), '/opt/homebrew/opt/openssl@3', '/usr/local/opt/openssl@3', '/usr']
++    brew = shutil.which('brew')
++    if brew:
++        try:
++            candidates.insert(1, subprocess.check_output([brew, '--prefix', 'openssl@3'], text=True).strip())
++        except subprocess.CalledProcessError:
++            pass
++    for candidate in candidates:
++        if candidate and (Path(candidate) / 'include/openssl/evp.h').is_file():
+             return Path(candidate)
+     raise SystemExit('OpenSSL 3 headers not found (brew install openssl@3)')
+ 

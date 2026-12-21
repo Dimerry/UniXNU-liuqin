@@ -6,7 +6,7 @@
 #define QCOM_EUSB2_PHY_H
 #include <stdint.h>
 struct QcomMaskedWrite {uint16_t offset; uint8_t mask, value;};
-/* Order of SM8475 (liuqin) eUSB2 19.2 MHz XO init sequence (phy-msm-snps-eusb2.c); last writes drop overrides once PHY runs. */
+/* Order of qcom_snps_eusb2_hsphy_init(); the last writes drop the override once the PHY runs. */
 static const struct QcomMaskedWrite kQcomEusb2Init[] = {
     {0x94, 0x02, 0x02},                 /* CFG0: CMN_CTRL_OVERRIDE_EN */
     {0x50, 0x02, 0x02},                 /* UTMI_CTRL5: POR */
@@ -14,17 +14,22 @@ static const struct QcomMaskedWrite kQcomEusb2Init[] = {
     {0x130, 0x04, 0x04},                /* APB_ACCESS_CMD: APB_LOGIC_RESET */
     {0x98, 0x40, 0x00},                 /* UTMI_PHY_CMN_CTRL0: TESTBURNIN */
     {0xb8, 0x01, 0x01},                 /* FSEL_SEL */
-    {0x54, 0x70, 0x00},                 /* FSEL 19.2 MHz */
-    {0x5c, 0xff, 0x90},                 /* CFG_CTRL_2: PLL_FB_DIV_7_0 (0x190) */
-    {0x60, 0x0f, 0x01},                 /* CFG_CTRL_3: PLL_FB_DIV_11_8 (0x190) */
+    {0x54, 0x70, 0x40},                 /* FSEL 38.4 MHz */
+    {0x5c, 0xff, 0xc8},                 /* CFG_CTRL_2: PLL_FB_DIV_7_0 */
+    {0x60, 0x0f, 0x00},                 /* CFG_CTRL_3: PLL_FB_DIV_11_8 */
     {0x60, 0xf0, 0x00},                 /* CFG_CTRL_3: PLL_REF_DIV */
-    {0x58, 0xfe, 0x02},                 /* CFG_CTRL_1: PLL_CPBIAS_CNTRL */
+    {0x58, 0xfe, 0x00},                 /* CFG_CTRL_1: PLL_CPBIAS_CNTRL */
     {0x68, 0xfc, 0x20},                 /* CFG_CTRL_4: PLL_INT_CNTRL 8 */
     {0x68, 0x03, 0x01},                 /* CFG_CTRL_4: PLL_GMP_CNTRL */
     {0x6c, 0x1f, 0x10},                 /* CFG_CTRL_5: PLL_PROP_CNTRL */
     {0x70, 0x07, 0x00},                 /* CFG_CTRL_6: PLL_VCO_CNTRL */
     {0x6c, 0xc0, 0x40},                 /* CFG_CTRL_5: PLL_VREF_TUNE */
     {0x64, 0x10, 0x10},                 /* HS_PHY_CTRL2: VBUS_DET_EXT_SEL */
+    {0x7c, 0x07, 0x00},                 /* CFG_CTRL_9: TX pre-emphasis */
+    {0x7c, 0x60, 0x40},                 /* CFG_CTRL_9: TX rise and fall time */
+    {0x7c, 0x18, 0x08},                 /* CFG_CTRL_9: source impedance */
+    {0x78, 0x38, 0x18},                 /* CFG_CTRL_8: HS DC voltage */
+    {0x78, 0xc0, 0x00},                 /* CFG_CTRL_8: HS crossover */
     {0x64, 0x0c, 0x0c},                 /* HS_PHY_CTRL2: USB2_SUSPEND_N_SEL, USB2_SUSPEND_N */
     {0x3c, 0x01, 0x01},                 /* UTMI_CTRL0: SLEEPM */
     {0x54, 0x02, 0x02},                 /* COMMON0: SIDDQ_SEL */
@@ -33,4 +38,8 @@ static const struct QcomMaskedWrite kQcomEusb2Init[] = {
     {0x64, 0x08, 0x00},                 /* HS_PHY_CTRL2: USB2_SUSPEND_N_SEL */
     {0x94, 0x02, 0x00},                 /* CFG0: CMN_CTRL_OVERRIDE_EN */
 };
+/* PM8550B repeater, offsets from its peripheral base (SID 7, 0xfd00): enable, then the PMIC tuning table. */
+enum {kQcomRepeaterStatus = 0x08, kQcomRepeaterOk = 0x80, kQcomRepeaterEnable = 0x46, kQcomRepeaterEnableBit = 0x80,
+      kQcomRepeaterForceEn5 = 0xe8, kQcomRepeaterForceVal5 = 0xed};
+static const struct {uint8_t offset, value;} kQcomRepeaterTune[] = {{0x51, 0x08}, {0x54, 0x03}, {0x57, 0x05}};
 #endif
