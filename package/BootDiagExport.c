@@ -117,6 +117,7 @@ SYSCTL_PROC(_kern, OID_AUTO, unixnu_camera_diag, CTLTYPE_STRING | CTLFLAG_RD | C
 
 extern volatile int32_t native_slpi_stats[16] __attribute__((weak_import));
 extern char native_slpi_text[96] __attribute__((weak_import));
+extern char native_slpi_miss[96] __attribute__((weak_import));
 extern volatile int32_t native_slpi_orient __attribute__((weak_import));
 extern volatile uint32_t native_slpi_orient_seq __attribute__((weak_import));
 extern volatile int32_t native_als_auto __attribute__((weak_import));
@@ -131,12 +132,13 @@ static int liuqin_slpi_diag SYSCTL_HANDLER_ARGS {
   const uint32_t seq = &native_slpi_orient_seq ? __atomic_load_n(&native_slpi_orient_seq, __ATOMIC_ACQUIRE) : 0;
   const int als_auto = &native_als_auto ? __atomic_load_n(&native_als_auto, __ATOMIC_ACQUIRE) : 0;
   const int n = snprintf(buf, sizeof buf,
-      "stage=%d err=%d smp2p=%#x frpc=%d seed=%d miss=%d mask=%#x accel_n=%d accel=(%d,%d,%d) als_mlux=%d als_n=%d orient=%d seq=%u als_auto=%d note=%s\n",
+      "stage=%d err=%d smp2p=%#x frpc=%d seed=%d miss=%d mask=%#x accel_n=%d accel=(%d,%d,%d) als_mlux=%d als_n=%d orient=%d seq=%u als_auto=%d note=%s miss_path=%s\n",
       native_slpi_stats[0], native_slpi_stats[1], native_slpi_stats[2], native_slpi_stats[3],
       native_slpi_stats[4], native_slpi_stats[5], native_slpi_stats[6], native_slpi_stats[7],
       native_slpi_stats[8], native_slpi_stats[9], native_slpi_stats[10],
       native_slpi_stats[11], native_slpi_stats[12], orient, seq, als_auto,
-      &native_slpi_text ? native_slpi_text : "");
+      &native_slpi_text ? native_slpi_text : "",
+      (&native_slpi_miss && native_slpi_miss[0]) ? native_slpi_miss : "-");
   return SYSCTL_OUT(req, buf, n > 0 ? (size_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1) : 0);
 }
 static const char d_slpi_diag[] BDE_DC = "SM8475 SLPI sensors status (accel, ALS, orientation)";

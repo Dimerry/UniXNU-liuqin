@@ -66,6 +66,7 @@ volatile int32_t native_slpi_stats[16];
 volatile int32_t native_slpi_orient = -1;
 volatile uint32_t native_slpi_orient_seq = 0;
 char native_slpi_text[96];
+char native_slpi_miss[96];
 volatile int32_t liuqin_slpi_shm[12];
 volatile uint64_t liuqin_slpi_shm_times[2];
 uint64_t mach_absolute_time(void);
@@ -693,6 +694,17 @@ void fsSetup() {
             }
         }
     }
+    static const char *const kPreDirs[] = {
+        "/mnt/vendor/persist/sensors/registry/registry",
+        "/mnt/vendor/persist/sensors/registry/config",
+        "/persist/sensors/registry/registry",
+        "/odm/etc/sensors/config",
+    };
+    for (size_t i = 0; i < sizeof(kPreDirs) / sizeof(kPreDirs[0]); ++i) {
+        if (zizhan_slpi_std::find(*gFs, kPreDirs[i]) < 0) {
+            (void)zizhan_slpi_std::add(*gFs, kPreDirs[i], true);
+        }
+    }
     native_slpi_stats[4] = (int32_t)gSeedFiles;
     if (!ok) setNote("seed:", "missing");
 }
@@ -948,7 +960,13 @@ void serve(Listener &l, int32_t ret) {
             result = zizhan_slpi_std::invoke(*gFs, method, call);
             native_slpi_stats[3] = (int32_t)gFs->calls;
             native_slpi_stats[5] = (int32_t)gFs->missing;
-            if (gFs->missing && gFs->lastMissing[0]) setNote("miss:", gFs->lastMissing);
+            if (gFs->missing && gFs->lastMissing[0]) {
+                setNote("miss:", gFs->lastMissing);
+                size_t k = 0;
+                for (; gFs->lastMissing[k] && k + 1 < sizeof(native_slpi_miss); ++k)
+                    native_slpi_miss[k] = gFs->lastMissing[k];
+                native_slpi_miss[k] = 0;
+            }
         }
     }
     next2(l, rctx, result, result ? 0 : rlen);

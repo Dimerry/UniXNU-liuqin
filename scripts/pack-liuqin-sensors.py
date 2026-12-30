@@ -66,7 +66,9 @@ def main() -> None:
     if args.persist_registry:
         collect(args.persist_registry, "/mnt/vendor/persist/sensors/registry", entries)
     if args.sns_reg_config and args.sns_reg_config.is_file():
-        entries["/vendor/etc/sensors/sns_reg_config"] = args.sns_reg_config.read_bytes()
+        reg_bytes = args.sns_reg_config.read_bytes()
+        entries["/vendor/etc/sensors/sns_reg_config"] = reg_bytes
+        entries["/mnt/vendor/persist/sensors/registry/sns_reg_config"] = reg_bytes
 
     blob = pack_zsf1(entries)
     args.out.parent.mkdir(parents=True, exist_ok=True)
