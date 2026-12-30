@@ -49,6 +49,21 @@ volatile uint32_t native_touch_diag[8]; // [0]=ver [1]=pid [2]=absX [3]=absY [4]
 volatile uint32_t native_touch_seq;
 volatile uint32_t native_touch_count;
 volatile int native_touch_xs[NVT_SLOTS], native_touch_ys[NVT_SLOTS], native_touch_ids[NVT_SLOTS];
+// Dynamic display rotation (0/90/180/270) updated by liuqin-rotated via kern.liuqin_touch_rot.
+volatile uint32_t native_touch_rot;
+// Active stylus/pen state (Xiaomi Smart Pen Gen 2 & WGP pens on NT36532); sequence is odd while being written.
+volatile uint32_t native_pen_seq;
+volatile uint32_t native_pen_range, native_pen_touch, native_pen_pressure, native_pen_buttons;
+volatile int native_pen_x, native_pen_y, native_pen_tilt_x, native_pen_tilt_y;
+volatile uint32_t native_pen_hid_reports;
+// [0]=en_state(0=off,1=acked,2=noack,3=err) [1]=ack_or_tries [2]=hover [3]=tip
+// [4]=out_transitions [5]=pen_id [6]=unknown_or_reject [7]=peak_pressure
+// [8]=raw_hdr(fmt<<24|btn<<16|bat<<8|dist_lo) [9]=raw_xy(x<<16|y)
+// [10]=raw_pd(pressure<<16|dist) [11]=raw_tilt((u8)tx<<8|(u8)ty)
+volatile uint32_t native_pen_diag[12];
+extern void liuqin_pen_ring_push(uint64_t time, int32_t x, int32_t y, uint16_t pressure,
+                                 int8_t tilt_x, int8_t tilt_y, uint8_t range,
+                                 uint8_t touch, uint8_t buttons, uint8_t flags) __attribute__((weak_import));
 // Finished strokes as published (int-150, for edge gestures that did nothing in int-148/149): a ring of {start ms, duration ms, first x, first y,
 // last x, last y, frames} in published units (0.1 px, y already mirrored), and the extent every published contact reached {min x, max x,
 // min y, max y}. Read by kits/sheng BootLog.c.
@@ -452,6 +467,9 @@ static inline void touchCostAdd(unsigned slot, uint64_t from) {
 static void (*gTouchSink)(void *);
 static void *gTouchSinkContext;
 extern "C" void native_touch_set_sink(void (*sink)(void *), void *context) {gTouchSinkContext = context; __atomic_store_n(&gTouchSink, sink, __ATOMIC_RELEASE);}
+static void (*gPenSink)(void *);
+static void *gPenSinkContext;
+extern "C" void native_pen_set_sink(void (*sink)(void *), void *context) {gPenSinkContext = context; __atomic_store_n(&gPenSink, sink, __ATOMIC_RELEASE);}
 // Set while the scripted input (swipe) holds a contact down: the panel's own empty frames, which it reports about 110 times a second
 // with no finger on it, would lift that contact after every scripted frame (int-283: 1247 one-frame strokes, no swipe ever reached the UI).
 volatile bool gScriptedDown;
@@ -508,6 +526,50 @@ void publish(unsigned count, const nvt_contact *c) {
     __asm__ volatile("dmb ish" ::: "memory");
     native_touch_seq = native_touch_seq + 1;
     if (void (*sink)(void *) = __atomic_load_n(&gTouchSink, __ATOMIC_ACQUIRE)) sink(gTouchSinkContext);
+}
+
+void publishPen(uint32_t range, uint32_t touch, int x, int y, uint32_t pressure, int tiltX, int tiltY, uint32_t buttons) {
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+    if (&native_keyboard_lid_closed && touch_lid_closed_word(__atomic_load_n(&native_keyboard_lid_closed, __ATOMIC_ACQUIRE))) {
+        range = 0;
+        touch = 0;
+        pressure = 0;
+        buttons = 0;
+    }
+#endif
+    loadTouchOrientation();
+    if (gSwapXY) {
+        int nx = (int)((long long)y * (TB_PANEL_X_MAX - 1) / (TB_PANEL_Y_MAX - 1));
+        int ny = (int)((long long)x * (TB_PANEL_Y_MAX - 1) / (TB_PANEL_X_MAX - 1));
+        x = nx; y = ny;
+    }
+    if (x < 0) x = 0; else if (x >= TB_PANEL_X_MAX) x = TB_PANEL_X_MAX - 1;
+    if (y < 0) y = 0; else if (y >= TB_PANEL_Y_MAX) y = TB_PANEL_Y_MAX - 1;
+    if (gFlipX) x = (TB_PANEL_X_MAX - 1) - x;
+    if (gFlipY) y = (TB_PANEL_Y_MAX - 1) - y;
+    if (tiltX < -90 || tiltX > 90) tiltX = 0;
+    if (tiltY < -90 || tiltY > 90) tiltY = 0;
+    native_pen_seq = native_pen_seq + 1;
+    __asm__ volatile("dmb ish" ::: "memory");
+    native_pen_range = range ? 1u : 0u;
+    native_pen_touch = touch ? 1u : 0u;
+    native_pen_x = x;
+    native_pen_y = y;
+    native_pen_pressure = pressure;
+    native_pen_tilt_x = tiltX;
+    native_pen_tilt_y = tiltY;
+    native_pen_buttons = buttons;
+    __asm__ volatile("dmb ish" ::: "memory");
+    native_pen_seq = native_pen_seq + 1;
+    if (reinterpret_cast<uintptr_t>(&liuqin_pen_ring_push)) {
+        liuqin_pen_ring_push(mach_absolute_time(), x, y,
+                             static_cast<uint16_t>(pressure > 4095u ? 4095u : pressure),
+                             static_cast<int8_t>(tiltX), static_cast<int8_t>(tiltY),
+                             static_cast<uint8_t>(range ? 1u : 0u),
+                             static_cast<uint8_t>(touch ? 1u : 0u),
+                             static_cast<uint8_t>(buttons & 0x03u), 1u);
+    }
+    if (void (*sink)(void *) = __atomic_load_n(&gPenSink, __ATOMIC_ACQUIRE)) sink(gPenSinkContext);
 }
 
 bool snapshot(Session &s) {
@@ -796,6 +858,48 @@ static void armSpiEngineIrq(Session &s) {
     native_touch_spi_wait[0] = 1;
 }
 
+static bool enablePen(Session &s) {
+    uint8_t rstState = 0;
+    for (unsigned i = 0; i < 30; ++i) {
+        if (nvt_read(&s.chip, s.chip.map->event_buf + 0x60, &rstState, 1)) break;
+        if (rstState >= 0xA3 && rstState <= 0xAF) break;
+        IOSleep(10);
+    }
+    IOSleep(35);
+    unsigned cmdWord = 0x017bu;  // {0x7B, 0x01} NT36532 active pen scan enable
+    PE_parse_boot_argn("touch-pen-cmd", &cmdWord, sizeof cmdWord);
+    const uint8_t cmd[2] = {static_cast<uint8_t>(cmdWord & 0xFFu), static_cast<uint8_t>((cmdWord >> 8) & 0xFFu)};
+    uint8_t ack = 0xff;
+    for (unsigned attempt = 0; attempt < 3; ++attempt) {
+        int r = nvt_write(&s.chip, s.chip.map->event_buf + NVT_EVENT_HOST_CMD, cmd, sizeof cmd);
+        if (r) {
+            native_pen_diag[0] = 3;
+            native_pen_diag[1] = (uint32_t)r;
+            IOLog("liuqin pen: write %02x %02x err=%d try=%u rst=0x%02x\n", cmd[0], cmd[1], r, attempt + 1, rstState);
+            IOSleep(35);
+            continue;
+        }
+        for (unsigned p = 0; p < 50; ++p) {
+            IOSleep(10);
+            if (nvt_read(&s.chip, s.chip.map->event_buf + NVT_EVENT_HOST_CMD, &ack, 1)) {
+                ack = 0xff;
+                break;
+            }
+            if (ack == 0) {
+                native_pen_diag[0] = 1;
+                native_pen_diag[1] = attempt + 1;
+                IOLog("liuqin pen: enable %02x %02x ok try=%u rst=0x%02x\n", cmd[0], cmd[1], attempt + 1, rstState);
+                return true;
+            }
+        }
+        IOSleep(35);
+    }
+    native_pen_diag[0] = 2;
+    native_pen_diag[1] = ack;
+    IOLog("liuqin pen: enable %02x %02x no-ack last=0x%02x rst=0x%02x\n", cmd[0], cmd[1], ack, rstState);
+    return false;
+}
+
 static void touchThread(void *, wait_result_t) {
     thread_set_thread_name(current_thread(),"touch");
     Session *s = static_cast<Session *>(IOMallocType(Session));
@@ -929,6 +1033,9 @@ static void touchThread(void *, wait_result_t) {
         native_touch_stage_done = 4;
         rows(*s);
         mark(*s, 11);
+        unsigned penWanted = 1;
+        PE_parse_boot_argn("touch-pen", &penWanted, sizeof penWanted);
+        if (penWanted) enablePen(*s);
         unsigned tick = 0, rowTick = 0;
         s->mn = 0; s->mx = 0;
         unsigned pollOnly = 0;
@@ -936,15 +1043,21 @@ static void touchThread(void *, wait_result_t) {
         initPathTrace();
         const bool irqArmed = !pollOnly && armTouchIrq(*s);
         armSpiEngineIrq(*s);
-        IOLog("liuqin touch: ready fw=%s ver=0x%02x pid=0x%04x %ux%u abs=%ux%u bit16=%u irq=%u\n",
-              chosenFw, info.fw_ver, info.pid, info.x_num, info.y_num, absXMax, absYMax, is16Bit ? 1u : 0u, irqArmed ? 1u : 0u);
+        IOLog("liuqin touch: ready fw=%s ver=0x%02x pid=0x%04x %ux%u abs=%ux%u bit16=%u irq=%u pen=%u\n",
+              chosenFw, info.fw_ver, info.pid, info.x_num, info.y_num, absXMax, absYMax, is16Bit ? 1u : 0u,
+              irqArmed ? 1u : 0u, penWanted ? 1u : 0u);
         uint32_t seen = gTouchIrqEvents;
         unsigned prevCount = 0;
-        uint64_t liftGuardTicks = 0;
-        nanoseconds_to_absolutetime(50000000ull, &liftGuardTicks);   // 50 ms safety poll while fingers are down
-        // NT36532 hardware coordinate packet at event_buf: 65 bytes (10 fingers x 6 bytes + 5 trailer bytes).
+        bool prevPenRange = false;
+        int lastPenX = 0, lastPenY = 0;
+        uint64_t lastPenFrameTicks = 0;
+        unsigned penLogBudget = 32;
+        uint64_t liftGuardTicks = 0, penGoneTicks = 0;
+        nanoseconds_to_absolutetime(50000000ull, &liftGuardTicks);    // 50 ms safety poll while fingers or pen are active
+        nanoseconds_to_absolutetime(120000000ull, &penGoneTicks);     // 120 ms leave timeout if 0xFF packet is lost
+        // NT36532 hardware coordinate packet at event_buf: 108 bytes (10 fingers x 6 bytes + 5 trailer + 43-byte pen payload at +65).
         // nvt_read() strips the SPI address+dummy bytes, so slot i sits at pkt[6*i] (offset 0, not 1).
-        constexpr size_t kCoordPacketLen = 65;
+        constexpr size_t kCoordPacketLen = 108;
         uint8_t pkt[kCoordPacketLen] = {};
         struct touch_reload reload = {};
         const auto firmwareAlive = [&]() {
@@ -960,6 +1073,10 @@ static void touchThread(void *, wait_result_t) {
             static const char *const names[] = {"", "the cover was opened", "it was reset", "its watchdog ran out", "frames without a finger"};
             const nvt_contact none[1] = {};
             if (prevCount) publish(0, none);
+            if (prevPenRange) {
+                publishPen(0, 0, lastPenX, lastPenY, 0, 0, 0, 0);
+                prevPenRange = false;
+            }
             native_touch_contacts = prevCount = 0;
             const bool lidOpen = why == TouchReloadLid;
             const uint64_t from = touchTicks();
@@ -968,6 +1085,7 @@ static void touchThread(void *, wait_result_t) {
             if (lidOpen) {
                 IOSleep(250);
                 if (firmwareAlive()) {
+                    if (penWanted) enablePen(*s);
                     native_touch_wake_diag[why - 1] = native_touch_wake_diag[why - 1] + 1;
                     native_touch_wake_diag[4] = 0;
                     uint64_t ns = 0;
@@ -991,6 +1109,7 @@ static void touchThread(void *, wait_result_t) {
                 IOSleep(tries < 20 ? 200 : 500);
             }
             gSpiWait.armed = sleeps;
+            if (!rc && penWanted) enablePen(*s);
             native_touch_wake_diag[why - 1] = native_touch_wake_diag[why - 1] + 1;
             native_touch_wake_diag[4] = (uint32_t)rc;
             native_touch_wake_diag[5] = (uint32_t)pkt[0] << 24 | (uint32_t)pkt[1] << 16 | (uint32_t)pkt[2] << 8 | pkt[3];
@@ -1045,7 +1164,7 @@ static void touchThread(void *, wait_result_t) {
             if (irqArmed) {
                 uint64_t waitDeadline = 0;
                 if (reloadRetryPending) waitDeadline = reloadRetryAt;
-                else if (prevCount > 0) waitDeadline = mach_absolute_time() + liftGuardTicks;
+                else if (prevCount > 0 || prevPenRange) waitDeadline = mach_absolute_time() + liftGuardTicks;
                 if (waitDeadline) assert_wait_deadline((event_t)&gTouchIrqEvents, THREAD_UNINT, waitDeadline);
                 else assert_wait((event_t)&gTouchIrqEvents, THREAD_UNINT);
                 if (gTouchIrqEvents != seen) clear_wait(current_thread(), THREAD_AWAKENED);
@@ -1058,6 +1177,10 @@ static void touchThread(void *, wait_result_t) {
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
             if (&native_keyboard_lid_closed) {
                 const bool closed = touch_lid_closed_word(__atomic_load_n(&native_keyboard_lid_closed, __ATOMIC_ACQUIRE));
+                if (closed && prevPenRange) {
+                    publishPen(0, 0, lastPenX, lastPenY, 0, 0, 0, 0);
+                    prevPenRange = false;
+                }
                 if (const auto why = touch_reload_lid(&reload, closed); why != TouchKeep) {
                     if (!loadAgain(why)) scheduleReloadRetry(why);
                     else { reloadRetryPending = false; reloadRetryStage = 0; }
@@ -1072,7 +1195,8 @@ static void touchThread(void *, wait_result_t) {
             if (high) ++s->irqSeen;
             native_touch_loop_step = 4;
             const uint64_t readAt = touchTicks();
-            if (nvt_read(&s->chip, s->chip.map->event_buf, pkt, sizeof pkt)) {
+            const size_t pktLen = penWanted ? 108u : 65u;
+            if (nvt_read(&s->chip, s->chip.map->event_buf, pkt, pktLen)) {
                 fail(11, NVT_ERR_BUS);
                 IOSleep(10);
                 continue;
@@ -1086,6 +1210,96 @@ static void touchThread(void *, wait_result_t) {
             const uint64_t processAt = touchTicks();
             struct nvt_contact out[NVT_SLOTS];
             unsigned n = 0;
+            bool penSeenThisFrame = false;
+            if (penWanted) {
+                const uint8_t *pen = pkt + 65;
+                const uint8_t fmt = pen[0];
+                if (fmt == 0xFF) {
+                    if (prevPenRange) {
+                        publishPen(0, 0, lastPenX, lastPenY, 0, 0, 0, 0);
+                        prevPenRange = false;
+                        native_pen_diag[4] = native_pen_diag[4] + 1;
+                        if (penLogBudget > 0) {
+                            --penLogBudget;
+                            IOLog("liuqin pen: leave last=%d,%d\n", lastPenX, lastPenY);
+                        }
+                    }
+                } else if (fmt == 0xF0) {
+                    penSeenThisFrame = true;
+                    native_pen_diag[5] = native_pen_diag[5] + 1;
+                    if (penLogBudget > 0) {
+                        --penLogBudget;
+                        IOLog("liuqin pen: id pkt=%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+                              pen[0], pen[1], pen[2], pen[3], pen[4], pen[5], pen[6], pen[7],
+                              pen[8], pen[9], pen[10], pen[11], pen[12], pen[13]);
+                    }
+                } else if (fmt == 0x01) {
+                    const unsigned rawX = ((unsigned)pen[1] << 8) | pen[2];
+                    const unsigned rawY = ((unsigned)pen[3] << 8) | pen[4];
+                    const unsigned pressure = ((unsigned)pen[5] << 8) | pen[6];
+                    const int tiltX = (int)(int8_t)pen[7];
+                    const int tiltY = (int)(int8_t)pen[8];
+                    const unsigned dist = ((unsigned)pen[9] << 8) | pen[10];
+                    const unsigned btns = pen[11] & 0x03u;
+                    const unsigned bat = pen[12];
+                    native_pen_diag[8] = ((uint32_t)fmt << 24) | ((uint32_t)btns << 16) | ((uint32_t)bat << 8) | (dist & 0xFFu);
+                    native_pen_diag[9] = ((uint32_t)(rawX & 0xFFFFu) << 16) | (rawY & 0xFFFFu);
+                    native_pen_diag[10] = ((uint32_t)(pressure & 0xFFFFu) << 16) | (dist & 0xFFFFu);
+                    native_pen_diag[11] = ((uint32_t)(uint8_t)pen[7] << 8) | (uint8_t)pen[8];
+                    if (rawX > absXMax || rawY > absYMax || pressure > 4095u) {
+                        native_pen_diag[6] = native_pen_diag[6] + 1;
+                        if (penLogBudget > 0) {
+                            --penLogBudget;
+                            IOLog("liuqin pen: reject xy=%u,%u p=%u d=%u tilt=%d,%d raw=%02x%02x%02x%02x\n",
+                                  rawX, rawY, pressure, dist, tiltX, tiltY, pen[10], pen[11], pen[12], pen[13]);
+                        }
+                    } else {
+                        penSeenThisFrame = true;
+                        unsigned cx = rawX == absXMax ? absXMax - 1u : rawX;
+                        unsigned cy = rawY == absYMax ? absYMax - 1u : rawY;
+                        int scaledX = (absXMax == TB_PANEL_X_MAX) ? (int)cx : (int)((uint64_t)cx * (TB_PANEL_X_MAX - 1u) / (absXMax - 1u));
+                        int scaledY = (absYMax == TB_PANEL_Y_MAX) ? (int)cy : (int)((uint64_t)cy * (TB_PANEL_Y_MAX - 1u) / (absYMax - 1u));
+                        int safeTiltX = (tiltX < -90 || tiltX > 90) ? 0 : tiltX;
+                        int safeTiltY = (tiltY < -90 || tiltY > 90) ? 0 : tiltY;
+                        const uint32_t touch = pressure > 0 ? 1u : 0u;
+                        const uint32_t inRange = (touch || dist > 0) ? 1u : 0u;
+                        if (pressure > native_pen_diag[7]) native_pen_diag[7] = pressure;
+                        if (touch) native_pen_diag[3] = native_pen_diag[3] + 1;
+                        else native_pen_diag[2] = native_pen_diag[2] + 1;
+                        if (penLogBudget > 0) {
+                            --penLogBudget;
+                            IOLog("liuqin pen: data xy=%u,%u p=%u d=%u tilt=%d,%d btn=%u bat=%u rng=%u tch=%u\n",
+                                  rawX, rawY, pressure, dist, tiltX, tiltY, btns, bat, inRange, touch);
+                        }
+                        if (inRange && prevCount > 0) {
+                            publish(0, out);
+                            prevCount = 0;
+                        }
+                        lastPenX = scaledX;
+                        lastPenY = scaledY;
+                        if (inRange) lastPenFrameTicks = processAt;
+                        if (inRange || prevPenRange) {
+                            publishPen(inRange, touch, scaledX, scaledY, pressure, safeTiltX, safeTiltY, btns);
+                            prevPenRange = (inRange != 0);
+                        }
+                    }
+                } else if (fmt != 0x00) {
+                    native_pen_diag[6] = native_pen_diag[6] + 1;
+                    native_pen_diag[8] = ((uint32_t)fmt << 24) | ((uint32_t)pen[1] << 16) | ((uint32_t)pen[2] << 8) | pen[3];
+                    native_pen_diag[9] = ((uint32_t)pen[4] << 24) | ((uint32_t)pen[5] << 16) | ((uint32_t)pen[6] << 8) | pen[7];
+                    if (penLogBudget > 0) {
+                        --penLogBudget;
+                        IOLog("liuqin pen: unknown fmt=%02x raw=%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+                              fmt, pen[0], pen[1], pen[2], pen[3], pen[4], pen[5], pen[6], pen[7],
+                              pen[8], pen[9], pen[10], pen[11], pen[12], pen[13]);
+                    }
+                }
+                if (prevPenRange && !penSeenThisFrame && (processAt - lastPenFrameTicks) >= penGoneTicks) {
+                    publishPen(0, 0, lastPenX, lastPenY, 0, 0, 0, 0);
+                    prevPenRange = false;
+                    native_pen_diag[4] = native_pen_diag[4] + 1;
+                }
+            }
             for (unsigned i = 0; i < 10 && n < NVT_SLOTS; ++i) {
                 const unsigned pos = 6 * i;
                 const uint8_t id = static_cast<uint8_t>(pkt[pos] >> 3);
@@ -1124,7 +1338,7 @@ static void touchThread(void *, wait_result_t) {
                 out[n].weight = 100;
                 ++n;
             }
-            if (const auto why = touch_reload_frame(&reload, pkt, n); why != TouchKeep) {
+            if (const auto why = touch_reload_frame(&reload, pkt, n + ((prevPenRange || penSeenThisFrame) ? 1u : 0u)); why != TouchKeep) {
                 ++s->bad;
                 if (!loadAgain(why)) scheduleReloadRetry(why);
                 else { reloadRetryPending = false; reloadRetryStage = 0; }
@@ -1133,7 +1347,7 @@ static void touchThread(void *, wait_result_t) {
             native_touch_valid = native_touch_valid + 1;
             native_touch_frames = native_touch_frames + 1;
             native_touch_loop_step = 7;
-            if ((n > 0 || prevCount > 0) && !gScriptedDown) {
+            if (!prevPenRange && (n > 0 || prevCount > 0) && !gScriptedDown) {
                 native_touch_contacts = n;
                 if (n > 0) {native_touch_last_x = out[0].x; native_touch_last_y = out[0].y;}
                 publish(n, out);

@@ -191,6 +191,108 @@ static int liuqin_kbd_attached_get SYSCTL_HANDLER_ARGS {
 static const char d_kbd_attached[] BDE_DC = "1 when magnetic keyboard cover is attached";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_kbd_attached, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, liuqin_kbd_attached_get, "I", d_kbd_attached);
 
+/* Active stylus (Xiaomi Smart Pen Gen 2 / WGP) ring buffer and live diagnostics. */
+extern volatile uint32_t native_pen_diag[12] __attribute__((weak_import));
+extern volatile uint32_t native_pen_hid_reports __attribute__((weak_import));
+extern volatile uint32_t native_pen_range __attribute__((weak_import));
+extern volatile uint32_t native_pen_touch __attribute__((weak_import));
+extern volatile uint32_t native_pen_pressure __attribute__((weak_import));
+extern volatile uint32_t native_pen_buttons __attribute__((weak_import));
+extern volatile int native_pen_x __attribute__((weak_import));
+extern volatile int native_pen_y __attribute__((weak_import));
+extern volatile int native_pen_tilt_x __attribute__((weak_import));
+extern volatile int native_pen_tilt_y __attribute__((weak_import));
+
+struct liuqin_pen_sample_wire {
+  uint64_t time;
+  uint32_t seq;
+  int32_t  x;
+  int32_t  y;
+  uint16_t pressure;
+  int8_t   tilt_x;
+  int8_t   tilt_y;
+  uint8_t  range;
+  uint8_t  touch;
+  uint8_t  buttons;
+  uint8_t  flags;
+};
+struct liuqin_pen_batch_wire {
+  uint32_t write_seq;
+  uint32_t count;
+  struct liuqin_pen_sample_wire entries[32];
+};
+static struct liuqin_pen_sample_wire liuqin_pen_ring[32];
+static volatile uint32_t liuqin_pen_ring_seq = 0;
+
+void liuqin_pen_ring_push(uint64_t time, int32_t x, int32_t y, uint16_t pressure,
+                          int8_t tilt_x, int8_t tilt_y, uint8_t range, uint8_t touch,
+                          uint8_t buttons, uint8_t flags) {
+  uint32_t next = liuqin_pen_ring_seq + 1u;
+  if (next == 0u) next = 1u;
+  struct liuqin_pen_sample_wire *slot = &liuqin_pen_ring[next & 31u];
+  slot->seq = 0u;
+  __sync_synchronize();
+  slot->time = time;
+  slot->x = x;
+  slot->y = y;
+  slot->pressure = pressure;
+  slot->tilt_x = tilt_x;
+  slot->tilt_y = tilt_y;
+  slot->range = range;
+  slot->touch = touch;
+  slot->buttons = buttons;
+  slot->flags = flags;
+  __sync_synchronize();
+  slot->seq = next;
+  __sync_synchronize();
+  liuqin_pen_ring_seq = next;
+}
+
+static int liuqin_pen_diag_get SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!&native_pen_diag) return ENOENT;
+  char buf[384];
+  const volatile uint32_t *d = native_pen_diag;
+  const int n = snprintf(buf, sizeof buf,
+      "en=%u ack=%u hover=%u tip=%u leave=%u id=%u unk=%u peak_p=%u hid=%u rng=%u tch=%u xy=%d,%d p=%u tilt=%d,%d btn=%u raw=%08x/%08x/%08x/%04x\n",
+      d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7],
+      &native_pen_hid_reports ? native_pen_hid_reports : 0u,
+      &native_pen_range ? native_pen_range : 0u,
+      &native_pen_touch ? native_pen_touch : 0u,
+      &native_pen_x ? native_pen_x : 0,
+      &native_pen_y ? native_pen_y : 0,
+      &native_pen_pressure ? native_pen_pressure : 0u,
+      &native_pen_tilt_x ? native_pen_tilt_x : 0,
+      &native_pen_tilt_y ? native_pen_tilt_y : 0,
+      &native_pen_buttons ? native_pen_buttons : 0u,
+      d[8], d[9], d[10], d[11] & 0xffffu);
+  return SYSCTL_OUT(req, buf, n > 0 ? (size_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1) : 0);
+}
+static const char d_pen_diag[] BDE_DC = "NT36532 active stylus telemetry and raw packet header";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_pen_diag, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, liuqin_pen_diag_get, "A", d_pen_diag);
+
+static int liuqin_pen_events_get SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  struct liuqin_pen_batch_wire out;
+  memset(&out, 0, sizeof out);
+  const uint32_t wseq = liuqin_pen_ring_seq;
+  __sync_synchronize();
+  if (req->oldlen == sizeof(uint32_t)) return SYSCTL_OUT(req, &wseq, sizeof wseq);
+  out.write_seq = wseq;
+  if (wseq > 0u) {
+    const uint32_t start = wseq > 32u ? (wseq - 31u) : 1u;
+    for (uint32_t s = start; s <= wseq && out.count < 32u; ++s) {
+      struct liuqin_pen_sample_wire tmp = liuqin_pen_ring[s & 31u];
+      __sync_synchronize();
+      if (tmp.seq == s && liuqin_pen_ring[s & 31u].seq == s) out.entries[out.count++] = tmp;
+      if (s == 0xffffffffu) break;
+    }
+  }
+  return SYSCTL_OUT(req, &out, sizeof out);
+}
+static const char d_pen_events[] BDE_DC = "NT36532 active stylus sample ring buffer";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_pen_events, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, liuqin_pen_events_get, "S", d_pen_events);
+
 // One frame of the touch thread (TouchProbe.cpp) as text: its counters, the fingers it tracks and the frame's difference from the
 // reference at every node (TouchDiagExport.h). The read asks for a snapshot and waits up to two seconds for the next frame; idle, the
 // controller sends one about every 1.5 s. Without one in that time the previous snapshot is returned with fresh=0, or ENOENT when

@@ -20,6 +20,7 @@ extern kmod_info_t g_kernel_kmod_info;
 extern "C" void native_hid_static_init(void) __asm__("__GLOBAL__sub_I_NativeHidInput.cpp");
 extern "C" IOService *native_hid_input_allocate(void);
 extern "C" IOService *native_hid_touch_allocate(void);
+extern "C" IOService *native_hid_pen_allocate(void);
 extern "C" {
 extern kern_return_t OSKextLoadKextWithIdentifier(const char *);
 volatile uint32_t native_hid_stage,native_hid_resource_found;
@@ -269,6 +270,14 @@ void native_hid_input_probe(void) {
                         bool touchStarted=touch && touch->metaCast("IOHIDDevice") && touch->init() && touch->attach(resource) && touch->start(resource);
                         if(!touchStarted && touch){touch->detach(resource);OSSafeReleaseNULL(touch);}
                         IOLog("[hid] touch digitizer %s\n",touchStarted?"published":"did not start");
+                        unsigned penWanted=1;
+                        PE_parse_boot_argn("touch-pen",&penWanted,sizeof(penWanted));
+                        if(penWanted) {
+                            IOService *pen=native_hid_pen_allocate();
+                            bool penStarted=pen && pen->metaCast("IOHIDDevice") && pen->init() && pen->attach(resource) && pen->start(resource);
+                            if(!penStarted && pen){pen->detach(resource);OSSafeReleaseNULL(pen);}
+                            IOLog("[hid] stylus digitizer %s\n",penStarted?"published":"did not start");
+                        }
                     }
                     if(started && split!=1) {
                         thread_t guard=nullptr;

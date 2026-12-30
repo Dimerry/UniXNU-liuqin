@@ -58,6 +58,8 @@ extern "C" {volatile int32_t native_keyboard_stats[17];}
 extern "C" {volatile int32_t native_keyboard_touch_range[4] = {-1, -1, -1, -1};}
 // Reports with a key, button or finger in them: the CPU and GPU governors take them as user input, like touches on the screen.
 extern "C" {volatile uint32_t native_keyboard_input_count;}
+// 1 while the magnetic keyboard cover reports itself attached (also exported as kern.liuqin_kbd_attached).
+extern "C" {volatile uint32_t native_keyboard_attached;}
 
 namespace {
 constexpr uint64_t kSe = 0x00a94000ULL, kRsc = 0x17a20000ULL, kCmdDb = 0x80860000ULL;
@@ -351,6 +353,7 @@ void releaseInputs() {
 // when the cover is on, so no property means that it is off.
 void publishAttached(bool attached) {
     static const char kKey[] = "keyboard-cover-attached";   // userland/osk/OskPolicy.h OSK_COVER_KEY
+    __atomic_store_n(&native_keyboard_attached, attached ? 1u : 0u, __ATOMIC_RELEASE);
     if (!gKb->hid) return;
     gKb->hid->setProperty(kKey, attached);
     gKb->hid->messageClients(kIOMessageServicePropertyChange, const_cast<char *>(kKey));
