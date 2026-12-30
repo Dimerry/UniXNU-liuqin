@@ -163,7 +163,7 @@ def main():
     work, jobs = arguments.work.resolve(), arguments.jobs
     work.mkdir(parents=True, exist_ok=True)
     store, llvm = fetch(work)
-    sdk = output_of('xcrun', '--sdk', 'macosx', '--show-sdk-path')
+    sdk = os.environ.get('UNIXNU_MACOS_SDK') or output_of('xcrun', '--sdk', 'macosx', '--show-sdk-path')
     backend = runpy.run_path(str(METAL / 'build/backend.py'))
     backend['prepare'](store, work / 'mesa')
     backend['build'](work / 'mesa', work, sdk=sdk, target=TARGET, jobs=str(jobs))
