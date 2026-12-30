@@ -18,9 +18,11 @@
 #include <mach/mach_time.h>
 extern kmod_info_t g_kernel_kmod_info;
 extern "C" void native_hid_static_init(void) __asm__("__GLOBAL__sub_I_NativeHidInput.cpp");
+extern "C" void native_pen_service_static_init(void) __asm__("__GLOBAL__sub_I_LiuqinPenService.cpp");
 extern "C" IOService *native_hid_input_allocate(void);
 extern "C" IOService *native_hid_touch_allocate(void);
 extern "C" IOService *native_hid_pen_allocate(void);
+extern "C" IOService *native_pen_service_allocate(void);
 extern "C" {
 extern kern_return_t OSKextLoadKextWithIdentifier(const char *);
 volatile uint32_t native_hid_stage,native_hid_resource_found;
@@ -244,7 +246,9 @@ void native_hid_input_probe(void) {
         if(resource && sendHome==1 && native_hid_class_sizes[4]==208) {
             void *handle=OSMetaClass::preModLoad(g_kernel_kmod_info.name);
             if(handle) {
-                native_hid_static_init();native_hid_input_meta_status=OSMetaClass::postModLoad(handle);
+                native_hid_static_init();
+                native_pen_service_static_init();
+                native_hid_input_meta_status=OSMetaClass::postModLoad(handle);
                 if(!native_hid_input_meta_status) {
                     IOService *device=native_hid_input_allocate();
                     native_hid_input_object=(uintptr_t)device;
@@ -272,11 +276,13 @@ void native_hid_input_probe(void) {
                         IOLog("[hid] touch digitizer %s\n",touchStarted?"published":"did not start");
                         unsigned penWanted=1;
                         PE_parse_boot_argn("touch-pen",&penWanted,sizeof(penWanted));
-                        if(penWanted) {
-                            IOService *pen=native_hid_pen_allocate();
-                            bool penStarted=pen && pen->metaCast("IOHIDDevice") && pen->init() && pen->attach(resource) && pen->start(resource);
+                        if(penWanted && native_hid_class_sizes[2]==200) {
+                            IOService *pen=native_pen_service_allocate();
+                            bool penStarted=pen && pen->metaCast("IOHIDEventService") && pen->init() && pen->attach(resource) && pen->start(resource);
                             if(!penStarted && pen){pen->detach(resource);OSSafeReleaseNULL(pen);}
-                            IOLog("[hid] stylus digitizer %s\n",penStarted?"published":"did not start");
+                            IOLog("[hid] stylus NXEventExt service %s (size=%u)\n",penStarted?"published":"did not start",native_hid_class_sizes[2]);
+                        } else if(penWanted) {
+                            IOLog("[hid] stylus NXEventExt skipped: IOHIDEventService size=%u != 200\n",native_hid_class_sizes[2]);
                         }
                     }
                     if(started && split!=1) {

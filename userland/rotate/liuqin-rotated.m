@@ -7,6 +7,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <notify.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <os/log.h>
@@ -136,6 +137,19 @@ static bool isLocked(void) {
     return [NSUserDefaults.standardUserDefaults boolForKey:@"Locked"];
 }
 
+static bool isAutoBrightnessEnabled(void) {
+    return ![NSUserDefaults.standardUserDefaults boolForKey:@"AutoBrightnessOff"];
+}
+
+static void syncAutoBrightness(int *lastApplied) {
+    int want = isAutoBrightnessEnabled() ? 1 : 0;
+    if (*lastApplied == want) return;
+    if (writeSysctlInt("kern.liuqin_als_auto", want)) {
+        *lastApplied = want;
+        note("auto-brightness -> %d", want);
+    }
+}
+
 static bool isDisabledByBootArg(void) {
     char args[2048] = {};
     size_t n = sizeof args - 1;
@@ -159,8 +173,9 @@ int main(int argc, char **argv) {
                 int slpiSeq = readSysctlInt("kern.liuqin_slpi_seq", 0);
                 int touchRot = readSysctlInt("kern.liuqin_touch_rot", -1);
                 int kbd = readSysctlInt("kern.liuqin_kbd_attached", 0);
-                printf("display=%#x disp_deg=%d slpi_deg=%d slpi_seq=%d touch_rot=%d kbd=%d mp_ready=%d locked=%d\n",
-                       d, dispDeg, slpiDeg, slpiSeq, touchRot, kbd, gMp.ready ? 1 : 0, isLocked() ? 1 : 0);
+                int alsAuto = readSysctlInt("kern.liuqin_als_auto", -1);
+                printf("display=%#x disp_deg=%d slpi_deg=%d slpi_seq=%d touch_rot=%d kbd=%d mp_ready=%d locked=%d als_auto=%d\n",
+                       d, dispDeg, slpiDeg, slpiSeq, touchRot, kbd, gMp.ready ? 1 : 0, isLocked() ? 1 : 0, alsAuto);
                 return 0;
             } else if (!strcmp(argv[i], "--set") && i + 1 < argc) {
                 gStderr = true;
@@ -186,11 +201,22 @@ int main(int argc, char **argv) {
         __block int pendingDeg = -1;
         __block uint64_t pendingSince = 0;
         __block uint64_t lastApply = 0;
+        __block int lastAlsAuto = -1;
+
+        int notifyTok = NOTIFY_TOKEN_INVALID;
+        notify_register_dispatch("org.liuqin.rotated.changed", &notifyTok, dispatch_get_main_queue(), ^(int tok) {
+            (void)tok;
+            [NSUserDefaults.standardUserDefaults synchronize];
+            syncAutoBrightness(&lastAlsAuto);
+        });
 
         dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
         dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC),
                                   250 * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
         dispatch_source_set_event_handler(timer, ^{
+            bool locked = isLocked();
+            syncAutoBrightness(&lastAlsAuto);
+
             CGDirectDisplayID d = builtinDisplay();
             if (!d || CGDisplayIsAsleep(d)) return;
 
@@ -199,7 +225,7 @@ int main(int argc, char **argv) {
                 writeSysctlInt("kern.liuqin_touch_rot", shown);
             }
 
-            if (isLocked()) {
+            if (locked) {
                 pendingDeg = -1;
                 return;
             }
