@@ -748,14 +748,31 @@ if (BLUETOOTH / 'include/qbt.h').is_file():
         ['python3', DEVICE / 'scripts/build-qca-bluetooth.py', BLUETOOTH, board_dir / 'qca-bluetooth', '--tree', ROOT],
         text=True).splitlines() if line.startswith('OBJ ')]
     print('Bluetooth (liuqin QCA6490): BluetoothProbe + QcaBluetooth (QCA_WCN6855)')
+battery_sources = {
+    'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
+    'ShengChargeAuth': ('ShengChargeAuth.c', 'ShengChargeAuth.h'),
+    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'ShengChargeAuth.h', 'BatteryReserve.h', 'ConnectorTemp.h', 'LiuqinStatus.h'),
+}
+battery_revisions = {
+    stem: f"liuqin-{stem}-" + hashlib.sha256(
+        b''.join(bytes.fromhex(sha(KITS / name)) for name in names)
+    ).hexdigest()
+    for stem, names in battery_sources.items()
+}
 for stem in ('AppleARMBacklight', 'ShengBattery', 'ShengAudioService', 'ThermalLevel', 'LiuqinStatus'):
-    compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'))
+    extra = (f'-DLIUQIN_POWER_REVISION="{battery_revisions[stem]}"',) if stem == 'ShengBattery' else ()
+    compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'), extra)
     run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', f'--globalize-symbol=__GLOBAL__sub_I_{stem}.cpp',
          board_dir / (stem + '.o'), board_dir / (stem + '.late.o')])
     board_objects.append(board_dir / (stem + '.late.o'))
 for stem in ('GeniI2c', 'Wn8030', 'QcomMdt', 'FatVolume', 'QcomSmem', 'QcomSmp2p', 'QcomGlink', 'QcomQmp', 'QcomRpmh',
              'ShengBattmgr', 'ShengChargeAuth', 'ShengGpr', 'ShengAudioReach', 'LiuqinCs35l41', 'LiuqinScmLock'):
-    compile_c(KITS / (stem + '.c'), board_dir / (stem + '.o'))
+    extra = ()
+    if stem == 'ShengBattmgr':
+        extra = (f'-DLIUQIN_BATTMGR_REVISION="{battery_revisions[stem]}"',)
+    elif stem == 'ShengChargeAuth':
+        extra = (f'-DLIUQIN_CHARGE_AUTH_REVISION="{battery_revisions[stem]}"',)
+    compile_c(KITS / (stem + '.c'), board_dir / (stem + '.o'), extra=extra)
     board_objects.append(board_dir / (stem + '.o'))
 # The start screen, drawn by the same code in the firmware.
 BOOT_SCREEN = DEVICE / 'firmware/Platforms/Xiaomi/liuqinPkg/Drivers/BootScreenDxe'
@@ -1154,7 +1171,7 @@ sources = [
     KITS / 'LoginLog.c',
     KITS / 'LoginFirst.c',
     KITS / 'BatteryProbe.cpp',
-    KITS / 'ShengBattery.cpp',
+    *(KITS / name for name in sorted(set(sum(battery_sources.values(), ())))),
     KITS / 'LiuqinStatus.cpp',
     KITS / 'LiuqinStatus.h',
     KITS / 'SoftwareAesProbe.cpp', aes_src, aes_src.with_name('OriginalAESABI.h'),
@@ -1210,6 +1227,7 @@ def source_name(path):
     kernelcache_sha256=abi['kernelcache_sha256'],
     compiled_object_sha256=sha(obj),
     archive_sha256=sha(archive),
+    battery_revisions=battery_revisions,
     bindings={n: hex(v) for n, v in bindings.items()},
     virtual_entries=len(slots),
     owned_entries=owned,

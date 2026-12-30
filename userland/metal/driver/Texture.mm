@@ -455,7 +455,31 @@ TextureShape shapeOf(MTLTextureDescriptor *descriptor) {
     adreno::convert(_device->_gpu, recording.commands(), conversion, _codedRows->_address, uint32_t(_shape.width), uint32_t(_shape.height));
 }
 
+// Only a plain, complete 2D image can use a subrectangle of its backing rows.
+// Views, coded formats and video planes keep their existing transfer path.
+- (bool)canCopyColorRegionOfWidth:(uint32_t)width height:(uint32_t)height {
+    return _source && !_parent && !_second && !_codedRows && !_codes && !_compressed &&
+           _texelBytes == 4 && _aspects == VK_IMAGE_ASPECT_COLOR_BIT &&
+           _shape.type == MTLTextureType2D && _shape.width == width && _shape.height == height &&
+           _shape.levels == 1 && _shape.samples == 1 && _shape.layers == 1;
+}
+
+- (VkBufferImageCopy)copyRegion:(VkRect2D)area address:(uint64_t *)address {
+    VkBufferImageCopy region = self.wholeCopy;
+    *address = _source->_address + _bufferOffset;
+    if (area.extent.width && area.extent.height) {
+        *address += NSUInteger(area.offset.y) * _bytesPerRow + NSUInteger(area.offset.x) * _texelBytes;
+        region.imageOffset = {area.offset.x, area.offset.y, 0};
+        region.imageExtent = {area.extent.width, area.extent.height, 1};
+    }
+    return region;
+}
+
 - (void)refreshIn:(Recording &)recording {
+    [self refreshIn:recording area:VkRect2D{}];
+}
+
+- (void)refreshIn:(Recording &)recording area:(VkRect2D)area {
     if (_second) [_second refreshIn:recording];
     if (!_source) return;
     if (_codedRows) return [self convert:adreno::Conversion::Decode in:recording];
@@ -463,17 +487,25 @@ TextureShape shapeOf(MTLTextureDescriptor *descriptor) {
     recording.hazards.access(_source->_memory, bit(UnitTransfer), 0);
     recording.hazards.access(_memory, 0, bit(UnitTransfer));
     recording.recordBarrier();
-    adreno::copy(recording.commands(), _source->_address + _bufferOffset, _image, self.wholeCopy);
+    uint64_t address;
+    const VkBufferImageCopy region = [self copyRegion:area address:&address];
+    adreno::copy(recording.commands(), address, _image, region);
 }
 
 - (void)writeBackIn:(Recording &)recording {
+    [self writeBackIn:recording area:VkRect2D{}];
+}
+
+- (void)writeBackIn:(Recording &)recording area:(VkRect2D)area {
     if (!_source) return;
     if (_codedRows) return [self convert:adreno::Conversion::Encode in:recording];
     recording.hazards.beginScope();
     recording.hazards.access(_memory, bit(UnitTransfer), 0);
     recording.hazards.access(_source->_memory, 0, bit(UnitTransfer));
     recording.recordBarrier();
-    adreno::copy(recording.commands(), _image, _source->_address + _bufferOffset, self.wholeCopy);
+    uint64_t address;
+    const VkBufferImageCopy region = [self copyRegion:area address:&address];
+    adreno::copy(recording.commands(), _image, address, region);
 }
 
 // ---- showing it to shaders and render passes
@@ -697,7 +729,17 @@ TextureShape shapeOf(MTLTextureDescriptor *descriptor) {
 - (NSUInteger)sampleCount { return _shape.samples; }
 - (NSUInteger)arrayLength { return _shape.layers; }
 - (NSUInteger)numFaces { return _shape.faces(); }
-- (MTLTextureUsage)usage { return _shape.usage; }
+- (MTLTextureUsage)usage {
+    if (_shape.usage != MTLTextureUsageUnknown) return _shape.usage;
+    MTLTextureUsage actual = MTLTextureUsageUnknown;
+    const bool depth = (_aspects & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
+    if (self.storageMode != MTLStorageModeMemoryless) actual |= MTLTextureUsageShaderRead;
+    if (_shadersWrite) actual |= MTLTextureUsageShaderWrite;
+    if (depth ? (_features & VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT) != 0
+              : (_features & VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT) != 0)
+        actual |= MTLTextureUsageRenderTarget;
+    return actual;
+}
 - (MTLTextureSwizzleChannels)swizzle { return _shape.swizzle; }
 - (BOOL)allowGPUOptimizedContents { return _shape.optimizedContents; }
 - (MTLTextureCompressionType)compressionType { return MTLTextureCompressionTypeLossless; }

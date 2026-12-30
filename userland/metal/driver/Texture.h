@@ -64,6 +64,9 @@ TextureShape shapeOf(MTLTextureDescriptor *);
 // A texture over rows that the GPU cannot reach where they are is a copy, and so is one to draw an extended range to, see
 // adreno::CodedRows. Each encoder that uses it brings it up to date first, and one that writes it writes it back afterwards, in scopes of
 // their own.
+- (bool)canCopyColorRegionOfWidth:(uint32_t)width height:(uint32_t)height;
+- (void)refreshIn:(Recording &)recording area:(VkRect2D)area;
+- (void)writeBackIn:(Recording &)recording area:(VkRect2D)area;
 - (void)refreshIn:(Recording &)recording;
 - (void)writeBackIn:(Recording &)recording;
 @end
@@ -81,6 +84,7 @@ public:
         _uses.push_back({texture, written});
         return true;
     }
+    bool empty() const { return _uses.empty(); }
     void refresh(Recording &recording) const {
         for (const Use &one : _uses) [one.texture refreshIn:recording];
     }

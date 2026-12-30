@@ -65,6 +65,10 @@ job = {'Label': 'org.unixnu.wifi.supplicant',
                             '-c/private/var/ngpu/etc/wifi/wpa_supplicant.conf', '-q', '-s'],
        'RunAtLoad': True, 'KeepAlive': True, 'ThrottleInterval': 3, 'UserName': 'root', 'Umask': 0o77, 'ProcessType': 'Interactive'}
 (out / 'daemons/LaunchDaemons/org.unixnu.wifi.supplicant.plist').write_bytes(plistlib.dumps(job))
+# Save the opaque previous-boot window before a second reboot replaces it.
+archive = {'Label': 'org.unixnu.liuqin.bootlog', 'RunAtLoad': True, 'ProcessType': 'Background',
+           'ProgramArguments': ['/bin/sh', '-c', Path(__file__).with_name('archive-prev-log.sh').read_text()]}
+(out / 'daemons/LaunchDaemons/org.unixnu.liuqin.bootlog.plist').write_bytes(plistlib.dumps(archive))
 # com.apple.prngseedd has the Secure Enclave mix new entropy into the generator. Here is none, its program ends at once, and launchd starts
 # it again and again (58 times in the first 25 minutes of start 18). yzddmr6/onepluspad-2pro-macos disables it too (image/disabled-jobs). launchd keeps that
 # on Data and reads it when it loads the job: from the second start on.

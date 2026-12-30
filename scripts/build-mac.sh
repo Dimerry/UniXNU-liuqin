@@ -184,7 +184,7 @@ driver() {
 }
 
 package() {   # data seed, device number, kernel arguments
-  local seed=$1 number=$2 arg args=(--kernel-arg usb=4 --kernel-arg exec-log=1 --kernel-arg build-tag=a) before after
+  local seed=$1 number=$2 arg args=(--kernel-arg exec-log=1 --kernel-arg build-tag=a) before after
   shift 2
   if [ -d "$PROJ/turnip-metal/work/TurnipMetal.bundle" ]; then
     export LIUQIN_TURNIP_METAL="$PROJ/turnip-metal/work/TurnipMetal.bundle"; args+=(--kernel-arg gpu-turnip=1)
@@ -207,7 +207,7 @@ boot() {
   [ -f "$SEED" ] || die "run the step account first"
   [ ! -e "$OUT/boot-$name.img" ] || die "first-start/boot-$name.img exists already; take another name"
   umask 077; [ -s "$CHIP" ] || openssl rand -hex 6 > "$CHIP"   # the tablet's own number, made once and then kept
-  package "$SEED" "$(tr -d '\n' < "$CHIP")" "$@"
+  package "$SEED" "$(tr -d '\n' < "$CHIP")" usb=4 "$@"
   mkdir -p "$OUT"; chmod 700 "$OUT"; cp "$WORK/boot/boot.img" "$OUT/boot-$name.img"
   echo "ready: $OUT/boot-$name.img"; echo "sha256: $(shasum -a 256 "$OUT/boot-$name.img" | cut -c1-64)"
 }

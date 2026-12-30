@@ -48,6 +48,15 @@ static struct run play(unsigned start, uint64_t job_us, uint64_t period_us, unsi
     return r;
 }
 int main(void) {
+    struct lq_touch_start g = {0};
+    check(!lq_touch_boost(&g,0,1,96,160,true), "idle");
+    check(lq_touch_boost(&g,1,2,96,160,true), "first report");
+    check(lq_touch_boost(&g,2,97,96,160,true), "last boosted tick");
+    check(!lq_touch_boost(&g,3,98,96,160,true), "drag cannot extend boost");
+    check(!lq_touch_boost(&g,4,257,96,160,true), "quiet period not reached");
+    check(lq_touch_boost(&g,5,417,96,160,true), "new gesture");
+    check(!lq_touch_boost(&g,6,418,96,160,false), "disabled or screen off");
+    check(!lq_touch_boost(&g,6,419,96,160,true), "no stale boost");
     for (uint64_t window = 16000; window <= 18000; window += 500) {
         // The desktop of 2026-12-26: 43 frames a second of 8.1 ms at 900 MHz (35 % busy there).
         struct run r = play(kTop, 8100, 23200, 20, window);

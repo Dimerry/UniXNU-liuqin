@@ -390,6 +390,16 @@ class ShengBattery : public IOPMPowerSource {
         ShengBatterySnapshot s;
         sheng_battmgr_snapshot(&bm, &s);
         setBatteryInstalled(s.present);
+        flag("LiuqinBatterySOCValid", s.charge_known);
+        flag("LiuqinBatteryElectricalValid", ((bm.valid >> BmVoltage) & 1) && ((bm.valid >> BmCurrent) & 1));
+        flag("LiuqinBatteryTemperatureValid", s.temperature_valid);
+        flag("LiuqinBatteryExternalValid", (bm.valid >> BmUsbOnline) & 1);
+        flag("LiuqinBatteryChargingValid", (bm.valid >> BmStatus) & 1);
+#ifdef LIUQIN_POWER_REVISION
+        setProperty("LiuqinPowerRevision", LIUQIN_POWER_REVISION);
+        setProperty("LiuqinBattmgrRevision", sheng_battmgr_revision());
+        setProperty("LiuqinChargeAuthRevision", sheng_charge_auth_revision());
+#endif
         const battery_state state = {s.external != 0, s.charging != 0, s.fully_charged != 0, s.percent, s.voltage_mv, s.current_ma,
                                      s.time_to_empty_min, s.time_to_full_min};
         const bool known = s.present && s.charge_known && s.external_known && s.status_known;

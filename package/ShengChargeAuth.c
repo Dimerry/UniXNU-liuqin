@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 #include "ShengChargeAuth.h"
+
+#ifndef LIUQIN_CHARGE_AUTH_REVISION
+#define LIUQIN_CHARGE_AUTH_REVISION "unmarked"
+#endif
+const char *sheng_charge_auth_revision(void) {return LIUQIN_CHARGE_AUTH_REVISION;}
 #include <string.h>
 
 enum {Owner = 32778, Get = 0x50, Set = 0x51, SetBattery = 0x31};

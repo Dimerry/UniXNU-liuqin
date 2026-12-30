@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Antigravity <noreply@google.com>
+Date: Wed, 30 Dec 2026 15:00:00 +0800
+Subject: [PATCH] ir3: Only skip preamble for rematerializable ldg.k bases
+
+ir3_nir_opt_preamble assigns zero cost to load_global_offset whenever
+ir3_nir_can_lower_to_ldg_k() returns true, expecting
+ir3_nir_lower_const_global_loads() to promote the load to ldg.k.
+However, ir3_nir_lower_const_global_loads() also requires
+ir3_def_is_rematerializable_for_preamble(src[0], NULL). On Adreno 730
+(a7xx_gen1, load_shader_consts_via_preamble=false), Metal push-constant
+argument record pointers and buffer pointers are not rematerializable,
+so 16-byte aligned speculatable constant loads were skipped by both
+passes and executed per-pixel via ldg.
+
+Check ir3_def_is_rematerializable_for_preamble(src[0], NULL) inside
+ir3_nir_can_lower_to_ldg_k() so non-rematerializable uniform global
+loads are hoisted into the shader preamble as intended.
+---
+ src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c b/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c
+--- a/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c
++++ b/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c
+@@ -500,6 +500,9 @@
+        nir_intrinsic_align_offset(intrin) % 16 != 0)
+       return false;
+
++   if (!ir3_def_is_rematerializable_for_preamble(intrin->src[0].ssa, NULL))
++      return false;
++
+    enum gl_access_qualifier access = nir_intrinsic_access(intrin);
+    return (access & ACCESS_NON_WRITEABLE) && (access & ACCESS_CAN_SPECULATE);
+ }
+--
+2.43.0

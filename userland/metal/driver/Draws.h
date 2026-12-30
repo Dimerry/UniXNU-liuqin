@@ -79,6 +79,9 @@ private:
     VkPipeline _bound = VK_NULL_HANDLE;
     VkPrimitiveTopology _topology = VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     BoundArguments _vertex{vertex}, _fragment{fragment};
+    VkViewport _singleViewport = {};
+    VkRect2D _viewportBounds = {};
+    bool _filled = true;
     uint32_t _viewports = 0, _scissorsSet = 0;
     VkRect2D _scissors[16] = {}, _scissor = {};        // and all of them together
     shader::TessellationFactors _factors = {.scale = 1};

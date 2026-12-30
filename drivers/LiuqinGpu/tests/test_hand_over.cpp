@@ -202,6 +202,8 @@ static void recovered()
     good.submit(gq.handle,{{good.ib(1)}});
     bad.submit(bq.handle,{{bad.ib(4)}});
     good.submit(gq.handle,{{good.ib(3)}});
+    board.fence=r.fence();
+    CHECK(liuqinPairAfterSleep(board,r.device)==kIOReturnBusy);
     r.hang_at=2;
     r.run();
     CHECK(r.ran.empty() && r.onRing());
@@ -226,6 +228,24 @@ static void recovered()
     CHECK((r.ran==std::vector<uint32_t>{1,3}));
     CHECK(good.slot(gq.value_slot)==2 && !good.slot(gq.fault_slot) && bad.slot(bq.value_slot)==2 && bad.slot(bq.fault_slot)==2);
     CHECK(good.page->clock_zero!=zero && !good.page->lost);
+
+    const uint64_t previous=good.page->clock_zero;
+    r.cp_ahead+=UINT64_C(19200000);
+    {
+        std::atomic<bool> stop{false};
+        *board.clock_slot=1;
+        std::thread cp([&] {
+            while(!stop) {
+                const std::lock_guard held(turn);
+                if(*board.clock_slot==0)r.step();
+            }
+        });
+        status=liuqinPairAfterSleep(board,r.device);
+        stop=true;
+        cp.join();
+    }
+    CHECK(!status && good.page->clock_zero!=previous && bad.page->clock_zero==good.page->clock_zero);
+    r.run();
 
     /* A GPU that does not stop gets nothing more, and its jobs stay where they are for lose(). */
     good.submit(gq.handle,{{good.ib(2)}});

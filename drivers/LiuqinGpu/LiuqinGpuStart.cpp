@@ -14,6 +14,7 @@ struct LiuqinGpu {
     LiuqinGpuHandOver over;
     GpuDevice device;
     A830Call *retire;
+    uint32_t resumePending;
     uint32_t hang;                                     /* those of the two that happened */
 };
 LiuqinGpu *gpu;                                        /* once it started */
@@ -45,6 +46,7 @@ void watch(void *self,wait_result_t)
     auto *g=static_cast<LiuqinGpu *>(self);
     thread_set_thread_name(current_thread(),"liuqin-gpu-watch");
     LiuqinGpuWatchdog dog;
+    unsigned pairAttempts=0;
     for(unsigned look=1;;++look) {
         assert_wait_timeout(event_t(&g->hang),THREAD_UNINT,LiuqinGpuWatchdog::LookMs,NSEC_PER_MSEC);
         if(__atomic_load_n(&g->hang,__ATOMIC_ACQUIRE))thread_wakeup(event_t(&g->hang));   /* it came before the wait */
@@ -57,6 +59,15 @@ void watch(void *self,wait_result_t)
         if(const uint32_t how=__atomic_exchange_n(&g->hang,0,__ATOMIC_ACQ_REL))
             recover(g,how&HangReported?"hang detected by the GPU":"the ring takes nothing any more",how&HangReported);
         else if(stuck)recover(g,stuck,true);
+        if(__atomic_exchange_n(&g->resumePending,0u,__ATOMIC_ACQ_REL))pairAttempts=60*LooksPerSecond;
+        if(pairAttempts && !g->device.lost()) {
+            const IOReturn result=liuqinPairAfterSleep(g->board,g->device);
+            --pairAttempts;
+            if(result!=kIOReturnBusy || !pairAttempts) {
+                IOLog("LIUQIN GPU: wake clock pair result=0x%x\n",result);
+                pairAttempts=0;
+            }
+        }
         if(look%DescribeLooks==0) {
             static char text[8192];
             g->device.describe(text,sizeof text);
@@ -117,6 +128,11 @@ IOReturn LiuqinGpuStart(const LiuqinGpuBoard &board,IOService *accelerator,bool 
     if(kernel_thread_start(watch,g,&thread)!=KERN_SUCCESS)return kIOReturnNoResources;
     thread_deallocate(thread);
     return kIOReturnSuccess;
+}
+extern "C" void liuqin_gpu_after_sleep(void)
+{
+    if(auto *g=__atomic_load_n(&gpu,__ATOMIC_ACQUIRE))
+        __atomic_store_n(&g->resumePending,1u,__ATOMIC_RELEASE);
 }
 bool LiuqinGpuStarted() {return __atomic_load_n(&gpu,__ATOMIC_ACQUIRE)!=nullptr;}
 /* AGXAccelerator::newUserClient (patches/unixnu/0010-gpu-shared-space-client.patch). */

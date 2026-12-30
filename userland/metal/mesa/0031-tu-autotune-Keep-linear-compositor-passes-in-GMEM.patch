@@ -1,0 +1,133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Antigravity <noreply@google.com>
+Date: Wed, 30 Dec 2026 15:05:00 +0800
+Subject: [PATCH] tu/autotune: Keep linear compositor passes in GMEM
+
+Triple-buffered linear IOSurfaces and recreated Metal texture wrappers
+over IOSurfaces get fresh VkImage ids, causing tu_autotune rp_key misses
+and empty bandwidth histories that fall back to
+SYSMEM. On Adreno 730, uncompressed TILE6_LINEAR passes with clears or
+multiple blended draws are 1.1x-6.0x slower in SYSMEM than GMEM.
+
+Shape-key uncompressed linear modifier images in rp_key and start cold
+explicit linear stores (except single-draw LOAD) that satisfy the GMEM bandwidth inequality in GMEM while
+continuing to collect samples. Bit 0 of tu_liuqin_set_tuning_flags()
+disables this behavior at runtime for A/B/A testing.
+---
+
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -23,6 +23,30 @@
+ #include "tu_image.h"
+ #include "tu_knl.h"
+ #include "tu_pass.h"
++
++extern "C" void tu_liuqin_set_tuning_flags(uint64_t flags);
++
++static std::atomic<uint64_t> g_liuqin_tuning_flags{0};
++
++extern "C" void
++tu_liuqin_set_tuning_flags(uint64_t flags)
++{
++   g_liuqin_tuning_flags.store(flags, std::memory_order_relaxed);
++}
++
++static inline bool
++liuqin_linear_gmem_enabled()
++{
++   return (g_liuqin_tuning_flags.load(std::memory_order_relaxed) & 1ull) == 0;
++}
++
++static bool
++liuqin_explicit_linear(const struct tu_image *image)
++{
++   return image && image->vk.tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT &&
++          !image->layout[0].ubwc &&
++          image->layout[0].tile_mode == TILE6_LINEAR;
++}
+
+ /** Compile-time debug options **/
+
+@@ -888,18 +912,25 @@
+           */
+          assert(image->id != 0);
+
+-         /* Transient images are made anew each frame, so what identifies
+-          * their pass is their shape.
++         /* Transient images are made anew each frame, and explicit linear
++          * compositor surfaces (IOSurfaces) rotate across triple-buffered
++          * rings or fresh texture wrappers, so identify them by shape.
+           */
+          const bool transient =
+             image->vk.usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
++         const bool linear_surface =
++            liuqin_linear_gmem_enabled() && liuqin_explicit_linear(image);
++
++         uint64_t img_id = image->id;
++         if (transient || linear_surface) {
++            img_id = (transient ? BITFIELD64_BIT(63) : BITFIELD64_BIT(62)) |
++                     (uint64_t) image->vk.format << 32 |
++                     image->vk.extent.width << 16 |
++                     image->vk.extent.height;
++         }
+
+          packed_att_properties props = {
+-            .img_id = transient ? BITFIELD64_BIT(63) |
+-                                  (uint64_t) image->vk.format << 32 |
+-                                  image->vk.extent.width << 16 |
+-                                  image->vk.extent.height
+-                                : image->id,
++            .img_id = img_id,
+             .view_offset = cmd->state.attachments[i]->view.offset,
+             .load = pass->attachments[i].load,
+             .store = pass->attachments[i].store,
+@@ -1084,6 +1115,7 @@
+
+          uint64_t total_draw_call_bandwidth = 0;
+          uint64_t mean_samples = mean_samples_passed.get();
++         bool cold_linear_prefer_gmem = false;
+          if (rp_state->drawcall_count && mean_samples > 0.0) {
+             /* The total draw call bandwidth is estimated as the average samples (collected via tracking samples passed
+              * within the CS) multiplied by the drawcall bandwidth per sample, divided by the amount of draw calls.
+@@ -1093,6 +1125,29 @@
+              */
+             total_draw_call_bandwidth =
+                (mean_samples * rp_state->drawcall_bandwidth_per_sample_sum) / rp_state->drawcall_count;
++         } else if (rp_state->drawcall_count && mean_samples_passed.empty() &&
++                    liuqin_linear_gmem_enabled()) {
++            /* Zero covered samples can be a real measurement. Only seed a new
++             * history for explicit linear stores. Single-draw LOAD showed no
++             * benefit on A730; leave that case to the original heuristic.
++             */
++            bool candidate = false;
++            for (unsigned i = 0; i < pass->attachment_count; i++) {
++               const auto &att = pass->attachments[i];
++               if (!att.store || (att.load && rp_state->drawcall_count == 1))
++                  continue;
++               const auto *view = cmd_state->attachments[i];
++               if (view && liuqin_explicit_linear(view->image)) {
++                  candidate = true;
++                  break;
++               }
++            }
++            if (candidate) {
++               const uint64_t draw_bw = rp_state->drawcall_bandwidth_per_sample_sum;
++               cold_linear_prefer_gmem =
++                  (pass->sysmem_bandwidth_per_pixel + draw_bw) * 10 >
++                     uint64_t(pass->gmem_bandwidth_per_pixel) * 11 + draw_bw;
++            }
+          }
+
+          /* Drawcalls access the memory in SYSMEM rendering (ignoring CCU). */
+@@ -1103,7 +1158,7 @@
+           */
+          gmem_bandwidth = (gmem_bandwidth * 11 + total_draw_call_bandwidth) / 10;
+
+-         bool select_sysmem = sysmem_bandwidth <= gmem_bandwidth;
++         bool select_sysmem = !cold_linear_prefer_gmem && sysmem_bandwidth <= gmem_bandwidth;
+          render_mode mode = select_sysmem ? render_mode::SYSMEM : render_mode::GMEM;
+
+          UNUSED const VkExtent2D &extent = cmd_state->render_areas[0].extent;
+--
+2.43.0

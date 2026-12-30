@@ -651,9 +651,13 @@ static uint64_t gmu_busy_ticks()
 }
 
 // Touches on the screen and input from the keyboard cover.
+static uint32_t touch_reports()
+{
+    return (&native_hid_input_events != nullptr) ? native_hid_input_events[6] : 0;
+}
 static uint32_t user_inputs()
 {
-    return ((&native_hid_input_events != nullptr) ? native_hid_input_events[6] : 0) +
+    return touch_reports() +
            ((&native_keyboard_input_count != nullptr) ? native_keyboard_input_count : 0);
 }
 
@@ -692,6 +696,15 @@ static void gpu_dcvs_loop(void *, wait_result_t)
     uint64_t idle_since = last_t, touch_end = 0, wake_end = 0;
     uint64_t win_busy = 0, win_ns = 0, win_mhz = 0;
     uint32_t touches = user_inputs();
+    unsigned hz = 0, start_ms = 96;
+    PE_parse_boot_argn("vsync", &hz, sizeof(hz));
+    PE_parse_boot_argn("gpu-touch-ms", &start_ms, sizeof(start_ms));
+    if (start_ms > 120) start_ms = 120;
+    if (start_ms > boost_ms) start_ms = boost_ms;
+    uint64_t start_abs = 0, quiet_abs = 0;
+    nanoseconds_to_absolutetime(uint64_t(start_ms) * 1000000ull, &start_abs);
+    nanoseconds_to_absolutetime(160000000ull, &quiet_abs);
+    lq_touch_start gesture = {touch_reports(), 0, 0};
     bool idle = false;
 
     for (;;) {
@@ -717,6 +730,8 @@ static void gpu_dcvs_loop(void *, wait_result_t)
         const bool active = (busy_ns * 100ull >= ns) ||
                             (rd(windows[PongGpuCore], 0x2018u) != rd(windows[PongGpuCore], 0x201cu));
 
+        const bool starting = lq_touch_boost(&gesture, touch_reports(), t, start_abs, quiet_abs,
+                                             !screen_off && hz >= 120 && start_ms != 0);
         unsigned want = cur;
         if (screen_off) {
             // Drop to absolute lowest OPP (220 MHz, bus 5) immediately while display is off.
@@ -749,6 +764,7 @@ static void gpu_dcvs_loop(void *, wait_result_t)
             uint64_t least = 0;
             if (t < touch_end) least = LQ_GPU_INPUT_MHZ;
             else if (t < wake_end) least = cur_mhz * 2u > 580u ? cur_mhz * 2u : 580u;
+            if (starting && least < 815) least = 815; // thermal ceiling still applies below
             const unsigned least_level = lq_gpu_level_for(mhz, PongAdrenoPowerLevelCount, least);
             if (want < least_level) want = least_level;
             if (want < floor) want = floor;

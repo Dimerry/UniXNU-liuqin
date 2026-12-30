@@ -33,6 +33,7 @@ extern "C" void native_touch_set_sink(void (*)(void *), void *) __attribute__((w
 extern "C" void native_buttons_set_sink(void (*)(void *, uint32_t), void *) __attribute__((weak_import));
 // Optional touch digitizer fed by the board touch probe (kits/sheng/TouchProbe.cpp): finger set published with a seqlock.
 extern "C" {
+volatile uint32_t liuqin_hid_counts[3];  // delivered, stationary repeats coalesced, failed
 extern volatile uint32_t native_touch_seq, native_touch_count, native_touch_hid_reports;
 extern volatile int native_touch_xs[12], native_touch_ys[12], native_touch_ids[12];
 // 1 while the display driver shows a landscape picture on the portrait panel (GopFramebuffer NativeLegacyDisplay.cpp).
@@ -263,7 +264,7 @@ static void install(IORegistryEntry *driver) {
 class NativeHidInput : public IOHIDDevice {
     OSDeclareDefaultStructors(NativeHidInput)
     IOWorkLoop *inputLoop=nullptr;
-    IOTimerEventSource *timer=nullptr;
+    IOTimerEventSource *timer=nullptr, *retryTimer=nullptr;
     bool down=false;
     uint8_t buttons=0;   // report 2 bits held by the hardware buttons
     bool touchEnabled=false;
@@ -304,6 +305,7 @@ class NativeHidInput : public IOHIDDevice {
     int prevIds[TOUCH_FINGERS]={-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
     int prevX[TOUCH_FINGERS]={},prevY[TOUCH_FINGERS]={};
     bool touchRetry=false;
+    unsigned stationaryFrames=0, retryCount=0;
     static unsigned transformCoordinate(int value,int maximum) {
         if(value<0)value=0;if(value>=maximum)value=maximum-1;
         return (unsigned)((long long)value*32767/(maximum-1));
@@ -318,22 +320,35 @@ class NativeHidInput : public IOHIDDevice {
     }
     static IOReturn touchAction(OSObject *owner,void *,void *,void *,void *) {
         NativeHidInput *self=OSDynamicCast(NativeHidInput,owner);if(!self)return kIOReturnSuccess;
-        self->touchSend();
-        if(self->touchOnly && self->touchRetry && self->timer)self->timer->setTimeoutMS(8);
+        self->sendAndSchedule();
         return kIOReturnSuccess;
+    }
+    static void retryTick(OSObject *owner,IOTimerEventSource *) {
+        NativeHidInput *self=OSDynamicCast(NativeHidInput,owner);
+        if(self && self->touchRetry)self->sendAndSchedule();
+    }
+    // Serialized on inputLoop. A newer successful notification supersedes a pending retry.
+    void sendAndSchedule() {
+        touchSend();
+        if(touchRetry && retryTimer)retryTimer->setTimeoutMS(retryCount<=1?8:retryCount<4?16:1000);
+    }
+    void retryLater() {
+        if(retryCount<4)++retryCount;
+        touchRetry=true;
     }
     void touchSend() {
         NativeHidInput *self=this;
-        if(!self->hasEventDriverCached())return;
+        if(!self->hasEventDriverCached()){if(touchRetry)retryLater();return;}
         uint32_t before=native_touch_seq;
-        if((before&1) || before==self->lastSeq)return;
+        if(before&1){retryLater();return;}
+        if(before==self->lastSeq){touchRetry=false;retryCount=0;return;}
         __asm__ volatile("dmb ish":::"memory");
         const unsigned inputSlots=sizeof(native_touch_ids)/sizeof(native_touch_ids[0]);
         unsigned count=native_touch_count;if(count>inputSlots)count=inputSlots;
         int ids[inputSlots],xs[inputSlots],ys[inputSlots];
         for(unsigned i=0;i<count;++i){ids[i]=native_touch_ids[i];xs[i]=native_touch_xs[i];ys[i]=native_touch_ys[i];}
         __asm__ volatile("dmb ish":::"memory");
-        if(native_touch_seq!=before)return;      // torn read: retry on next notify or tick
+        if(native_touch_seq!=before){retryLater();return;}
         // Sizes follow the panel (TB_PANEL_X_MAX x TB_PANEL_Y_MAX in TouchBoard.h: 1800 x 2880 pixels in tenths), mapped to the same 0..32767 range.
         unsigned char report[1+TOUCH_FINGERS*6+1]={3};
         unsigned slot=0;
@@ -372,15 +387,31 @@ class NativeHidInput : public IOHIDDevice {
                 ++slot;++downCount;
             }
         }
-        __atomic_store_n(&self->hasActiveSlots,downCount>0?1u:0u,__ATOMIC_RELEASE);
         if(downCount>=2)edge::native_touch_hid_multi[0]=edge::native_touch_hid_multi[0]+1;
         if(downCount>edge::native_touch_hid_multi[1])edge::native_touch_hid_multi[1]=downCount;
-        if(!slot){self->lastSeq=before;self->touchRetry=false;return;}
+        if(!slot){self->lastSeq=before;self->touchRetry=false;retryCount=0;return;}
+        // At most three identical stationary reports between keepalives. Preserve
+        // every movement, ID change, retry and lift, including full-slot turnover.
+        bool same=!self->touchRetry && slot==downCount;
+        for(unsigned j=0;same && j<TOUCH_FINGERS;++j) {
+            if(j>=downCount)same=self->prevIds[j]<0;
+            else same=self->prevIds[j]==nextIds[j] && self->prevX[j]==nextX[j] && self->prevY[j]==nextY[j];
+        }
+        if(same && self->stationaryFrames<3) {
+            liuqin_hid_counts[1]=liuqin_hid_counts[1]+1;
+            ++self->stationaryFrames;
+            self->lastSeq=before;
+            return;
+        }
+        self->stationaryFrames=0;
         report[1+TOUCH_FINGERS*6]=(unsigned char)slot;
         IOBufferMemoryDescriptor *buffer=IOBufferMemoryDescriptor::withBytes(report,sizeof(report),kIODirectionNone);
         IOReturn result=buffer?self->submitReport(buffer):kIOReturnNoMemory;
         OSSafeReleaseNULL(buffer);
         if(result==kIOReturnSuccess) {
+            liuqin_hid_counts[0]=liuqin_hid_counts[0]+1;
+            self->retryCount=0;
+            __atomic_store_n(&self->hasActiveSlots,downCount>0?1u:0u,__ATOMIC_RELEASE);
             self->lastSeq=before;
             self->touchRetry=false;
             for(unsigned j=0;j<TOUCH_FINGERS;++j) {
@@ -388,7 +419,8 @@ class NativeHidInput : public IOHIDDevice {
                 if(j<downCount){self->prevX[j]=nextX[j];self->prevY[j]=nextY[j];}
             }
         } else {
-            self->touchRetry=true;
+            liuqin_hid_counts[2]=liuqin_hid_counts[2]+1;
+            retryLater();
         }
         if(native_touch_hid_reports<12)
             IOLog("[hid] touch report %u: %u down, panel %d,%d -> %d,%d of 32767, result %#x\n",native_touch_hid_reports,downCount,
@@ -436,11 +468,6 @@ class NativeHidInput : public IOHIDDevice {
     }
     static void tick(OSObject *owner,IOTimerEventSource *source) {
         NativeHidInput *self=OSDynamicCast(NativeHidInput,owner);if(!self)return;
-        if(self->touchRetry)self->touchSend();
-        if(self->touchOnly) {
-            if(self->touchRetry)source->setTimeoutMS(1000);
-            return;
-        }
         native_hid_live_checkpoint(self);
         if(!self->down && !hasEventDriver(self,4)) {
             native_hid_input_observed(3,0);
@@ -559,9 +586,19 @@ public:
         if(touchOnly||touchEnabled)publishContainerID();
 #endif
         if(!IOHIDDevice::start(provider))return false;
-        timer=IOTimerEventSource::timerEventSource(this,tick);
-        if(!timer || inputLoop->addEventSource(timer)!=kIOReturnSuccess) {
-            OSSafeReleaseNULL(timer);IOHIDDevice::stop(provider);return false;
+        if(!touchOnly) {
+            timer=IOTimerEventSource::timerEventSource(this,tick);
+            if(!timer || inputLoop->addEventSource(timer)!=kIOReturnSuccess) {
+                OSSafeReleaseNULL(timer);IOHIDDevice::stop(provider);return false;
+            }
+        }
+        if(touchOnly || touchEnabled) {
+            retryTimer=IOTimerEventSource::timerEventSource(this,retryTick);
+            if(!retryTimer || inputLoop->addEventSource(retryTimer)!=kIOReturnSuccess) {
+                OSSafeReleaseNULL(retryTimer);
+                if(timer){inputLoop->removeEventSource(timer);OSSafeReleaseNULL(timer);}
+                IOHIDDevice::stop(provider);return false;
+            }
         }
         if(touchOnly) {
             OSDictionary *matching=IOService::serviceMatching("IOHIDEventDriver");
@@ -587,6 +624,7 @@ public:
         if(touchMatching){touchMatching->remove();touchMatching=nullptr;}
         if((touchOnly||touchEnabled) && &native_touch_set_sink)native_touch_set_sink(nullptr,nullptr);
         if(!touchOnly && &native_buttons_set_sink)native_buttons_set_sink(nullptr,nullptr);
+        if(retryTimer){retryTimer->cancelTimeout();inputLoop->removeEventSource(retryTimer);OSSafeReleaseNULL(retryTimer);}
         if(timer){timer->cancelTimeout();inputLoop->removeEventSource(timer);OSSafeReleaseNULL(timer);}
         IOHIDDevice::stop(provider);
     }

@@ -4,7 +4,7 @@ import tempfile
 
 
 source = pathlib.Path(__file__).with_name("NativeHidInput.cpp").read_text()
-start = source.index("    void touchSend() {")
+start = source.index("    void sendAndSchedule() {")
 end = source.index("\n    // The button driver's thread", start)
 method = source[start:end].replace(
     '__asm__ volatile("dmb ish":::"memory");',
@@ -23,6 +23,7 @@ harness = r"""
 using IOReturn = int;
 const IOReturn kIOReturnSuccess = 0, kIOReturnNoMemory = -1;
 const int kIODirectionNone = 0;
+uint32_t liuqin_hid_counts[3];
 uint32_t native_touch_seq, native_touch_count, native_touch_hid_reports;
 int native_touch_ids[12], native_touch_xs[12], native_touch_ys[12];
 namespace edge { uint32_t native_touch_hid_multi[3]; }
@@ -44,7 +45,12 @@ struct NativeHidInput {
     uint32_t lastSeq = 0;
     int prevIds[10] = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
     int prevX[10] = {}, prevY[10] = {};
+    struct Timer {
+        unsigned ms = 0;
+        void setTimeoutMS(unsigned t) { ms=t; }
+    } timer, *retryTimer = &timer;
     bool touchRetry = false;
+    unsigned stationaryFrames = 0, retryCount = 0;
     uint32_t hasActiveSlots = 0;
     bool fail = false;
     std::vector<std::vector<unsigned char>> reports;
@@ -94,6 +100,21 @@ void consume(const std::vector<unsigned char> &report, std::set<int> &active) {
 int main() {
     {
         NativeHidInput device;
+        frame(device, {1});
+        for (int i=0;i<3;i++) frame(device, {1});
+        assert(device.reports.size()==1 && liuqin_hid_counts[1]==3);
+        frame(device, {1});
+        assert(device.reports.size()==2);
+        frame(device, {1});
+        native_touch_seq+=2;
+        native_touch_xs[0]+=1;
+        device.touchSend();
+        assert(device.reports.size()==3);
+        frame(device, {});
+        assert(device.reports.size()==4 && device.reports.back()[1]==2);
+    }
+    {
+        NativeHidInput device;
         std::set<int> active;
         frame(device, {1,2,3,4,5,6,7,8,9,10});
         consume(device.reports.back(), active);
@@ -112,7 +133,7 @@ int main() {
         auto previous = device.reports.back();
         device.fail = true;
         frame(device, {});
-        assert(device.prevIds[0] == 1 && device.touchRetry);
+        assert(device.prevIds[0] == 1 && device.touchRetry && device.hasActiveSlots);
         device.fail = false;
         if (device.touchRetry) device.touchSend();
         auto report = device.reports.back();
@@ -212,6 +233,27 @@ int main() {
             assert(gotX == px && gotY == py);
         }
         turned = false;
+    }
+    {
+        NativeHidInput device;
+        frame(device, {1});
+        native_touch_count = 0;
+        ++native_touch_seq; // producer is still writing the last lift
+        device.sendAndSchedule();
+        assert(device.timer.ms == 8 && device.touchRetry && device.hasActiveSlots);
+        ++native_touch_seq;
+        device.fail = true;
+        for (int i = 0; i < 5; ++i) {
+            device.sendAndSchedule();
+            assert(device.timer.ms == (i < 2 ? 16u : 1000u));
+            assert(device.touchRetry && device.hasActiveSlots);
+        }
+        device.fail = false;
+        device.sendAndSchedule();
+        assert(!device.touchRetry && !device.hasActiveSlots && !device.retryCount);
+        assert(device.reports.size() == 2 && device.reports.back()[1] == 2);
+        device.sendAndSchedule();
+        assert(device.reports.size() == 2);
     }
     std::puts("touchSend host regression: PASS");
 }

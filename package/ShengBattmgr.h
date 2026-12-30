@@ -78,6 +78,7 @@ typedef struct {
 
 enum {BmIgnored = 0, BmAnswer = 1, BmCycleDone = 2, BmNotified = 3, BmEnabled = 4};
 
+const char *sheng_battmgr_revision(void);
 void sheng_battmgr_init(ShengBattmgr *b);
 /* Queue the latest cover state. Calls are serialized by the battery work loop. */
 void sheng_battmgr_keyboard(ShengBattmgr *b, int attached);

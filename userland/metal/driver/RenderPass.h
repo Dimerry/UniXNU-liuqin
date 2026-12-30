@@ -37,8 +37,11 @@ struct PassPart {
         VkDeviceSize offset;                           // in the visibility result buffer
     };
     std::vector<Query> queries;
+    uint32_t reusedStates = 0, drawGroups = 0, wholeDraws = 0;
+    uint64_t blendPixels = 0, fetchPixels = 0;           // summed bounds, not fragment counts
     bool draws;
-    VkRect2D drawn;                                    // the scissors of every draw together
+    VkRect2D drawn;                                    // conservative raster coverage
+    VkRect2D scissored;                                // original bound for comparison
     uint8_t usedColors;                                // the colour attachments that a draw may have written or read
     bool commandsMatter() const { return draws || !queries.empty(); }
 };

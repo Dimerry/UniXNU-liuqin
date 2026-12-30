@@ -1,0 +1,203 @@
+diff --git a/resources/en.lproj/Localizable.strings b/resources/en.lproj/Localizable.strings
+index 0dbdaa2..4b7b597 100644
+--- a/resources/en.lproj/Localizable.strings
++++ b/resources/en.lproj/Localizable.strings
+@@ -144,4 +144,5 @@
+ "panel.mem.kv.swap" = "Swap";
+ "panel.power.kv.power" = "Power";
++"panel.power.val.adapter" = "Adapter capability %@";
+ "panel.power.val.batt" = "Batt %@";
+ "panel.power.val.sys" = "Sys %@";
+diff --git a/resources/zh-Hans.lproj/Localizable.strings b/resources/zh-Hans.lproj/Localizable.strings
+index d820274..1214efc 100644
+--- a/resources/zh-Hans.lproj/Localizable.strings
++++ b/resources/zh-Hans.lproj/Localizable.strings
+@@ -144,4 +144,5 @@
+ "panel.mem.kv.swap" = "交换";
+ "panel.power.kv.power" = "功率";
++"panel.power.val.adapter" = "适配器能力 %@";
+ "panel.power.val.batt" = "电芯 %@";
+ "panel.power.val.sys" = "整机 %@";
+diff --git a/resources/zh-Hant.lproj/Localizable.strings b/resources/zh-Hant.lproj/Localizable.strings
+index 206776c..9f05186 100644
+--- a/resources/zh-Hant.lproj/Localizable.strings
++++ b/resources/zh-Hant.lproj/Localizable.strings
+@@ -144,4 +144,5 @@
+ "panel.mem.kv.swap" = "交換空間";
+ "panel.power.kv.power" = "功率";
++"panel.power.val.adapter" = "適配器能力 %@";
+ "panel.power.val.batt" = "電芯 %@";
+ "panel.power.val.sys" = "整機 %@";
+diff --git a/src/MenuBarRenderer.m b/src/MenuBarRenderer.m
+index bdb8f28..0bd33fd 100644
+--- a/src/MenuBarRenderer.m
++++ b/src/MenuBarRenderer.m
+@@ -16,14 +16,14 @@ static const CGFloat kNetDualColWidth = 64.0;
+ // where nothing measures the draw.
+ static BOOL barDraws(ErhaiPowerSample power) {
+-    return power.valid && power.loadW > 0.0;
++    return power.valid && power.loadValid;
+ }
+
+ static NSString *barPower(ErhaiPowerSample power) {
+     if (!power.valid) return @"--";
+-    return barDraws(power) ? [NSString stringWithFormat:L(@"panel.power.drawBadge"), ErhaiWatts(power.loadW)] : ErhaiWatts(power.inputW);
++    return barDraws(power) ? [NSString stringWithFormat:L(@"panel.power.drawBadge"), ErhaiWatts(power.loadW)] : power.inputValid ? [NSString stringWithFormat:L(@"panel.power.inputBadge"), ErhaiWatts(power.inputW)] : @"--";
+ }
+
+ static NSString *_Nullable barInput(ErhaiPowerSample power) {
+-    return barDraws(power) && power.online && power.inputW > 0.0
++    return barDraws(power) && power.inputValid
+         ? [NSString stringWithFormat:L(@"panel.power.inputBadge"), ErhaiWatts(power.inputW)] : nil;
+ }
+diff --git a/src/StatusPopoverView.m b/src/StatusPopoverView.m
+index 5614261..1e6c2c9 100644
+--- a/src/StatusPopoverView.m
++++ b/src/StatusPopoverView.m
+@@ -2136,4 +2136,7 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
+         symbol = @"battery.100percent.bolt";
+         if (power.fastCharging) color = fastChargeColor();
++    } else if (!power.percentValid) {
++        symbol = @"battery.0percent";
++        color = [NSColor secondaryLabelColor];
+     } else if (power.percent < 15) {
+         symbol = @"battery.0percent";
+@@ -2154,4 +2157,5 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
+     NSString *stateText;
+     if (!power.batteryInstalled) stateText = L(@"panel.power.externalOnly");
++    else if (!power.percentValid || (power.online && !power.chargingValid)) stateText = L(@"panel.power.unavailable");
+     else if (power.charging) stateText = [NSString stringWithFormat:L(@"panel.power.charging"), power.percent];
+     else if (power.online && power.fullyCharged) stateText = [NSString stringWithFormat:L(@"panel.power.full"), power.percent];
+@@ -2160,20 +2164,10 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
+     setText(_powerStateLabel, stateText);
+
+-    NSString *badge;
+-    if (!power.batteryInstalled) {
+-        badge = [NSString stringWithFormat:L(@"panel.power.systemBadge"),
+-                 ErhaiWatts(power.loadW > 0.0 ? power.loadW : power.inputW)];
+-    } else if (power.online) {
+-        NSString *tag = power.adapterDescription[0] ? @(power.adapterDescription)
+-                      : L(power.fastCharging ? @"panel.power.fastTag" : @"panel.power.usbTag");
+-        badge = power.loadW > 0.0
+-            ? ErhaiJoin(@[[NSString stringWithFormat:L(@"panel.power.drawBadge"), ErhaiWatts(power.loadW)],
+-                          [NSString stringWithFormat:L(@"panel.power.inputBadge"), ErhaiWatts(power.inputW)]])
+-            : ErhaiJoin(@[tag, ErhaiWatts(power.inputW)]);
+-    } else {
+-        badge = [NSString stringWithFormat:L(@"panel.power.drawBadge"), ErhaiWatts(power.loadW)];
+-    }
+-    _powerBadgePill.hidden = NO;
+-    _powerBadgePill.symbolName = power.batteryInstalled && power.online && power.loadW <= 0.0 ? @"bolt.fill" : nil;
++    NSMutableArray<NSString *> *badges = [NSMutableArray array];
++    if (power.loadValid) [badges addObject:[NSString stringWithFormat:L(@"panel.power.drawBadge"), ErhaiWatts(power.loadW)]];
++    if (power.inputValid) [badges addObject:[NSString stringWithFormat:L(@"panel.power.inputBadge"), ErhaiWatts(power.inputW)]];
++    NSString *badge = ErhaiJoin(badges);
++    _powerBadgePill.hidden = !badges.count;
++    _powerBadgePill.symbolName = power.charging && !power.loadValid ? @"bolt.fill" : nil;
+     _powerBadgePill.style = power.fastCharging ? ErhaiPillStyleFastCharge : ErhaiPillStylePlain;
+     relayoutCard |= ![_powerBadgePill.text isEqualToString:badge];
+@@ -2193,7 +2187,9 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
+
+     NSMutableArray<NSString *> *watts = [NSMutableArray array];
+-    if (power.batteryInstalled) [watts addObject:[NSString stringWithFormat:L(@"panel.power.val.batt"),
++    if (power.adapterWatts > 0) [watts addObject:[NSString stringWithFormat:L(@"panel.power.val.adapter"),
++                                                 ErhaiWatts(power.adapterWatts)]];
++    if (power.batteryInstalled && power.batteryPowerValid) [watts addObject:[NSString stringWithFormat:L(@"panel.power.val.batt"),
+                                                   ErhaiWattsPrecise(power.batteryW, YES)]];
+-    if (power.loadW > 0.0) [watts addObject:[NSString stringWithFormat:L(@"panel.power.val.sys"),
++    if (power.loadValid) [watts addObject:[NSString stringWithFormat:L(@"panel.power.val.sys"),
+                                              ErhaiWattsPrecise(power.loadW, NO)]];
+     reshape |= [_powerDetail setValue:watts.count ? ErhaiJoin(watts) : nil ofRow:_powerWattsRow];
+diff --git a/src/SystemMetrics.h b/src/SystemMetrics.h
+index aa53cd4..95fb3d0 100644
+--- a/src/SystemMetrics.h
++++ b/src/SystemMetrics.h
+@@ -115,5 +115,7 @@ typedef struct {
+     BOOL online;          // AppleRawExternalConnected (fallback: ExternalConnected)
+     BOOL charging;
++    BOOL chargingValid;
+     BOOL fullyCharged;
++    BOOL percentValid;
+     int percent;
+     int voltageMv;        // the cell
+@@ -130,10 +132,9 @@ typedef struct {
+     uint32_t inputMv;
+     uint32_t inputMa;
+-    // Watts: from the charger (its rating where nothing measures it), drawn by the system and into the battery
+-    // (negative while it discharges); 0 when unknown.
++    BOOL inputValid, loadValid, batteryPowerValid;
+     double inputW;
+     double loadW;
+     double batteryW;
+-    // Charging at 18 W or more, or from an adapter the profile names fast.
++    int adapterWatts;
+     BOOL fastCharging;
+ } ErhaiPowerSample;
+diff --git a/src/SystemMetrics.m b/src/SystemMetrics.m
+index 265055e..b32c1a1 100644
+--- a/src/SystemMetrics.m
++++ b/src/SystemMetrics.m
+@@ -590,5 +590,9 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
+     BOOL hasRawExt = regBool(batt, @"AppleRawExternalConnected", &rawExt);
+     BOOL hasExt = regBool(batt, @kIOPMPSExternalConnectedKey, &ext);
++    BOOL freshExternal = YES;
++    if (regBool(batt, @"LiuqinBatteryExternalValid", &freshExternal) && !freshExternal) return out;
+     out.online = hasRawExt ? rawExt : ext;
++    out.chargingValid = YES;
++    regBool(batt, @"LiuqinBatteryChargingValid", &out.chargingValid);
+     regBool(batt, @kIOPMPSIsChargingKey, &out.charging);
+     regBool(batt, @"FullyCharged", &out.fullyCharged);
+@@ -602,8 +606,8 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
+         if (ErhaiRegInt(tel[@"SystemVoltageIn"], &vin) && vin > 0) out.inputMv = (uint32_t)vin;
+         if (ErhaiRegInt(tel[@"SystemCurrentIn"], &iin) && iin > 0) out.inputMa = (uint32_t)iin;
+-        BOOL hasPin = ErhaiRegInt(tel[@"SystemPowerIn"], &pin);
+-        BOOL hasBatt = ErhaiRegInt(tel[@"BatteryPower"], &pbatt);
+-        BOOL hasLoad = ErhaiRegInt(tel[@"SystemLoad"], &load);
+-        telemetry = hasPin || hasBatt || hasLoad;
++        out.inputValid = out.online && ErhaiRegInt(tel[@"SystemPowerIn"], &pin) && pin >= 0;
++        out.batteryPowerValid = ErhaiRegInt(tel[@"BatteryPower"], &pbatt);
++        out.loadValid = ErhaiRegInt(tel[@"SystemLoad"], &load) && load >= 0;
++        telemetry = out.inputValid || out.batteryPowerValid || out.loadValid;
+     }
+     out.valid = hasRawExt || hasExt || telemetry;
+@@ -612,13 +616,20 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
+     if (full) {
+         int64_t cur = 0, max = 100, volt = 0, amp = 0, temp = 0, ttf = 0, tte = 0, fullCap = 0, cycles = 0;
+-        if (out.batteryInstalled && regInt(batt, @kIOPMPSCurrentCapacityKey, &cur)) {
++        BOOL freshSOC = YES;
++        regBool(batt, @"LiuqinBatterySOCValid", &freshSOC);
++        if (out.batteryInstalled && freshSOC && regInt(batt, @kIOPMPSCurrentCapacityKey, &cur)) {
+             out.percent = (int)(regInt(batt, @kIOPMPSMaxCapacityKey, &max) && max > 0 && max != 100
+                                 ? (cur * 100 + max / 2) / max : cur);
+             out.percent = MAX(0, MIN(100, out.percent));
++            out.percentValid = YES;
+             out.valid = YES;
+         }
+-        if (regInt(batt, @kIOPMPSVoltageKey, &volt) && volt > 0) out.voltageMv = (int)volt;
+-        if (regInt(batt, @"InstantAmperage", &amp) || regInt(batt, @kIOPMPSAmperageKey, &amp)) out.amperageMa = (int)amp;
+-        if (regInt(batt, @"Temperature", &temp)) {
++        BOOL freshElectrical = YES, freshTemperature = YES;
++        regBool(batt, @"LiuqinBatteryElectricalValid", &freshElectrical);
++        regBool(batt, @"LiuqinBatteryTemperatureValid", &freshTemperature);
++        if (freshElectrical && regInt(batt, @kIOPMPSVoltageKey, &volt) && volt > 0) out.voltageMv = (int)volt;
++        if (freshElectrical && (regInt(batt, @"InstantAmperage", &amp) || regInt(batt, @kIOPMPSAmperageKey, &amp)))
++            out.amperageMa = (int)amp;
++        if (freshTemperature && regInt(batt, @"Temperature", &temp)) {
+             out.temperatureC = (double)temp / 100.0;
+             out.temperatureValid = out.temperatureC > -40.0 && out.temperatureC < 120.0;
+@@ -649,11 +660,9 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
+     }
+
+-    out.batteryW = pbatt ? (double)pbatt / 1000.0 : (double)out.voltageMv * out.amperageMa / 1e6;
+-    if (out.online) out.inputW = pin > 0 ? (double)pin / 1000.0 : (double)MAX(adapterWatts, 0);
+-    out.loadW = load > 0 ? (double)load / 1000.0 : (!out.online && out.batteryW < 0 ? -out.batteryW : 0.0);
+-    NSString *marker = _profile.fastChargeMarker;
+-    out.fastCharging = out.online && out.batteryInstalled &&
+-                       (out.inputW >= 18.0 || adapterWatts >= 18 ||
+-                        (marker.length > 0 && strcasestr(out.adapterDescription, marker.UTF8String)));
++    out.adapterWatts = adapterWatts > 0 && adapterWatts <= INT32_MAX ? (int)adapterWatts : 0;
++    out.batteryW = out.batteryPowerValid ? (double)pbatt / 1000.0 : 0.0;
++    out.inputW = out.inputValid ? (double)pin / 1000.0 : 0.0;
++    out.loadW = out.loadValid ? (double)load / 1000.0 : 0.0;
++    out.fastCharging = out.online && out.charging && out.inputValid && out.inputW >= 18.0;
+     return out;
+ }

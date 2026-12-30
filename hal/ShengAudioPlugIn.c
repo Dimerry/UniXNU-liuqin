@@ -22,6 +22,9 @@
 #include <os/log.h>
 #include "ShengAudioAbi.h"
 #include "ShengAudioVolume.h"
+#include "mic_ns.h"
+
+static bool gMicNsEnabled = true;
 
 enum {kPlugIn = kAudioObjectPlugInObject, kDevice = 2, kOutStream = 3, kInStream = 4, kVolume = 5};
 #define kPlugInBundleID "org.unixnu.sheng.audio"
@@ -609,6 +612,10 @@ static OSStatus StartIO(AudioServerPlugInDriverRef d, AudioObjectID o, UInt32 cl
             if (call(ShengAudioStartOutput) != KERN_SUCCESS) r = kAudioHardwareNotRunningError;
             else {
                 call(ShengAudioStartInput);
+                Boolean nsKeyExists = false;
+                Boolean disableNs = CFPreferencesGetAppBooleanValue(CFSTR("DisableMicNS"), CFSTR(kPlugInBundleID), &nsKeyExists);
+                gMicNsEnabled = !(nsKeyExists && disableNs);
+                ns_begin();
                 const uint64_t host = mach_absolute_time(), anchor = gControl->out_anchor_host;
                 gZeroOrigin = host > anchor ? (uint64_t)((Float64)(host - anchor) / gHostTicksPerFrame) : 0;
                 gZeroSeed++;
@@ -732,7 +739,20 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef d, AudioObjectID o, Aud
         uint64_t t = (uint64_t)info->mInputTime.mSampleTime;
         const uint64_t written = gControl->in_written;
         if (t + frames > written) diag->in_misses += 1;
-        for (UInt32 i = 0; i < frames; ++i, ++t) dst[i] = t < written ? gIn[t % SHENG_AUDIO_RING_FRAMES] / 32768.0f : 0.0f;
+        if (gMicNsEnabled) {
+            UInt32 done = 0;
+            while (done < frames) {
+                int16_t chunk[NS_H];
+                UInt32 n = frames - done;
+                if (n > NS_H) n = NS_H;
+                for (UInt32 i = 0; i < n; ++i, ++t) chunk[i] = t < written ? gIn[t % SHENG_AUDIO_RING_FRAMES] : 0;
+                ns_process(chunk, n);
+                for (UInt32 i = 0; i < n; ++i) dst[done + i] = chunk[i] / 32768.0f;
+                done += n;
+            }
+        } else {
+            for (UInt32 i = 0; i < frames; ++i, ++t) dst[i] = t < written ? gIn[t % SHENG_AUDIO_RING_FRAMES] / 32768.0f : 0.0f;
+        }
     }
     return 0;
 }

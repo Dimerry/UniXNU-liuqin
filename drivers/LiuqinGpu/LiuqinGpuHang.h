@@ -26,6 +26,25 @@ private:
     unsigned still_=0,quiet_=0;
 };
 
+// Run only on the recovery thread. Exclude concurrent scheduler placement before
+// checking the fence. Never stop or rewind the GPU for a calibration failure.
+inline IOReturn liuqinPairAfterSleep(const LiuqinGpuBoard &board,GpuDevice &device)
+{
+    if(device.lost())return kIOReturnNotReady;
+    // Don't stall producers to poll a busy ring. Recheck after stopping submissions.
+    if(__atomic_load_n(board.fence,__ATOMIC_ACQUIRE)!=board.ring->lastSubmitted())return kIOReturnBusy;
+    device.halt(true);
+    IOReturn status=kIOReturnBusy;
+    if(__atomic_load_n(board.fence,__ATOMIC_ACQUIRE)==board.ring->lastSubmitted()) {
+        GpuClockPair pair{};
+        status=gpuPairClocks(*board.ring,board.clock_slot,board.clock_iova,a830NsToAbs(2000000),a830Now,&pair);
+        if(!status)device.setClock(pair.gpu,pair.cpu);
+    }
+    device.halt(false);
+    device.retired();
+    return status;
+}
+
 /* From a hang to a GPU that runs the jobs of everybody who did not cause it. blame: the job it stood in can be the cause; its program loses
  * what it submitted. After a failure the GPU is gone, and the caller says so to the programs. */
 inline IOReturn liuqinGpuRecover(const LiuqinGpuBoard &board,GpuDevice &device,bool blame,uint32_t *skipped,uint32_t *replayed)

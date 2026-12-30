@@ -381,7 +381,14 @@ REFUSED_OBJECT(functionHandleWithBinaryFunction:(id<MTL4BinaryFunction>)function
                                                            options:(MTLPipelineOption)options
                                                         reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection
                                                              error:(NSError **)error {
-    if (!descriptor.openGLModeEnabled) return [super newRenderPipelineStateWithDescriptor:descriptor options:options reflection:reflection error:error];
+    if (!descriptor.openGLModeEnabled) {
+        const auto start = Clock::now();
+        id<MTLRenderPipelineState> pipeline = [super newRenderPipelineStateWithDescriptor:descriptor options:options reflection:reflection error:error];
+        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count();
+        if (us >= 8333)
+            os_log(OS_LOG_DEFAULT, "liuqin-metal-sync main=%d elapsed_us=%lld ok=%d", pthread_main_np(), (long long)us, pipeline != nil);
+        return pipeline;
+    }
     std::call_once(_openGL, [self] { self->_openGLCompiler = [self newCompilerWithFlags:shader::openGLServiceFlags]; });
     return [_openGLCompiler newRenderPipelineStateWithDescriptor:descriptor options:options reflection:reflection error:error completionHandler:nil];
 }

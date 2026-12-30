@@ -583,6 +583,7 @@ extern size_t native_ufs_stats_text(char *buf, size_t cap) __attribute__((weak_i
 extern volatile uint32_t native_wifi_aspm[6] __attribute__((weak_import));
 extern volatile uint32_t native_touch_stage_done __attribute__((weak_import));
 extern volatile uint32_t native_touch_frames __attribute__((weak_import));
+extern volatile uint32_t liuqin_hid_counts[3] __attribute__((weak_import));
 extern volatile int native_touch_error __attribute__((weak_import));
 extern volatile uint32_t native_touch_irq_stats[4] __attribute__((weak_import));
 extern volatile uint32_t native_touch_wake_diag[6] __attribute__((weak_import));
@@ -1277,6 +1278,7 @@ extern volatile uint32_t native_adreno_freed_outside __attribute__((weak_import)
 extern volatile uint64_t native_adreno_obs3_stats[2][26] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_maint_scoped __attribute__((weak_import));
 extern volatile uint32_t native_adreno_impw_seed_skip __attribute__((weak_import));
+extern uint32_t native_liuqin_handoff[6] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_dcvs[15] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_dcvs_extra[5] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_llcc[16] __attribute__((weak_import));
@@ -1424,6 +1426,13 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
              (unsigned long long)o[24], (unsigned long long)o[25], smode);
     }
   }
+  if (&native_liuqin_handoff) {
+    static const char f_handoff[] BL_DC_STR =
+      "[gpu handoff] le4_17=%u to8_33=%u to16_67=%u over16_67=%u failed=%u unpaired=%u\n";
+    uint32_t bins[6];
+    for (unsigned i = 0; i < 6; ++i) bins[i] = __atomic_load_n(&native_liuqin_handoff[i], __ATOMIC_RELAXED);
+    DD_PUT(f_handoff, bins[0], bins[1], bins[2], bins[3], bins[4], bins[5]);
+  }
   if (&native_gpu_dcvs && native_gpu_dcvs[0]) {
     static const char f_dcvs[] BL_DC_STR =
       "[gpu dcvs] level=%u changes=%u failed=%u busy=%u%% touch=%u wake=%u disp_hint=%u disp_wake=%u disp_boost=%u therm_cap=%u cool=%u\n";
@@ -1523,6 +1532,10 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
       static const char f_ufs[] BL_DC_STR = "[ufs] %s\n";
       DD_PUT(f_ufs, urow);
     }
+  }
+  if (&liuqin_hid_counts) {
+    static const char f_hid_counts[] BL_DC_STR = "[touch hid] sent=%u stationary=%u failed=%u\n";
+    DD_PUT(f_hid_counts, liuqin_hid_counts[0], liuqin_hid_counts[1], liuqin_hid_counts[2]);
   }
   if (&native_touch_stage_done) {
     static const char f_touch[] BL_DC_STR =

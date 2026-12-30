@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "GpuUserClient.h"
+#include <kern/clock.h>
 #include "GpuSurfaceCache.h"
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOLib.h>
@@ -11,6 +12,8 @@
 #include "NativeGOPWire.h"
 
 extern "C" {
+// Successful handoffs in four latency bins, failed, unpaired. No changes to the client ABI.
+uint32_t native_liuqin_handoff[6] = {};
 void proc_name(int pid,char *,int);
 int proc_selfpid(void);
 proc_t current_proc(void);
@@ -122,6 +125,7 @@ class LiuqinGpuUserClient final : public IOUserClient {
     task_t task_=nullptr;
     GpuConnection *connection_=nullptr;
     IOMemoryMap *page_=nullptr;
+    uint64_t handoffSequence_=0,handoffStart_=0;
     uint32_t closed_=0,presents_=0;                    /* presents_: it asked for frames, so the display driver counts on it */
     bool render_server_=false;
     IOReturn screen(GpuScreen *);
@@ -178,6 +182,9 @@ IOReturn LiuqinGpuUserClient::nextFrame(const GpuFrameWait &request,GpuFrame *ou
     const IOReturn status=native_gop_handoff_call(NGP_METHOD_WAIT_SWAP,TASK_NULL,&wait,sizeof wait,&frame,sizeof frame);
     if(status)return status;
     if(frame.stride<=UINT32_MAX) {
+        // NativeGOPPresenter hands out one swap at a time.
+        __atomic_store_n(&handoffStart_,mach_absolute_time(),__ATOMIC_RELAXED);
+        __atomic_store_n(&handoffSequence_,frame.sequence,__ATOMIC_RELEASE);
         *out={frame.sequence,frame.width,frame.height,uint32_t(frame.stride),frame.format};
         return kIOReturnSuccess;
     }
@@ -316,6 +323,18 @@ IOReturn LiuqinGpuUserClient::call(uint32_t method,const void *in,uint32_t in_by
             if(__atomic_exchange_n(&presents_,0,__ATOMIC_ACQ_REL))native_gop_handoff_abandon();
             return kIOReturnSuccess;
         }
+        const uint64_t end=mach_absolute_time();
+        uint64_t expected=done.sequence;
+        unsigned bin=5;
+        if(__atomic_compare_exchange_n(&handoffSequence_,&expected,0,false,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED)) {
+            const uint64_t start=__atomic_load_n(&handoffStart_,__ATOMIC_RELAXED);
+            if(end>=start) {
+                uint64_t ns=0;
+                absolutetime_to_nanoseconds(end-start,&ns);
+                bin=done.status?4:ns<=4166666?0:ns<=8333333?1:ns<=16666666?2:3;
+            }
+        }
+        __atomic_fetch_add(&native_liuqin_handoff[bin],1u,__ATOMIC_RELAXED);
         countFrame(done.status);
         const NGPComplete complete={done.sequence,done.status,0};
         return native_gop_handoff_call(NGP_METHOD_COMPLETE_SWAP,TASK_NULL,&complete,sizeof complete,nullptr,0);

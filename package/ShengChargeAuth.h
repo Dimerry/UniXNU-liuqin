@@ -102,6 +102,7 @@ typedef struct {
     uint8_t marked;               /* the gauges were shown to be Xiaomi's since the firmware started */
 } ShengChargeAuth;
 
+const char *sheng_charge_auth_revision(void);
 void sheng_charge_auth_init(ShengChargeAuth *, const ShengChargeCrypto *, int allow_standard);
 /* Switched on (standard: also for other makers' PPS chargers) or off while the system runs. On, everything starts anew with the next
  * observe; off, the permission is taken back, and nothing is written after that but the limit, which keeps the charge pumps out. */
