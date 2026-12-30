@@ -50,6 +50,7 @@ extern "C" volatile int32_t native_charger_auth_stats[44] __attribute__((weak_im
 extern "C" void sheng_wifi_awdl_sleep_quiesce(void);   // WifiAwdl.cpp
 extern "C" void sheng_battery_sleep(int sleeping);   // ShengBattery.cpp: waits up to 3 s until fast charging is given up
 extern "C" void sheng_wifi_sleep_radio(int sleeping);   // WifiNet.cpp: waits up to 2 s for the radio to go off
+extern "C" void liuqin_touch_sleep_changed(void) __attribute__((weak_import));   // TouchProbe.cpp
 extern "C" {
 // Read by BootLog.c and BootDiagExport.c: [0] stage (1 probing, 2 registered, negatives: the step that failed), [1] waits prepared,
 // [2] lid wakes, [3] power key wakes, [4] lid pin interrupts that woke nothing, [5] registration answer, [6] will sleep, [7] powered on.
@@ -140,6 +141,7 @@ IOReturn sleepWake(void *, void *, UInt32 message, IOService *, void *, vm_size_
     switch (message) {
     case kIOMessageSystemWillSleep:
         __atomic_store_n(&sheng_system_sleeping, 1u, __ATOMIC_RELEASE);
+        if (&liuqin_touch_sleep_changed) liuqin_touch_sleep_changed();
         gSource = ShengWakeNone;   // a sleep taken back before the wait must not claim the wake of the one before
         gEntries = armcpu_sleep_stats.entries;
         count(6);
@@ -153,6 +155,7 @@ IOReturn sleepWake(void *, void *, UInt32 message, IOService *, void *, vm_size_
         break;
     case kIOMessageSystemWillNotSleep:
         __atomic_store_n(&sheng_system_sleeping, 0u, __ATOMIC_RELEASE);
+        if (&liuqin_touch_sleep_changed) liuqin_touch_sleep_changed();
         sheng_wifi_sleep_radio(0);
         sheng_battery_sleep(0);
         break;
@@ -161,6 +164,7 @@ IOReturn sleepWake(void *, void *, UInt32 message, IOService *, void *, vm_size_
         break;
     case kIOMessageSystemHasPoweredOn: {
         __atomic_store_n(&sheng_system_sleeping, 0u, __ATOMIC_RELEASE);
+        if (&liuqin_touch_sleep_changed) liuqin_touch_sleep_changed();
         sheng_wifi_sleep_radio(0);
         sheng_battery_sleep(0);
         count(7);
