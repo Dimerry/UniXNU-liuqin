@@ -100,6 +100,21 @@ static const char d_wifi_crash_test[] BDE_DC = "1 stops the WiFi firmware, as a 
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_wifi_crash_test, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_wifi_crash_test, "I",
             d_wifi_crash_test);
 
+extern size_t sheng_uvc_report(char *dst, size_t cap) __attribute__((weak_import));
+static int unixnu_camera_diag SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!&sheng_uvc_report) return ENOENT;
+  char *buf = IOMallocData(2048);
+  if (!buf) return ENOMEM;
+  const size_t n = sheng_uvc_report(buf, 2048);
+  const int err = SYSCTL_OUT(req, buf, n);
+  IOFreeData(buf, 2048);
+  return err;
+}
+static const char d_camera_diag[] BDE_DC = "SM8475 dual-camera and Virtual UVC status";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_camera_diag, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_camera_diag, "A",
+            d_camera_diag);
+
 // One frame of the touch thread (TouchProbe.cpp) as text: its counters, the fingers it tracks and the frame's difference from the
 // reference at every node (TouchDiagExport.h). The read asks for a snapshot and waits up to two seconds for the next frame; idle, the
 // controller sends one about every 1.5 s. Without one in that time the previous snapshot is returned with fresh=0, or ENOENT when

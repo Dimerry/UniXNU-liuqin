@@ -13,8 +13,8 @@ constexpr uint32_t kCamFront = 1u; // OmniVision OV32D40 (CSI4 / CSID_LITE1 / VF
 constexpr uint32_t kCamCount = 2u;
 
 constexpr uint16_t kUsbVendorId      = 0x2717u; // Xiaomi
-constexpr uint16_t kUsbProductFront  = 0x8550u;
-constexpr uint16_t kUsbProductRear   = 0x8551u;
+constexpr uint16_t kUsbProductFront  = 0x8475u;
+constexpr uint16_t kUsbProductRear   = 0x8476u;
 
 constexpr uint32_t kFrameWidth       = 1280u;
 constexpr uint32_t kFrameHeight      = 720u;
@@ -219,10 +219,10 @@ inline uint32_t buildStringDesc(uint8_t idx, uint32_t camIdx, uint8_t *out, uint
     }
     const char *s = nullptr;
     if (idx == 1)      s = "Xiaomi";
-    else if (idx == 2) s = (camIdx == kCamRear) ? "Xiaomi Pad 6S Pro Rear Camera"
-                                                : "Xiaomi Pad 6S Pro Front Camera";
-    else if (idx == 3) s = (camIdx == kCamRear) ? "SHENG-S5KJN1-REAR"
-                                                : "SHENG-OV32D40-FRONT";
+    else if (idx == 2) s = (camIdx == kCamRear) ? "Xiaomi Pad 6 Pro Rear Camera"
+                                                : "Xiaomi Pad 6 Pro Front Camera";
+    else if (idx == 3) s = (camIdx == kCamRear) ? "LIUQIN-S5KJN1-REAR"
+                                                : "LIUQIN-IMX596-FRONT";
     else return 0;
 
     const size_t len = strlen(s);

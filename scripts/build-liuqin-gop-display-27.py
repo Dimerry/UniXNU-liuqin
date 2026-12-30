@@ -1134,6 +1134,31 @@ if MACOS:
                     DEVICE / 'drivers/LiuqinWifi/ath11k/PongAth11k.c',
                     wifi_build / 'PongWifiInputs.h', wifi_linked]
     print('Wi-Fi (liuqin QCA6490): LiuqinWifiPlatform + WifiNet + WifiAwdl + LiuqinAth11k-linked.o')
+camera_sources = []
+CAM_SRC = DEVICE / 'drivers/QcomCamera'
+if MACOS and (CAM_SRC / 'include/QcomCamPipeline.h').is_file():
+    import importlib.util as _ilu
+    cam_out = board_dir / 'liuqin-camera'
+    cam_out.mkdir(parents=True, exist_ok=True)
+    cam_c_out = run([sys.executable, DEVICE / 'scripts/build-qcom-camera.py', CAM_SRC, cam_out / 'c', '--tree', ROOT], text=True)
+    cam_objs = [Path(line.split(' ', 1)[1]) for line in cam_c_out.splitlines() if line.startswith('OBJ ')]
+    cam_flags = ('-I', str(CAM_SRC / 'include'), '-I', str(CAM_SRC / 'kernel'), '-I', str(KITS), '-DXNU_TARGET_OS_OSX=1', '-mgeneral-regs-only', '-Oz')
+    compile_cpp(CAM_SRC / 'kernel/QcomCameraDarwin.cpp', cam_out / 'QcomCameraDarwin.o', cam_flags)
+    compile_cpp(KITS / 'LiuqinCameraProbe.cpp', cam_out / 'LiuqinCameraProbe.o', cam_flags)
+    cam_objs += [cam_out / 'QcomCameraDarwin.o', cam_out / 'LiuqinCameraProbe.o']
+    _uvc_spec = _ilu.spec_from_file_location('build_sheng_uvc', DEVICE / 'scripts/build-sheng-uvc.py')
+    _uvc_mod = _ilu.module_from_spec(_uvc_spec)
+    _uvc_spec.loader.exec_module(_uvc_mod)
+    cam_objs += _uvc_mod.build_virtual_uvc(
+        DEVICE, ROOT, CAM_SRC, abi['kernelcache_sha256'],
+        lambda s, d, extra: compile_cpp(s, d, tuple(extra) + ('-DXNU_TARGET_OS_OSX=1', '-mgeneral-regs-only')),
+        TRIPLE, sdk, llvm, slide, object_symbols, object_vtable, discriminator, require,
+    )
+    input_objects += cam_objs
+    camera_sources = [KITS / 'LiuqinCameraProbe.cpp', KITS / 'ShengVirtualUvc.cpp', KITS / 'ShengUvcProto.h',
+                      DEVICE / 'scripts/usb-uvc-26C5035r.json', CAM_SRC / 'kernel/QcomCameraDarwin.cpp',
+                      CAM_SRC / 'src/QcomCamHw.c', CAM_SRC / 'src/QcomCamIsp.c']
+    print(f'Camera (liuqin SM8475): Front IMX596 + Rear S5KJN1 + Virtual UVC 1.1 ({len(cam_objs)} objects)')
 print(f'Board drivers (liuqin): {len(board_objects)} objects + USB OTG ({len(usb_bindings)} XDCI/XHCI bindings)')
 
 # Archive owned GOP framebuffer + AppleKeyStoreState + Stage 4A input/backlight/cpufreq objects.
@@ -1211,6 +1236,7 @@ sources = [
     csot_fw,
     tm_fw,
     *wifi_sources,
+    *camera_sources,
 ]
 
 
