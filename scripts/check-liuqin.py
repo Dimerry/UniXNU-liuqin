@@ -21,6 +21,26 @@ CHIP_VALUES = (
     ('drivers/QcomDwc3/QcomDwc3.cpp', ('kCmdDb = 0x80860000', 'kSid = 0x0;', '{"ldob5", 880}'), ('{"ldob5", 3104}', '0xa80000', '0x1fd5000')),
     ('drivers/QcomDwc3/QcomEusb2Phy.h', ('FSEL 19.2 MHz',), ('38.4 MHz',)),
     ('drivers/ShengHidInput/NativeHidInput.cpp', ('(xs[i],18000)', '(ys[i],28800)'), ('30480', '20320')),
+    ('drivers/QcomCamera/QcomCamera.cpp',
+     ('kCamCc = 0x0ade0000', 'kCci0 = 0x0ac15000', 'kGdscTitanTop = 0x131dc', 'kCcGdscClk = 0x1320c',
+      'kCcMclk2Rcg = 0x15038', 'kPinAvdd = 52', 'kPinMclk = 102', 'kPinReset = 126',
+      'kCsiphy3 = 0x0acea000', 'kCsid0 = 0x0acb7000', 'kVfe0 = 0x0ac62000'),
+     ('0xac7b000', '0xac16000', '0x1134c', '0x14058', '0x26004')),
+    ('drivers/QcomCamera/QcomCamera.h',
+     ('kCameraSensorId = 0x38e1', 'kCameraWidth = 4080', 'kCameraHeight = 3060', 'kCameraStride = 5104'),
+     ('0x3107', '0xc658', '0xd154', '0x563244')),
+)
+# Userland camera stack must stay on the SM8475 ABI and the rear S5KJN1, not the OnePlus Pad SM8750 names.
+CAMERA_USERLAND = (
+    ('userland/camera-extension/LiuqinCameraExtension.m',
+     ('IOServiceMatching("Sm8475Camera")', 'kSm8475CameraRear', 'org.unixnu.liuqin.camera.extension'),
+     ('Sm8750Camera', 'org.erhai', 'kSm8475CameraFront')),
+    ('userland/camera/LiuqinCameraClient.m',
+     ('IOServiceMatching("Sm8475Camera")', 'liuqinCameraRenderBgra'),
+     ('Sm8750', 'org.erhai')),
+    ('drivers/QcomCamera/LiuqinCameraIsp.h',
+     ('LIUQIN_CCM_RR 256', 'sensor != kSm8475CameraRear', 'LIUQIN_ISP_DEFAULT_CCM'),
+     ('kSm8475CameraFront', 'kErhaiShading', 'SmartSens')),
 )
 
 
@@ -133,6 +153,10 @@ def main():
         text = (DEVICE / name).read_text()
         errors += [f'{name}: SM8475 value missing: {value}' for value in present if value not in text]
         errors += [f'{name}: SM8550 value present: {value}' for value in absent if value in text]
+    for name, present, absent in CAMERA_USERLAND:
+        text = (DEVICE / name).read_text()
+        errors += [f'{name}: camera value missing: {value}' for value in present if value not in text]
+        errors += [f'{name}: foreign camera value present: {value}' for value in absent if value in text]
     policies = DEVICE / 'scripts/policies/macos-27.3-26C5035r'
     for window in ('OS', 'SystemOS', 'App'):
         if not (policies / window / 'manifest.header.bin').is_file():
