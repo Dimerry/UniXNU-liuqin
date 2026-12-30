@@ -15,6 +15,14 @@ import liuqin_variant  # noqa: E402
 RAM = liuqin_variant.ram()
 MAP = liuqin_variant.memory_map_path(ROOT, RAM)
 SOURCES = ('package', 'drivers', 'hal')
+# End-exclusive ranges observed on one 8 GB + 128 GB CSOT tablet.
+LOW_8GB = [
+    (0x8bc00000, 0x9ee00000),
+    (0xbb000000, 0xc0000000),
+    (0xc0000000, 0xe0000000),
+    (0xe5700000, 0xe8800000),
+    (0xf1400000, 0xf8000000),
+]
 NOT_BUFFERS = {
     ('drivers/ShengUfs/NativeUfs.cpp', 0x9c900000): 'a translation that is only checked, and only with wifi=2',
     ('drivers/ShengUfs/NativeUfs.cpp', 0xc0000000): 'the block of an identity map',
@@ -27,8 +35,16 @@ NOT_BUFFERS = {
 
 def handed_out():
     """Ranges below 4 GiB that the kernel takes, and the reserved ones."""
-    free = [(int(m[1], 16), int(m[2], 16)) for m in
-            re.finditer(r'\{"[^"]+"\s*,\s*(0x[0-9a-fA-F]+),\s*(0x[0-9a-fA-F]+),\s*AddMem,[^}]*\b(?:Conv|BsData)\b', MAP.read_text())]
+    free = [(base, size) for _, base, size, attrs in liuqin_variant.memory_map_rows(MAP)
+            if re.match(r'\s*AddMem\s*,', attrs) and re.search(r'\b(?:Conv|BsData)\b', attrs)]
+    if RAM == '8':
+        # Validate the original UEFI bounds as well. The board exclusions can hide an overrun.
+        # Leave out the UEFI boot-services window between PIL and the former OEM VM.
+        raw_low_ranges = [(base, base + size) for base, size in free
+                          if (base < 0xa1400000 and base + size > 0x85200000) or
+                             (base < 0xf8000000 and base + size > 0xbb000000)]
+        if raw_low_ranges != LOW_8GB:
+            sys.exit('unexpected 8 GB low memory descriptors: ' + repr(raw_low_ranges))
     board = liuqin_variant.board_for(ROOT, RAM)
 
     def find(node):
@@ -50,9 +66,8 @@ def handed_out():
 
 def main():
     ranges, errors, used = handed_out(), [], set()
-    if not ranges and RAM == '8':      # its memory map keeps all of the low bank
-        print('no memory below 4 GiB is handed out')
-        return
+    if RAM == '8' and ranges != LOW_8GB:
+        sys.exit('unexpected 8 GB low memory ranges: ' + repr(ranges))
     if not ranges:
         sys.exit('no memory below 4 GiB is handed out: the memory map or board.toml was not understood')
     for folder in SOURCES:
