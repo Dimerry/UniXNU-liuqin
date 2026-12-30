@@ -66,8 +66,8 @@ volatile int32_t native_slpi_stats[16];
 volatile int32_t native_slpi_orient = -1;
 volatile uint32_t native_slpi_orient_seq = 0;
 char native_slpi_text[96];
-extern volatile int32_t liuqin_slpi_shm[12] __attribute__((weak_import));
-extern volatile uint64_t liuqin_slpi_shm_times[2] __attribute__((weak_import));
+volatile int32_t liuqin_slpi_shm[12];
+volatile uint64_t liuqin_slpi_shm_times[2];
 uint64_t mach_absolute_time(void);
 }
 
