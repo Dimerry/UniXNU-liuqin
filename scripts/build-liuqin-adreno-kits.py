@@ -221,7 +221,7 @@ for label, filename, expected_bytes, expected_sha in FW_PINS:
         '.p2align 12',
         f'.globl {label}',
         f'{label}:',
-        f'.incbin {json.dumps(str(path))}',
+        f'.incbin {json.dumps(str(path), ensure_ascii=False)}',
         f'{label}_end:',
         '.p2align 3',
         f'.globl {label}Bytes',
