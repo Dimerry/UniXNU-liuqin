@@ -2,7 +2,7 @@
 
 # 小米平板 6 pro运行原生macOS
 
-小米平板 6 Pro（`liuqin`，骁龙 8+ Gen 1）直接运行 macOS 27，支持触屏、弹出式屏幕键盘、键盘保护套和快充，可以登录 Apple 账户。
+小米平板 6 Pro（`liuqin`，骁龙 8+ Gen 1）直接运行 macOS 27，支持 120 Hz 高刷、前后双摄像头、自动旋转与自动亮度、小米灵感触控笔 2 代及磁吸充电弹窗、触屏、弹出式屏幕键盘、键盘保护套和快充，可以登录 Apple 账户。
 
 不是虚拟机、远程桌面或模拟器：macOS 的内核直接运行在平板上。
 
@@ -21,7 +21,7 @@
 
 ✅ 支持　🟡 部分支持　❌ 暂不支持
 
-以下写的是 0.2.6，都来自同一台平板（12 GB + 256 GB，华星屏）：先从电脑临时启动过 35 次，再用安装包装好、自己开机，之后一路更新上来。0.3.0 的内核和它完全相同，只改了 8 GB 的内存表，也在这台平板上更新并进了桌面。别的内存、容量和屏幕见[支持的机型](#支持的机型)。记录在 [reports/ram-starts.md](reports/ram-starts.md) 和 [reports/installer-runs.md](reports/installer-runs.md)。
+以下状态基于 **`0.4.4`** 在真机（小米平板 6 Pro，12 GB + 256 GB，华星屏，HyperOS 3 底包）上实测更新；基础系统承接自上游 `0.2.6` / `0.3.0`。别的内存、容量和屏幕见[支持的机型](#支持的机型)。上游历史测试记录见 [reports/ram-starts.md](reports/ram-starts.md) 和 [reports/installer-runs.md](reports/installer-runs.md)。
 
 ### 系统与性能
 
@@ -30,7 +30,7 @@
 | ✅ | 系统 | macOS 27.3 测试版（26C5035r），开机自动登录到桌面，只有桌面，不再打开上次的访达窗口；只能运行 arm64 应用 |
 | ✅ | 处理器与内存 | 八核全部启用；12 GB 机型可用 10.98 GiB |
 | ✅ | 存储 | 装在内置存储里，文件和设置在重启后保留。安装程序会给 macOS 单独分一个区，安卓留多少自己选 |
-| ✅ | 状态栏 | MiPadTools：菜单栏显示处理器、内存、网速和整机功耗，点开是详细面板；随镜像自带，登录后自动打开。点面板右上角的叉或面板外面收起；有新版本时图标前面多一个绿色标记（标记还没有在平板上试过） |
+| ✅ | 状态栏 | MiPadTools：菜单栏显示处理器、内存、网速和整机功耗，点开是详细面板，内置 **60/120 Hz 刷新率切换、自动旋转开关与自动亮度开关**；随镜像自带，登录后自动打开 |
 | ✅ | 安装与开机 | 安装在平板上完成，装好以后不用电脑就能开机进 macOS。输完密码约 6 秒进桌面，之后约一分钟里各个程序陆续启动，会慢一些。安装时自己设账户、选语言和地区，以及只装 macOS，是 [@Dimerry](https://github.com/Dimerry) 在自己的平板上试过的，项目的平板上没有试过 |
 | ✅ | Mac & Android 双系统 | 开机先出现选择页，可以选 macOS、安卓或“安装与更新”，点屏幕或者按键；两边的数据互不影响。“恢复安卓”只在虚拟机里走通过。见[关于 Mac & Android 双系统](#关于-mac--android-双系统) |
 | ✅ | 在平板上更新 | 平板自己从本仓库下载新版本并更新，不用电脑，文件和设置都保留。见[关于更新](#关于更新) |
@@ -41,12 +41,14 @@
 
 | 状态 | 功能 | 说明 |
 | :---: | --- | --- |
-| ✅ | 显示与图形 | Adreno 730 硬件加速，Metal 驱动是移植自一加平板项目的 TurnipMetal；60 Hz，一档 HiDPI 缩放（1440 × 900） |
-| ✅ | 亮度 | 可以调节，没有自动亮度 |
-| ✅ | 触屏 | 多点触控 |
+| ✅ | 显示与图形 | Adreno 730 硬件加速（TurnipMetal + GPU/Mesa 性能调优 + Core Image 修复）；**原生 120 Hz 高刷新率**，支持在 MiPadTools 一键切换 **60 Hz / 120 Hz**，一档 HiDPI 缩放（1440 × 900）。Safari 测试网页 120 fps 需先关闭功能标志里的 `Prefer Page Rendering Updates near 60fps` |
+| ✅ | 亮度与自动亮度 | 手动调节亮度 + **SLPI 环境光传感器（ALS）连续自动亮度**，可在 MiPadTools 中开关 |
+| ✅ | 自动旋转 | **SLPI 重力传感器四向自动旋转**（0°/90°/180°/270°），显示画面、手指触控与手写笔坐标同步旋转，可在 MiPadTools 中锁定/开启 |
+| ✅ | 触屏 | 多点触控，随屏幕四向旋转自动对齐坐标 |
+| ✅ | 手写笔与磁吸充电弹窗 | **小米灵感触控笔 2 代（NT36532 / WGP）**，支持悬停、压感（`pmax=2048`）、倾斜、按键与 16 ms 平滑拖拽节流（无边记/备忘录书写跟手）；笔吸上磁吸充电条时通过 ADSP PMIC GLINK 实时检测吸附、无线充电状态与笔电量，顶部弹出类 Apple Pencil 悬浮胶囊窗（`liuqin-pen-hud`） |
 | ✅ | 屏幕键盘 | 没有接键盘时，点输入框会从底部弹出，锁屏和开机的登录页也能用（登录页用的是系统自带的键盘） |
 | ✅ | 键盘保护套 | 按键和触控板可用；触控板最多识别三根手指，手势要设成“用三指轻扫” |
-| ❌ | 旋转、夜览、手写笔、外接显示器 | |
+| ❌ | 夜览、外接显示器 | |
 
 ### 网络与外设
 
@@ -72,9 +74,10 @@
 | 状态 | 功能 | 说明 |
 | :---: | --- | --- |
 | 🟡 | 扬声器 | 有声音，音量在重启后保留；**没有扬声器保护，请勿长时间大音量播放** |
-| 🟡 | 麦克风 | 已接上，没有确认录音 |
+| ✅ | 麦克风 | 已打通 AudioReach 采集并集成麦克风降噪处理，实机采集有正常音频波形 |
+| ✅ | 摄像头 | **前置（IMX596）与后置（S5KJN1）双摄像头**可用（纯内核 Virtual UVC 1.1，Photo Booth 等应用可直接调用；后置默认已修正为正向无镜像 `kern.liuqin_rear_cam_flip=2`） |
 | 🟡 | 视频 | 只有软件解码，在线视频会占用较多处理器 |
-| ❌ | 摄像头、手电筒 | |
+| ❌ | 手电筒 | |
 
 ## 已知问题
 
@@ -94,11 +97,10 @@
 
 | 内存 | 存储 | 屏幕 | 状态 |
 | --- | --- | --- | --- |
-| 12 GB | 256 GB | 华星屏 | ✅ 项目自己的平板，实机测试 |
-| 12 GB | 其他容量 | 华星屏 | 🟡 **社区适配**，有人在 512 GB 的平板上装好并能正常开机（[#19](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/19)） |
-| 12 GB | 不限 | 天马屏 | 🟡 **社区适配**，[@ClozyA](https://github.com/ClozyA) 的 512 GB 平板用自己改的 0.1.7 进过桌面 |
-| 8 GB | 不限 | 天马屏 | 🟡 **社区适配**，要用 0.3.0 或更新的安装包。一台 128 GB 的（HyperOS 3.0.7）用 0.1.20 装好后卡在苹果标志，更新到 0.3.0 以后[进了桌面](reports/ram-starts.md#8-gb-天马屏0120-装好后卡在苹果标志)；[@Dimerry](https://github.com/Dimerry) 自己的 128 GB 平板用以前的版本就能进 macOS |
-| 8 GB | 不限 | 华星屏 | 🟡 **社区适配**，要用 0.3.0 或更新的安装包，0.3.0 还没有在这种平板上试过。两台 128 GB 的用 0.1.20 装好后都卡在苹果标志（[#17](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/17)、[#18](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/18)）；[@Cocoeasy](https://github.com/Cocoeasy) 查到了原因，自己的平板用带同一个修复的 0.1.20 [进了桌面](reports/ram-starts.md#8-gb-华星屏社区实测)；另一台用自己编译的、带这个修复的安装包，进度条越过了原来卡住的位置，有没有进桌面还在等消息。[@qyxxw998](https://github.com/qyxxw998) 的 256 GB 平板也没有确认进过桌面 |
+| 12 GB | 256 GB | 华星屏 | ✅ **`0.4.4` 实机验证**（HyperOS 3 底包，全部新特性均在该机实测通过） |
+| 12 GB | 其他容量 | 华星屏 | 🟡 **社区适配**，`0.4.4` 镜像已包含支持；上游有人在 512 GB 的平板上装好并正常开机（[#19](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/19)） |
+| 12 GB | 不限 | 天马屏 | 🟡 **社区适配**，`0.4.4` 镜像已内置天马屏触控固件（安装器自动识别） |
+| 8 GB | 不限 | 天马屏 / 华星屏 | ⚠️ **当前 `0.4.4` 镜像仅打包了 12 GB 配置**；8 GB 机型请先使用上游 [0.3.0](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.3.0) 或自行按 8 GB 参数构建 |
 | 其他内存、没见过的屏幕 | | | ❌ 安装程序会提示并停下 |
 
 **社区适配**的意思是：由贡献者按自己的平板写成，项目作者没有这种平板，没有测试过。可能有功能不正常，也可能进不了 macOS。安装程序会先说明，由你决定要不要继续。安装会清空平板，请先备份，准备好小米的官方线刷包；试过以后欢迎提 Issue 说说结果。
@@ -121,7 +123,7 @@
 - 一台装有 Google [Platform-Tools](https://developer.android.com/tools/releases/platform-tools)（`fastboot`）的电脑，Windows、macOS 或 Linux 都可以；一根 USB-C 数据线
 - 能上网的 Wi‑Fi：平板从 Apple 的服务器下载约 14 GB 系统文件
 - 充电器；先备份平板上的全部数据，安装会清空它
-- 安装包 [`installer.img`](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest/download/installer.img)（约 110 MB），在本仓库的[最新 Release](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest) 里；校验值在同一页的 [`installer.json`](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest/download/installer.json)
+- 安装包 [`installer.img`](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos/releases/latest/download/installer.img)（约 99 MB，12 GB 机型），在本仓库的[最新 Release](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos/releases/latest) 里；校验值在同一页的 [`installer.json`](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos/releases/latest/download/installer.json)
 
 ### 步骤
 
@@ -190,7 +192,7 @@ macOS 自己的“软件更新”装不上，请在系统设置里关掉自动�
 
 ## 赞助
 
-适配和调试都在一台真机上一点点试出来。如果这个项目对你有帮助，欢迎赞助，完全自愿，感谢支持。
+下方为上游作者 [@fangjiejiee](https://github.com/fangjiejiee) 的微信赞赏码。适配和调试都在真机上一点点试出来，如果这个项目对你有帮助，欢迎支持上游作者，完全自愿。
 
 <div align="center">
 <table>
@@ -203,6 +205,7 @@ macOS 自己的“软件更新”装不上，请在系统设置里关掉自动�
 
 | 日期 | 变化 |
 | --- | --- |
+| 2026-12-31 | [0.4.4](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos/releases/tag/0.4.4)（本分支社区功能融合版，12 GB 机型）：新增 120 Hz 原生刷新率与 MiPadTools 60/120 Hz 切换；前后双摄像头（IMX596 + S5KJN1，Virtual UVC 1.1，已修正后置正向无镜像）；SLPI 四向自动旋转与连续自动亮度（含菜单栏开关）；小米灵感触控笔 2 代（悬停/压感/倾斜/16 ms 平滑拖拽）；ADSP PMIC GLINK 磁吸充电检测与类 Apple Pencil 顶部悬浮弹窗（`liuqin-pen-hud`）；麦克风降噪、GPU/TurnipMetal 调优与 Core Image 修复 |
 | 2026-12-30 | [0.3.0](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.3.0)：修好 8 GB 内存的平板装好后卡在苹果标志。12 GB 的平板没有功能变化 |
 | 2026-12-30 | [0.2.6](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.2.6)：可以登录 Apple 账户，iCloud 云盘、App Store 和“查找”都能用。快充默认打开，太热、合盖或关掉开关时会停下来。每台平板用自己的 Wi‑Fi 地址，开机后更稳定地自动连上。开机只显示桌面，不再打开上次的访达窗口。MiPadTools 可以点叉或点旁边收起，有新版本时菜单栏显示绿色标记，去掉了鼠标和触控板反向 |
 | 2026-12-30 | [0.1.20](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.1.20)：输完密码不再黑屏，从登录到壁纸画好由约 23 秒缩短到约 6 秒；忙的时候内存跑得更快。睡眠唤醒后自动重连 Wi‑Fi，亮屏时直接是锁屏，不会先露出桌面。可以在系统设置里改用户名和密码，登录页有屏幕键盘。安装程序会自动检测机型，支持社区适配的 8 GB 内存和天马屏，安装时可以自己设账户、语言和地区，或者只装 macOS |
