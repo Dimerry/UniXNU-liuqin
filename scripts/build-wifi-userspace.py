@@ -91,6 +91,18 @@ setting('org.unixnu.airdrop-codes', 'com.apple.Sharing', 'PINPairingAirDrop', 'f
 # loginwindow is told about reopening applications. The owner wants the desktop alone.
 setting('org.unixnu.finder-windows', 'com.apple.finder', 'ApplePersistenceIgnoreState', 'true')
 liuqin_osk.stage(out, out / 'bin', out / 'daemons', args.page_size)
+rotate_dir = Path(__file__).resolve().parents[1] / 'userland/rotate'
+if (rotate_dir / 'liuqin-rotated.m').is_file():
+    rot_bin = out / 'bin/liuqin-rotated'
+    subprocess.run(['xcrun', '--sdk', 'macosx', 'clang', '-target', 'arm64e-apple-macos27.0',
+                    '-Wall', '-Wextra', '-Werror', '-O2', '-fobjc-arc', '-fblocks', '-Wl,-fatal_warnings',
+                    rotate_dir / 'liuqin-rotated.m',
+                    '-framework', 'Foundation', '-framework', 'CoreGraphics', '-o', rot_bin], check=True)
+    rot_bin.chmod(0o755)
+    subprocess.run(['codesign', '--force', '--sign', '-', '--pagesize', args.page_size,
+                    '--identifier', 'org.liuqin.rotated', '--entitlements', entitlements, rot_bin], check=True)
+    subprocess.run(['codesign', '--verify', '--strict', rot_bin], check=True)
+    shutil.copyfile(rotate_dir / 'org.liuqin.rotated.plist', out / 'daemons/LaunchAgents/org.liuqin.rotated.plist')
 status = os.environ.get('LIUQIN_STATUS_APP')
 if status:
     folder = Path(__file__).resolve().parents[1] / 'status'

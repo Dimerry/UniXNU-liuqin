@@ -115,6 +115,82 @@ static const char d_camera_diag[] BDE_DC = "SM8475 dual-camera and Virtual UVC s
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_camera_diag, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_camera_diag, "A",
             d_camera_diag);
 
+extern volatile int32_t native_slpi_stats[16] __attribute__((weak_import));
+extern char native_slpi_text[96] __attribute__((weak_import));
+extern volatile int32_t native_slpi_orient __attribute__((weak_import));
+extern volatile uint32_t native_slpi_orient_seq __attribute__((weak_import));
+extern volatile int32_t native_als_auto __attribute__((weak_import));
+extern volatile uint32_t native_touch_rot __attribute__((weak_import));
+extern volatile uint32_t native_keyboard_attached __attribute__((weak_import));
+
+static int liuqin_slpi_diag SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!&native_slpi_stats) return ENOENT;
+  char buf[384];
+  const int orient = &native_slpi_orient ? __atomic_load_n(&native_slpi_orient, __ATOMIC_ACQUIRE) : -1;
+  const uint32_t seq = &native_slpi_orient_seq ? __atomic_load_n(&native_slpi_orient_seq, __ATOMIC_ACQUIRE) : 0;
+  const int als_auto = &native_als_auto ? __atomic_load_n(&native_als_auto, __ATOMIC_ACQUIRE) : 0;
+  const int n = snprintf(buf, sizeof buf,
+      "stage=%d err=%d smp2p=%#x frpc=%d seed=%d miss=%d mask=%#x accel_n=%d accel=(%d,%d,%d) als_mlux=%d als_n=%d orient=%d seq=%u als_auto=%d note=%s\n",
+      native_slpi_stats[0], native_slpi_stats[1], native_slpi_stats[2], native_slpi_stats[3],
+      native_slpi_stats[4], native_slpi_stats[5], native_slpi_stats[6], native_slpi_stats[7],
+      native_slpi_stats[8], native_slpi_stats[9], native_slpi_stats[10],
+      native_slpi_stats[11], native_slpi_stats[12], orient, seq, als_auto,
+      &native_slpi_text ? native_slpi_text : "");
+  return SYSCTL_OUT(req, buf, n > 0 ? (size_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1) : 0);
+}
+static const char d_slpi_diag[] BDE_DC = "SM8475 SLPI sensors status (accel, ALS, orientation)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_slpi_diag, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, liuqin_slpi_diag, "A", d_slpi_diag);
+
+static int liuqin_slpi_orient_get SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  int v = &native_slpi_orient ? __atomic_load_n(&native_slpi_orient, __ATOMIC_ACQUIRE) : -1;
+  return sysctl_handle_int(oidp, &v, 0, req);
+}
+static const char d_slpi_orient[] BDE_DC = "SLPI gravity orientation degrees (0/90/180/270 or -1)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_slpi_orient, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, liuqin_slpi_orient_get, "I", d_slpi_orient);
+
+static int liuqin_slpi_seq_get SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  int v = &native_slpi_orient_seq ? (int)__atomic_load_n(&native_slpi_orient_seq, __ATOMIC_ACQUIRE) : 0;
+  return sysctl_handle_int(oidp, &v, 0, req);
+}
+static const char d_slpi_seq[] BDE_DC = "SLPI orientation sequence counter";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_slpi_seq, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, liuqin_slpi_seq_get, "I", d_slpi_seq);
+
+static int liuqin_als_auto_rw SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&native_als_auto) return ENOENT;
+  int v = __atomic_load_n(&native_als_auto, __ATOMIC_ACQUIRE);
+  const int rc = sysctl_handle_int(oidp, &v, 0, req);
+  if (rc || !req->newptr) return rc;
+  __atomic_store_n(&native_als_auto, v ? 1 : 0, __ATOMIC_RELEASE);
+  return 0;
+}
+static const char d_als_auto[] BDE_DC = "Enable (1) or disable (0) SLPI auto-brightness";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_als_auto, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_als_auto_rw, "I", d_als_auto);
+
+static int liuqin_touch_rot_rw SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&native_touch_rot) return ENOENT;
+  int v = (int)__atomic_load_n(&native_touch_rot, __ATOMIC_ACQUIRE);
+  const int rc = sysctl_handle_int(oidp, &v, 0, req);
+  if (rc || !req->newptr) return rc;
+  if (v != 0 && v != 90 && v != 180 && v != 270) return EINVAL;
+  __atomic_store_n(&native_touch_rot, (uint32_t)v, __ATOMIC_RELEASE);
+  return 0;
+}
+static const char d_touch_rot[] BDE_DC = "Dynamic display rotation for touch and stylus (0/90/180/270)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_touch_rot, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_touch_rot_rw, "I", d_touch_rot);
+
+static int liuqin_kbd_attached_get SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  int v = &native_keyboard_attached ? (int)__atomic_load_n(&native_keyboard_attached, __ATOMIC_ACQUIRE) : 0;
+  return sysctl_handle_int(oidp, &v, 0, req);
+}
+static const char d_kbd_attached[] BDE_DC = "1 when magnetic keyboard cover is attached";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_kbd_attached, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, liuqin_kbd_attached_get, "I", d_kbd_attached);
+
 // One frame of the touch thread (TouchProbe.cpp) as text: its counters, the fingers it tracks and the frame's difference from the
 // reference at every node (TouchDiagExport.h). The read asks for a snapshot and waits up to two seconds for the next frame; idle, the
 // controller sends one about every 1.5 s. Without one in that time the previous snapshot is returned with fresh=0, or ENOENT when

@@ -114,6 +114,14 @@ volatile uint32_t gWaking, gWakeFrames;
 volatile uint64_t gWakeAt;
 // The wake timer of the running service, armed by the has-powered-on notification.
 IOTimerEventSource *volatile gWakeTimer;
+IOTimerEventSource *volatile gReqTimer;
+volatile uint64_t gManualBacklightNs;
+extern "C" volatile int32_t native_als_auto = 1;
+static inline uint64_t backlightNowNs(void) {
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    return ns;
+}
 uint32_t shownFrames(bool &counted) {
     counted = &native_legacy_swapstat != nullptr;
     return counted ? native_legacy_swapstat[7] + native_legacy_swapstat[9] + native_legacy_swapstat[10] : 0;
@@ -663,6 +671,10 @@ public:
             loop->addEventSource(request) || loop->addEventSource(lid) || loop->addEventSource(wake)) return false;
         gLidTimer = lid;
         gWakeTimer = wake;
+        gReqTimer = request;
+        unsigned als = 1;
+        PE_parse_boot_argn("als-auto", &als, sizeof als);
+        __atomic_store_n(&native_als_auto, als ? 1 : 0, __ATOMIC_RELEASE);
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         gLockLock = IOSimpleLockAlloc();
         if (!gLockLock) return false;
@@ -761,6 +773,7 @@ public:
         // Handed to the work loop without waiting for it (a runAction here blocks backboardd's brightness thread on the work loop's
         // gate; int-277 got 53 requests in the first 41 s and none after): a newer request replaces one not yet taken. The request timer, not
         // the interrupt source, carries it: int-278 signalled the interrupt source for 345 requests and wrote none.
+        __atomic_store_n(&gManualBacklightNs, backlightNowNs(), __ATOMIC_RELEASE);
         __atomic_store_n(&gRequest, 1ull << 63 | (uint64_t)goal << 16 | milliseconds, __ATOMIC_RELEASE);
         request->setTimeoutUS(1);
         publish(goal);
@@ -786,6 +799,20 @@ OSDefineMetaClassAndStructors(ShengBacklight, IOService)
 
 // The keyboard cover's lid (KeyboardProbe.cpp publishLid, macOS): closed, the panel goes dark; open, it shows the level asked for again.
 // Called from the keyboard thread; the work loop applies it (a timer carries it, as setProperties does a brightness), so this never waits.
+extern "C" void sheng_backlight_set_als_nits(int32_t nits_16_16) {
+    if (!__atomic_load_n(&native_als_auto, __ATOMIC_ACQUIRE)) return;
+    if (__atomic_load_n(&gLidClosed, __ATOMIC_ACQUIRE)) return;
+    const uint64_t now = backlightNowNs();
+    const uint64_t manual = __atomic_load_n(&gManualBacklightNs, __ATOMIC_ACQUIRE);
+    if (manual && now > manual && (now - manual) < 30000000000ull) return;
+    IOTimerEventSource *timer = gReqTimer;
+    if (!timer) return;
+    const uint32_t goal = ShengBacklight::levelForNits(nits_16_16);
+    if (goal < 1) return;
+    __atomic_store_n(&gRequest, 1ull << 63 | (uint64_t)goal << 16 | 400ull, __ATOMIC_RELEASE);
+    timer->setTimeoutUS(1);
+}
+
 extern "C" void sheng_backlight_lid(bool closed) {
     __atomic_store_n(&gLidClosed, closed ? 1u : 0u, __ATOMIC_RELEASE);
     IOLog("sheng backlight: lid %s, panel %s\n", closed ? "closed" : "open", closed ? "dark" : "back to its level");

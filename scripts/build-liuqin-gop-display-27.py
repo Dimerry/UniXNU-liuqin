@@ -735,7 +735,7 @@ board_dir = OUT / 'board'
 board_dir.mkdir(exist_ok=True)
 KITS = ROOT / 'kits/sheng'
 board_objects = []
-for stem in ('CpuFreqProbe', 'MemorySpeed', 'ThermalProbe', 'BacklightProbe', 'DisplayTimingProbe', 'BoardClock', 'AdspProbe', 'BatteryProbe',
+for stem in ('CpuFreqProbe', 'MemorySpeed', 'ThermalProbe', 'BacklightProbe', 'DisplayTimingProbe', 'BoardClock', 'AdspProbe', 'SlpiProbe', 'BatteryProbe',
              'AudioProbe', 'LiuqinKeyboard') + (('LiuqinSleep',) if MACOS else ()):
     compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'))
     board_objects.append(board_dir / (stem + '.o'))
@@ -803,6 +803,18 @@ board_objects.append(board_dir / 'LoginLog.o')
 # The desktop's programs before the others after a login.
 compile_c(KITS / 'LoginFirst.c', board_dir / 'LoginFirst.o', 'bsd/DEVELOPMENT/kern_exec.o.json')
 board_objects.append(board_dir / 'LoginFirst.o')
+# Optional embedded SLPI sensors archive (ZSF1); when empty, SlpiProbe loads /Library/Application Support/LiuqinSensors/sensors.zsf1 at runtime.
+slpi_fs_env = os.environ.get('LIUQIN_SENSORS_FS')
+slpi_fs_path = Path(slpi_fs_env) if slpi_fs_env and Path(slpi_fs_env).is_file() else None
+slpi_fs_bytes = slpi_fs_path.read_bytes() if slpi_fs_path else b''
+(board_dir / 'SlpiSensorsFs.c').write_text(
+    '/* Optional embedded SLPI sensors ZSF1 archive. */\n#include <stdint.h>\n'
+    f'const uint32_t native_slpi_sensors_fs_size = {len(slpi_fs_bytes)}u;\n'
+    f'__attribute__((section("__BOOTDATA,__data"))) const uint8_t native_slpi_sensors_fs[{max(1, len(slpi_fs_bytes))}] = {{'
+    + (','.join(str(b) for b in slpi_fs_bytes) if slpi_fs_bytes else '0') + '};\n'
+)
+compile_c(board_dir / 'SlpiSensorsFs.c', board_dir / 'SlpiSensorsFs.o')
+board_objects.append(board_dir / 'SlpiSensorsFs.o')
 tm_bytes = tm_fw.read_bytes()
 (board_dir / 'NvtFirmwareTm.c').write_text(
     '/* Generated vendor TM touch firmware; build output only. */\n#include <stdint.h>\n'
@@ -1189,6 +1201,8 @@ sources = [
     KITS / 'BoardClock.h',
     KITS / 'BootScreen.c', BOOT_SCREEN / 'BootScreen.h', BOOT_SCREEN / 'BootScreenArt.h',
     KITS / 'AdspProbe.cpp',
+    KITS / 'SlpiProbe.cpp',
+    KITS / 'SlpiStd.h',
     KITS / 'AdspFirmware.c',
     KITS / 'CrashReportLog.c',
     KITS / 'CrashReportText.h',
