@@ -748,6 +748,15 @@ if (BLUETOOTH / 'include/qbt.h').is_file():
         ['python3', DEVICE / 'scripts/build-qca-bluetooth.py', BLUETOOTH, board_dir / 'qca-bluetooth', '--tree', ROOT],
         text=True).splitlines() if line.startswith('OBJ ')]
     print('Bluetooth (liuqin QCA6490): BluetoothProbe + QcaBluetooth (QCA_WCN6855)')
+# Camera (SM8475): RPMh/GCC/CAMCC clock + TITAN_TOP power, rear S5KJN1 CCI probe, CSIPHY3/CSID0/IFE0 RAW10 capture and the Sm8475Camera live UserClient.
+CAMERA = DEVICE / 'drivers/QcomCamera'
+require((CAMERA / 'QcomCamera.cpp').exists(), 'QcomCamera module directory')
+CAMERA_OUT = board_dir / 'qcom-camera'
+CAMERA_OUT.mkdir(exist_ok=True)
+compile_cpp(CAMERA / 'QcomCamera.cpp', CAMERA_OUT / 'QcomCamera.o', ('-I', str(KITS), '-I', str(CAMERA)))
+run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_QcomCamera.cpp',
+     CAMERA_OUT / 'QcomCamera.o', CAMERA_OUT / 'QcomCamera.late.o'])
+board_objects.append(CAMERA_OUT / 'QcomCamera.late.o')
 for stem in ('AppleARMBacklight', 'ShengBattery', 'ShengAudioService', 'ThermalLevel', 'LiuqinStatus'):
     compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'))
     run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', f'--globalize-symbol=__GLOBAL__sub_I_{stem}.cpp',
@@ -1186,6 +1195,13 @@ sources = [
     KITS / 'KeyboardCover.cpp',
     KITS / 'Wn8030.c',
     KITS / 'Wn8030.h',
+    CAMERA / 'QcomCamera.cpp',
+    CAMERA / 'QcomCamera.h',
+    CAMERA / 'S5kjn1Tables.h',
+    CAMERA / 'CsiphySm8450.h',
+    CAMERA / 'Sm8475CameraABI.h',
+    CAMERA / 'README.md',
+    CAMERA / 'AGENTS.md',
     USB / 'QcomDwc3.cpp',
     USB / 'QcomEusb2Phy.h',
     USB / 'QcomUcsi.h',

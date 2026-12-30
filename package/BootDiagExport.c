@@ -584,6 +584,7 @@ extern volatile uint32_t native_wifi_aspm[6] __attribute__((weak_import));
 extern volatile uint32_t native_touch_stage_done __attribute__((weak_import));
 extern volatile uint32_t native_touch_frames __attribute__((weak_import));
 extern volatile int native_touch_error __attribute__((weak_import));
+extern volatile uint32_t native_camera_stats[24] __attribute__((weak_import));
 extern volatile uint32_t native_touch_irq_stats[4] __attribute__((weak_import));
 extern volatile uint32_t native_touch_wake_diag[6] __attribute__((weak_import));
 
@@ -1524,6 +1525,13 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
       DD_PUT(f_ufs, urow);
     }
   }
+  if (&native_camera_stats && native_camera_stats[0]) {
+    static const char f_cam[] BL_DC_STR =
+      "[cam] st=%d fl=0x%x id=0x%x err=0x%x cci=%x/%x/%u/%u gdsc=%x/%x gcc=%x/%x br=%x/%x ld=%x votes=%x/%x ms=%u\n";
+    const volatile uint32_t *cs = native_camera_stats;
+    DD_PUT(f_cam, (int32_t)cs[0], cs[1], cs[2], cs[3], cs[4], cs[5], cs[6], cs[7], cs[8], cs[9], cs[10], cs[11],
+           cs[12], cs[13], cs[14], cs[15], cs[18], cs[16]);
+  }
   if (&native_touch_stage_done) {
     static const char f_touch[] BL_DC_STR =
       "[touch] st=%u fr=%u err=%d irq=%u/%u/%u wake=%u/%u/%u/%u rc=%d fw=0x%x\n";
@@ -2103,3 +2111,55 @@ int boot_diag_stream(boot_diag_emit_t emit, void *arg) {
   IOFreeAligned(chunk, DiagChunk);
   return rc;
 }
+
+// Current kernel log ring, filtered to the camera driver's lines. Read with `sysctl -n kern.unixnu_cam_log` from the
+// running system, without rebooting. Only lines containing "liuqin camera" are returned; the most recent 32 KiB win.
+struct cam_diag_msgbuf {int magic, size, next, read; char *bytes;};
+extern struct cam_diag_msgbuf *msgbufp;
+static int unixnu_cam_log SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  struct cam_diag_msgbuf *m = msgbufp;
+  if (!m || !m->bytes || m->size <= 0 || m->next < 0 || m->next >= m->size) return ENOENT;
+  const size_t cap = 32768;
+  char *out = IOMallocData(cap);
+  if (!out) return ENOMEM;
+  size_t used = 0;
+  char line[512];
+  size_t n = 0;
+  int has = 0;
+  for (int i = 0; i < m->size; ++i) {
+    const int p = (m->next + i) % m->size;
+    const char c = m->bytes[p];
+    if (c == '\n' || c == '\r') {
+      if (n && has) {
+        if (used + n + 1 > cap) {
+          const size_t drop = cap / 2;
+          memmove(out, out + drop, used - drop);
+          used -= drop;
+        }
+        memcpy(out + used, line, n); used += n; out[used++] = '\n';
+      }
+      n = 0; has = 0;
+    } else if (c) {
+      if (n < sizeof(line) - 1) line[n++] = c;
+      if (!has && n >= 13) {
+        for (size_t k = 0; k + 13 <= n; ++k)
+          if (!memcmp(line + k, "liuqin camera", 13)) {has = 1; break;}
+      }
+    }
+  }
+  if (n && has) {
+    if (used + n + 1 > cap) {
+      const size_t drop = used > cap / 2 ? used - cap / 2 : 0;
+      memmove(out, out + drop, used - drop);
+      used -= drop;
+    }
+    if (n + 1 <= cap - used) {memcpy(out + used, line, n); used += n; out[used++] = '\n';}
+  }
+  const int error = SYSCTL_OUT(req, out, (int)used);
+  IOFreeData(out, cap);
+  return error;
+}
+static const char d_cam_log[] BDE_DC = "The current kernel log lines of the camera driver";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_cam_log, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_cam_log, "A",
+            d_cam_log);

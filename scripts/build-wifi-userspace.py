@@ -16,7 +16,11 @@ The on-screen keyboards, the job and the application in /Library/Input Methods: 
 that cannot work here.
 
 MiPadTools, the menu bar's status app, when LIUQIN_STATUS_APP names the application of build-status-app.sh: in /Applications with its device
-profile, and a job that opens it at login. The kernel writes it with the rest at each start, so a deleted one is back after the next."""
+profile, and a job that opens it at login. The kernel writes it with the rest at each start, so a deleted one is back after the next.
+
+The camera clients and CoreMediaIO extension (userland/camera, userland/camera-extension): LiuqinCamera.app in /Applications,
+liuqin-camera and LiuqinCameraExtension.systemextension in /private/var/ngpu/bin, and the extension's job in /Library/LaunchDaemons.
+The kernel's Sm8475Camera service appears only with boot argument cam=1."""
 import argparse
 import hashlib
 import json
@@ -87,6 +91,33 @@ setting('org.unixnu.airdrop-codes', 'com.apple.Sharing', 'PINPairingAirDrop', 'f
 # loginwindow is told about reopening applications. The owner wants the desktop alone.
 setting('org.unixnu.finder-windows', 'com.apple.finder', 'ApplePersistenceIgnoreState', 'true')
 liuqin_osk.stage(out, out / 'bin', out / 'daemons', args.page_size)
+camera = Path(__file__).resolve().parents[1] / 'userland'
+subprocess.run([sys.executable, camera / 'camera/build.py', out], check=True)
+subprocess.run([sys.executable, camera / 'camera-extension/build.py', out], check=True)
+# IconServices keeps a root-owned app icon cache in /Library/Caches; refresh it once per
+# LiuqinCamera bundle change so Launchpad/Spotlight pick up the painted icon and name.
+icon_script = (
+    'app=/Applications/LiuqinCamera.app; '
+    '[ -d "$app" ] || exit 0; '
+    'stamp=/Users/Shared/LiuqinCamera/.icon-stamp; '
+    'hash=$(/usr/bin/shasum -a 256 "$app/Contents/Info.plist" "$app/Contents/Resources/Assets.car" '
+    '"$app/Contents/Resources/AppIcon.icns" "$app/Contents/MacOS/LiuqinCamera" 2>/dev/null '
+    '| /usr/bin/shasum -a 256 | /usr/bin/cut -d" " -f1); '
+    '[ -n "$hash" ] || exit 0; '
+    '[ -f "$stamp" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$hash" ] && exit 0; '
+    'rm -rf /Library/Caches/com.apple.iconservices.store; '
+    'mkdir -p /Users/Shared/LiuqinCamera; '
+    '/usr/bin/touch "$app" "$app/Contents/Info.plist"; '
+    '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" >/dev/null 2>&1; '
+    'printf "%s\n" "$hash" > "$stamp"; '
+    '/usr/bin/killall iconservicesd >/dev/null 2>&1; '
+    '/usr/bin/killall iconservicesagent >/dev/null 2>&1; '
+    '/usr/bin/killall Dock >/dev/null 2>&1; true'
+)
+icon_job = {'Label': 'org.unixnu.camera-icon-refresh',
+            'ProgramArguments': ['/bin/sh', '-c', icon_script],
+            'RunAtLoad': True, 'UserName': 'root'}
+(out / 'daemons/LaunchDaemons/org.unixnu.camera-icon-refresh.plist').write_bytes(plistlib.dumps(icon_job))
 status = os.environ.get('LIUQIN_STATUS_APP')
 if status:
     folder = Path(__file__).resolve().parents[1] / 'status'
