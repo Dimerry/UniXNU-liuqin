@@ -514,16 +514,14 @@ void snsEvent(const uint8_t *d, uint32_t n) {
                     }
                 }
                 if (native_slpi_stats[0] >= 30 && native_slpi_stats[0] < 33) setStage(33);
-                if (&liuqin_slpi_shm && &liuqin_slpi_shm_times) {
-                    liuqin_slpi_shm[2] = ax;
-                    liuqin_slpi_shm[3] = ay;
-                    liuqin_slpi_shm[4] = az;
-                    liuqin_slpi_shm[6] = native_slpi_stats[0];
-                    liuqin_slpi_shm[7] = native_slpi_stats[1];
-                    liuqin_slpi_shm_times[0] = ts;
-                    __sync_synchronize();
-                    liuqin_slpi_shm[0] = native_slpi_stats[7];
-                }
+                liuqin_slpi_shm[2] = ax;
+                liuqin_slpi_shm[3] = ay;
+                liuqin_slpi_shm[4] = az;
+                liuqin_slpi_shm[6] = native_slpi_stats[0];
+                liuqin_slpi_shm[7] = native_slpi_stats[1];
+                liuqin_slpi_shm_times[0] = ts;
+                __sync_synchronize();
+                liuqin_slpi_shm[0] = native_slpi_stats[7];
             } else if (msgId == 1025 && msg && gAlsFound && lo == gAlsLo && hi == gAlsHi) {
                 PbIn s2 = {msg, msgLen, 0}; uint32_t f3, w3, l3; uint64_t v3; const uint8_t *p3;
                 unsigned k = 0;
@@ -545,12 +543,10 @@ void snsEvent(const uint8_t *d, uint32_t n) {
                         sheng_backlight_set_als_nits(nits16);
                     }
                 }
-                if (&liuqin_slpi_shm && &liuqin_slpi_shm_times) {
-                    liuqin_slpi_shm[5] = mlux;
-                    liuqin_slpi_shm_times[1] = ts;
-                    __sync_synchronize();
-                    liuqin_slpi_shm[1] = native_slpi_stats[12];
-                }
+                liuqin_slpi_shm[5] = mlux;
+                liuqin_slpi_shm_times[1] = ts;
+                __sync_synchronize();
+                liuqin_slpi_shm[1] = native_slpi_stats[12];
             }
         }
     }
