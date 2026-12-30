@@ -118,7 +118,12 @@ TextureShape shapeOf(MTLTextureDescriptor *descriptor) {
         .levels = descriptor.mipmapLevelCount,
         .samples = descriptor.sampleCount,
         .layers = descriptor.arrayLength,
-        .usage = descriptor.usage,
+        // Metal's Unknown (0) means any usage. Apple's driver reports the concrete bits
+        // (0x17: ShaderRead | ShaderWrite | RenderTarget | PixelFormatView), and
+        // CoreImage's CIRenderDestination checks for ShaderWrite with a bit test.
+        .usage = descriptor.usage == MTLTextureUsageUnknown
+                     ? MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget | MTLTextureUsagePixelFormatView
+                     : descriptor.usage,
         .swizzle = descriptor.swizzle,
         .optimizedContents = descriptor.allowGPUOptimizedContents,
     };
