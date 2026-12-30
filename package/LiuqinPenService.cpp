@@ -41,7 +41,7 @@ extern volatile int native_pen_x, native_pen_y, native_pen_tilt_x, native_pen_ti
 extern volatile uint32_t native_legacy_turned __attribute__((weak_import));
 extern volatile uint32_t native_touch_rot __attribute__((weak_import));
 volatile uint32_t native_pen_pmax = liuqin_pen::kDefaultPressureMax;
-volatile uint32_t native_pen_drag_ms = 8u;
+volatile uint32_t native_pen_drag_ms = 16u;
 volatile uint32_t native_pen_coalesced = 0u;
 }
 

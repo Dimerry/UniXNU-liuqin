@@ -126,7 +126,7 @@ static int liuqin_rear_cam_flip_rw SYSCTL_HANDLER_ARGS {
   __atomic_store_n(&native_rear_cam_flip, (uint32_t)v, __ATOMIC_RELEASE);
   return 0;
 }
-static const char d_rear_cam_flip[] BDE_DC = "Rear camera software flip mask (0=off, 1=H, 2=V, 3=180deg)";
+static const char d_rear_cam_flip[] BDE_DC = "Rear camera software flip mask (0=off, 1=H, 2=V [default], 3=180deg)";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_rear_cam_flip, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
             NULL, 0, liuqin_rear_cam_flip_rw, "I", d_rear_cam_flip);
 
@@ -326,9 +326,24 @@ static int liuqin_pen_drag_ms_rw SYSCTL_HANDLER_ARGS {
   __atomic_store_n(&native_pen_drag_ms, (uint32_t)v, __ATOMIC_RELEASE);
   return 0;
 }
-static const char d_pen_drag_ms[] BDE_DC = "Stylus steady-state motion coalescing interval in ms (0=unpaced, default 8)";
+static const char d_pen_drag_ms[] BDE_DC = "Stylus steady-state motion coalescing interval in ms (0=unpaced, default 16)";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_pen_drag_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
             NULL, 0, liuqin_pen_drag_ms_rw, "I", d_pen_drag_ms);
+
+extern volatile int32_t native_pen_charge_stats[10] __attribute__((weak_import));
+static int liuqin_pen_charge_get SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!&native_pen_charge_stats) return ENOENT;
+  char buf[256];
+  const volatile int32_t *p = native_pen_charge_stats;
+  const int n = snprintf(buf, sizeof buf,
+      "attached=%d charging=%d soc=%d raw_soc=%d hall3=%d hall4=%d mode=%d state=%d seq=%u polls=%d\n",
+      p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], (uint32_t)p[8], p[9]);
+  return SYSCTL_OUT(req, buf, n > 0 ? (size_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1) : 0);
+}
+static const char d_pen_charge[] BDE_DC = "Magnetic stylus dock and wireless charger status (ADSP PMIC GLINK)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_pen_charge, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+            NULL, 0, liuqin_pen_charge_get, "A", d_pen_charge);
 
 static int liuqin_pen_events_get SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)

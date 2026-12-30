@@ -33,6 +33,7 @@ extern "C" {
 #include "ShengBattmgr.h"
 #include "ShengChargeAuth.h"
 #include "LiuqinStatus.h"
+#include "PenChargeDecode.h"
 }
 #include "BatteryReserve.h"
 #include "ConnectorTemp.h"
@@ -70,6 +71,10 @@ extern "C" {volatile int32_t native_charger_stats[16];}
 // temperature, hundredths, [39] permissions given, [40] the end of a running fast charge (ChargeStopNone...), [41] how many were seen to
 // end, [42] how often one that stayed at its lowest current was begun once more, [43] the level of the current limit the firmware holds
 extern "C" {volatile int32_t native_charger_auth_stats[44];}
+// Wireless magnetic pen charger telemetry (XM_PROP_* over PMIC GLINK BOARD_GET 0x50):
+// [0] attached (0/1), [1] charging (0/1), [2] soc (-1 or 1..100), [3] raw_soc, [4] hall3 (0=magnet), [5] hall4 (0=magnet),
+// [6] reverse_chg_mode, [7] reverse_chg_state, [8] change seq, [9] completed poll cycles
+extern "C" {volatile int32_t native_pen_charge_stats[10] = {0, 0, -1, -1, -1, -1, -1, -1, 0, 0};}
 
 namespace {
 // The keyboard thread only writes atomics. This service and its event source live for the platform lifetime.
@@ -85,6 +90,17 @@ int chargers(int mode) {return mode % WarmerMode;}
 int allowedChargers(int mode) {mode = chargers(mode); return mode == 1 ? ChargeAnyPps : mode == 3 ? ChargePpsUntried : ChargeXiaomiOnly;}
 volatile int gWatched;   // someone looks at the power figures (sheng_battery_watch)
 constexpr uint32_t kRequestMs = 2000, kRefreshMs = 60000, kSlowEvery = 10, kRing = 16, kMessage = 560;
+constexpr uint32_t kPenAttachedMs = 1000, kPenIdleMs = 2000;
+constexpr uint8_t kPenNoCycle = 0xffu;
+constexpr uint32_t kPenProps[5] = {
+    LIUQIN_XM_PROP_PEN_HALL3,
+    LIUQIN_XM_PROP_PEN_HALL4,
+    LIUQIN_XM_PROP_REVERSE_CHG_MODE,
+    LIUQIN_XM_PROP_REVERSE_CHG_STATE,
+    LIUQIN_XM_PROP_PEN_SOC,
+};
+inline void penPut32(uint8_t *p, uint32_t v) {p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);}
+inline uint32_t penLe32(const uint8_t *p) {return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);}
 constexpr uint64_t kWatchMs = 3000, kFastRefreshMs = 10000;
 constexpr uint32_t kConnectorMs = 1000, kConversionMs = 20, kConversionPolls = 25;
 constexpr uint64_t kSpmiCore = 0xc400000, kSpmiObs = 0xc440000, kSpmiChannels = 0xc500000, kSpmiCnfg = 0xc42d000;
@@ -151,6 +167,119 @@ class ShengBattery : public IOPMPowerSource {
     // charger rows before it show what the port was doing without the reset.
     uint32_t ucsiDelayMs = 0;
     bool ucsiPending = false;
+    IOTimerEventSource *penTimer = nullptr;
+    uint8_t penCursor = kPenNoCycle;
+    bool penInFlight = false, penRefreshWanted = false;
+    uint32_t penWantProp = 0, penValid = 0, penSeq = 0;
+    int32_t penPolls = 0, penLastAttached = 0, penLastCharging = 0, penLastSoc = -1;
+    int32_t penVals[5] = {-1, -1, -1, -1, -1};
+    uint32_t penLogCount = 0;
+
+    void penRequestRefresh() {
+        if (penCursor != kPenNoCycle) {penRefreshWanted = true; return;}
+        penCursor = 0;
+        penInFlight = false;
+    }
+    void penReset() {
+        if (penTimer) penTimer->cancelTimeout();
+        penCursor = kPenNoCycle;
+        penInFlight = false;
+        penRefreshWanted = false;
+        penWantProp = 0;
+        penValid = 0;
+        for (unsigned i = 0; i < 5; ++i) penVals[i] = -1;
+        const bool changed = (penLastAttached != 0 || penLastCharging != 0 || penLastSoc != -1);
+        penLastAttached = 0; penLastCharging = 0; penLastSoc = -1;
+        if (changed) penSeq++;
+        native_pen_charge_stats[0] = 0;
+        native_pen_charge_stats[1] = 0;
+        native_pen_charge_stats[2] = -1;
+        native_pen_charge_stats[3] = -1;
+        native_pen_charge_stats[4] = -1;
+        native_pen_charge_stats[5] = -1;
+        native_pen_charge_stats[6] = -1;
+        native_pen_charge_stats[7] = -1;
+        native_pen_charge_stats[8] = (int32_t)penSeq;
+    }
+    void penFinish() {
+        penCursor = kPenNoCycle;
+        penPolls++;
+        const int32_t hall3 = (penValid & (1u << 0)) ? penVals[0] : -1;
+        const int32_t hall4 = (penValid & (1u << 1)) ? penVals[1] : -1;
+        const int32_t mode = (penValid & (1u << 2)) ? penVals[2] : -1;
+        const int32_t state = (penValid & (1u << 3)) ? penVals[3] : -1;
+        const int32_t rawSoc = (penValid & (1u << 4)) ? penVals[4] : -1;
+        int32_t attached = 0, charging = 0, soc = -1;
+        liuqin_pen_charge_decode(hall3, hall4, mode, rawSoc, &attached, &charging, &soc);
+        const bool coreChanged = (attached != penLastAttached || charging != penLastCharging || soc != penLastSoc);
+        const bool anyChanged = coreChanged ||
+            native_pen_charge_stats[3] != rawSoc || native_pen_charge_stats[4] != hall3 ||
+            native_pen_charge_stats[5] != hall4 || native_pen_charge_stats[6] != mode ||
+            native_pen_charge_stats[7] != state;
+        if (anyChanged) penSeq++;
+        native_pen_charge_stats[0] = attached;
+        native_pen_charge_stats[1] = charging;
+        native_pen_charge_stats[2] = soc;
+        native_pen_charge_stats[3] = rawSoc;
+        native_pen_charge_stats[4] = hall3;
+        native_pen_charge_stats[5] = hall4;
+        native_pen_charge_stats[6] = mode;
+        native_pen_charge_stats[7] = state;
+        native_pen_charge_stats[8] = (int32_t)penSeq;
+        native_pen_charge_stats[9] = penPolls;
+        if (coreChanged && penLogCount < 64u) {
+            penLogCount++;
+            IOLog("liuqin pen-charge: attached=%d charging=%d soc=%d raw=%d hall=%d/%d mode=%d state=%d\n",
+                  attached, charging, soc, rawSoc, hall3, hall4, mode, state);
+        }
+        penLastAttached = attached;
+        penLastCharging = charging;
+        penLastSoc = soc;
+        if (penRefreshWanted) {
+            penRefreshWanted = false;
+            penCursor = 0;
+        }
+        if (penTimer && wasUp) penTimer->setTimeoutMS((attached || charging) ? kPenAttachedMs : kPenIdleMs);
+    }
+    uint32_t penNext(uint8_t out[SHENG_BATTMGR_REQUEST_BYTES]) {
+        if (penInFlight || penCursor == kPenNoCycle || penCursor >= 5u) return 0;
+        penPut32(out, SHENG_BATTMGR_OWNER);
+        penPut32(out + 4, SHENG_BATTMGR_TYPE_REQUEST);
+        penPut32(out + 8, SHENG_BATTMGR_OP_BOARD_GET);
+        penPut32(out + 12, 0u);
+        penPut32(out + 16, kPenProps[penCursor]);
+        penPut32(out + 20, 0u);
+        penWantProp = kPenProps[penCursor];
+        penInFlight = true;
+        return SHENG_BATTMGR_REQUEST_BYTES;
+    }
+    bool penReceive(const uint8_t *data, uint32_t length) {
+        if (!penInFlight || penCursor >= 5u || length < 24u) return false;
+        if (penLe32(data) != SHENG_BATTMGR_OWNER || penLe32(data + 4) != SHENG_BATTMGR_TYPE_REQUEST ||
+            penLe32(data + 8) != SHENG_BATTMGR_OP_BOARD_GET || penLe32(data + 12) != penWantProp)
+            return false;
+        const int32_t value = (int32_t)penLe32(data + 16);
+        const uint32_t result = penLe32(data + 20);
+        if (!result) {
+            penVals[penCursor] = value;
+            penValid |= (1u << penCursor);
+        } else {
+            penVals[penCursor] = -1;
+            penValid &= ~(1u << penCursor);
+        }
+        penInFlight = false;
+        penCursor++;
+        if (penCursor >= 5u) penFinish();
+        return true;
+    }
+    void penTimeout() {
+        if (!penInFlight || penCursor >= 5u) return;
+        penVals[penCursor] = -1;
+        penValid &= ~(1u << penCursor);
+        penInFlight = false;
+        penCursor++;
+        if (penCursor >= 5u) penFinish();
+    }
 
     bool observeCable() {
         uint32_t generation = 0, status = 0;
@@ -263,7 +392,7 @@ class ShengBattery : public IOPMPowerSource {
 
     void pump() {
         if (!wasUp) return;
-        if (auth.pending || bm.in_flight || bm.limit_in_flight || bm.keyboard_in_flight >= 0) return;
+        if (auth.pending || bm.in_flight || bm.limit_in_flight || bm.keyboard_in_flight >= 0 || penInFlight) return;
         uint8_t out[SHENG_CHARGE_REQUEST_BYTES];
         uint32_t n = sheng_charge_auth_guard(&auth, chargeNowMs(), out);
         // The firmware keeps one challenge at a time: no other request comes between it and its answer.
@@ -280,8 +409,9 @@ class ShengBattery : public IOPMPowerSource {
         if (!n) {
             const uint32_t delay = sheng_charge_auth_wait_ms(&auth, chargeNowMs());
             if (delay) authTimer->setTimeoutMS(delay);
-            return;
+            if (!sheng_charge_auth_exclusive(&auth)) n = penNext(out);
         }
+        if (!n) return;
         if (sheng_adsp_send(channel, out, n)) native_battery_stats[15] = native_battery_stats[15] + 1;  // the timer skips the field
         request->setTimeoutMS(kRequestMs);
     }
@@ -527,6 +657,7 @@ class ShengBattery : public IOPMPowerSource {
             if (__atomic_exchange_n(&self->channelLost, 0u, __ATOMIC_ACQ_REL)) {
                 self->request->cancelTimeout();
                 self->authTimer->cancelTimeout();
+                self->penReset();
                 sheng_battmgr_init(&self->bm);
                 sheng_charge_auth_init(&self->auth, self->chargeMode ? &kChargeCrypto : nullptr, allowedChargers(self->chargeMode));
                 self->cableKnown = self->usbDisconnected = false;
@@ -544,11 +675,14 @@ class ShengBattery : public IOPMPowerSource {
                 if (qcom_ucsi_start && self->ucsiDelayMs) {self->ucsiPending = true; self->ucsiTimer->setTimeoutMS(self->ucsiDelayMs);}
                 else if (qcom_ucsi_start) self->ucsiSend(qcom_ucsi_start(self->ucsiOut));
                 sheng_battmgr_refresh(&self->bm, 1);
+                self->penRequestRefresh();
                 self->pump();
                 self->refresh->setTimeoutMS(kRefreshMs);
+                self->penTimer->setTimeoutMS(kPenIdleMs);
             }
             if (!up && before) {
                 self->request->cancelTimeout(); self->authTimer->cancelTimeout();
+                self->penReset();
                 sheng_battmgr_init(&self->bm); self->bm.sdp_limit_ua = self->sdpLimit;
                 sheng_charge_auth_init(&self->auth, self->chargeMode ? &kChargeCrypto : nullptr, allowedChargers(self->chargeMode));
                 self->cableKnown = self->usbDisconnected = false;
@@ -605,8 +739,14 @@ class ShengBattery : public IOPMPowerSource {
                 self->handle(BmAnswer);
                 continue;
             }
+            if (self->penReceive(data, length)) {
+                self->request->cancelTimeout();
+                self->handle(BmAnswer);
+                continue;
+            }
             const bool onlineReply = self->bm.in_flight && self->bm.cursor == BmUsbOnline;
             const int result = sheng_battmgr_receive(&self->bm, data, length);
+            if (result == BmNotified) self->penRequestRefresh();
             if (onlineReply && (result == BmAnswer || result == BmCycleDone) && (self->bm.valid >> BmUsbOnline) & 1) {
                 // Not while this side suspends the input: the firmware sees no supply then, though the cable is there (seen on the tablet).
                 self->usbDisconnected = self->bm.value[BmUsbOnline] == 0 && !sheng_charge_auth_dark(&self->auth, chargeNowMs());
@@ -625,6 +765,9 @@ class ShengBattery : public IOPMPowerSource {
         if (self->auth.pending) {
             sheng_charge_auth_timeout(&self->auth, chargeNowMs()); self->handle(BmAnswer); return;
         }
+        if (self->penInFlight) {
+            self->penTimeout(); self->handle(BmAnswer); return;
+        }
         const uint32_t before = self->bm.cycles_done;
         sheng_battmgr_timeout(&self->bm);
         self->handle(self->bm.cycles_done != before ? BmCycleDone : BmAnswer);
@@ -639,6 +782,17 @@ class ShengBattery : public IOPMPowerSource {
     static void authAction(OSObject *owner, IOTimerEventSource *) {
         ShengBattery *self = OSDynamicCast(ShengBattery, owner);
         if (self && self->wasUp) self->handle(BmAnswer);
+    }
+    static void penAction(OSObject *owner, IOTimerEventSource *sender) {
+        ShengBattery *self = OSDynamicCast(ShengBattery, owner);
+        if (!self || !self->wasUp) return;
+        if (__atomic_load_n(&gAsleep, __ATOMIC_ACQUIRE)) {
+            sender->setTimeoutMS(kPenIdleMs);
+            return;
+        }
+        self->penRequestRefresh();
+        self->pump();
+        sender->setTimeoutMS((self->penLastAttached || self->penLastCharging) ? kPenAttachedMs : kPenIdleMs);
     }
 
 public:
@@ -665,11 +819,13 @@ public:
         ucsiTimer = IOTimerEventSource::timerEventSource(this, &ShengBattery::ucsiTick);
         authTimer = IOTimerEventSource::timerEventSource(this, &ShengBattery::authAction);
         connectorTimer = IOTimerEventSource::timerEventSource(this, &ShengBattery::connectorAction);
-        if (!loop || !ringLock || !inbox || !request || !refresh || !ucsiTimer || !authTimer || !connectorTimer ||
+        penTimer = IOTimerEventSource::timerEventSource(this, &ShengBattery::penAction);
+        if (!loop || !ringLock || !inbox || !request || !refresh || !ucsiTimer || !authTimer || !connectorTimer || !penTimer ||
             loop->addEventSource(inbox) != kIOReturnSuccess ||
             loop->addEventSource(request) != kIOReturnSuccess || loop->addEventSource(refresh) != kIOReturnSuccess ||
             loop->addEventSource(ucsiTimer) != kIOReturnSuccess || loop->addEventSource(authTimer) != kIOReturnSuccess ||
-            loop->addEventSource(connectorTimer) != kIOReturnSuccess)
+            loop->addEventSource(connectorTimer) != kIOReturnSuccess ||
+            loop->addEventSource(penTimer) != kIOReturnSuccess)
             return false;
         native_battery_stats[0] = 1;
         const ShengAdspClient client = {&ShengBattery::dspState, &ShengBattery::dspReceive};

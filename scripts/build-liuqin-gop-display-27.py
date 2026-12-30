@@ -836,7 +836,7 @@ if (BLUETOOTH / 'include/qbt.h').is_file():
 battery_sources = {
     'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
     'ShengChargeAuth': ('ShengChargeAuth.c', 'ShengChargeAuth.h'),
-    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'ShengChargeAuth.h', 'BatteryReserve.h', 'ConnectorTemp.h', 'LiuqinStatus.h'),
+    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'ShengChargeAuth.h', 'BatteryReserve.h', 'ConnectorTemp.h', 'LiuqinStatus.h', 'PenChargeDecode.h'),
 }
 battery_revisions = {
     stem: f"liuqin-{stem}-" + hashlib.sha256(

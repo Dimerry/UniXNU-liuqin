@@ -683,9 +683,9 @@ extern "C" int qcom_camera_copy_nv12(uint32_t idx, uint8_t *nv12_dst, uint32_t d
 }
 
 /* Runtime rear-camera (S5KJN1) YUY2 orientation fix: bit0=H-flip, bit1=V-flip.
- * Default 3 (180 deg H+V) matches liuqin S5KJN1 physical mount (stock s5kjn1_on 0x0101=0x03)
+ * Default 2 (V-flip only) verified upright and non-mirrored on liuqin S5KJN1
  * without altering Bayer GRBG color phase or sensor init registers. */
-extern "C" volatile uint32_t native_rear_cam_flip = 3u;
+extern "C" volatile uint32_t native_rear_cam_flip = 2u;
 
 static inline uint32_t swapYuy2MacroPx(uint32_t px)
 {
