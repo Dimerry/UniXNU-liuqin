@@ -10,6 +10,8 @@
 // - Nothing but frames without a finger for three seconds. This firmware is silent while nobody touches the panel (start 22: 1470 frames in all,
 //   each after a touch), so whatever they hold, the controller does not see the panel as it is. If loading does not help, or a hand
 //   rests there, every further try waits twice as long, until a finger is seen again.
+// - The display came back after sleeping. The controller was parked while the display was dark; if its firmware no longer answers, it is
+//   loaded again before frames are read.
 #ifndef LIUQIN_TOUCH_RELOAD_H
 #define LIUQIN_TOUCH_RELOAD_H
 #include <stdint.h>
@@ -21,7 +23,7 @@
 #define TOUCH_EMPTY_FRAMES 420u          // three seconds at the 140 frames a second it announces
 #define TOUCH_EMPTY_DOUBLINGS 8u
 
-enum touch_reload_reason {TouchKeep, TouchReloadLid, TouchReloadReset, TouchReloadWatchdog, TouchReloadEmpty};
+enum touch_reload_reason {TouchKeep, TouchReloadLid, TouchReloadReset, TouchReloadWatchdog, TouchReloadEmpty, TouchReloadWake};
 struct touch_reload {bool closed; unsigned watchdog, empty, doublings;};
 
 // At every wake of the thread, before it reads a frame.

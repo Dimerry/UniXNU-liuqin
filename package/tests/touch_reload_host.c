@@ -43,6 +43,7 @@ int main(void) {
         assert(until(&r, none, TouchReloadEmpty, 1u << 20) == wanted);
         if (i < TOUCH_EMPTY_DOUBLINGS) wanted *= 2;
     }
+    assert(TouchReloadWake > TouchReloadEmpty);   // the display woke; firmware check chooses reload
     // A finger shows that the controller sees, and use of the panel never is that long without one.
     assert(touch_reload_frame(&r, finger, 1) == TouchKeep);
     for (unsigned i = 0; i < 100000; ++i) assert(touch_reload_frame(&r, i % 200 ? none : finger, i % 200 ? 0 : 1) == TouchKeep);
