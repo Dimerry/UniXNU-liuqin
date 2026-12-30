@@ -6,11 +6,16 @@
 
 不是虚拟机、远程桌面或模拟器：macOS 的内核直接运行在平板上。
 
-[![最新版本](https://img.shields.io/github/v/release/fangjiejiee/xiaomi-pad-6pro-2-macos?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC)](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest) ![macOS](https://img.shields.io/badge/macOS-27.3_beta-lightgrey) ![设备](https://img.shields.io/badge/liuqin-12_GB_%2B_256_GB-orange) [![许可](https://img.shields.io/badge/license-BSD--2--Clause--Patent-blue)](LICENSE)
+[![最新版本](https://img.shields.io/github/v/release/paigugaijiao/xiaomi-pad-6pro-2-macos?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC)](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos/releases/latest) ![macOS](https://img.shields.io/badge/macOS-27.3_beta-lightgrey) ![设备](https://img.shields.io/badge/liuqin-12_GB-orange) [![许可](https://img.shields.io/badge/license-BSD--2--Clause--Patent-blue)](LICENSE)
 
 [支持状态](#支持状态) · [已知问题](#已知问题) · [支持的机型](#支持的机型) · [安装](#安装) · [关于 Mac & Android 双系统](#关于-mac--android-双系统) · [关于更新](#关于更新) · [赞助](#赞助) · [更新历史](#更新历史) · [鸣谢](#鸣谢)
 
 </div>
+
+> **分支说明（`0.4.4` 社区功能融合版）**
+> 本分支基于上游 [fangjiejiee/xiaomi-pad-6pro-2-macos](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos)（`0.3.0`）融合社区多仓成果并完成真机调优，新增：**120 Hz 高刷新率与 60/120 Hz 菜单栏切换**、**前后双摄像头（Virtual UVC 1.1，已修正后置翻转）**、**SLPI 传感器四向自动旋转与连续自动亮度**、**小米灵感触控笔 2 代（压感 / 倾斜 / 悬停 / 16 ms 平滑拖拽）**、**磁吸充电检测与类 Apple Pencil 顶部悬浮弹窗 (`liuqin-pen-hud`)** 及 **麦克风降噪 / GPU 调优**。
+> - 下载地址：[Release `0.4.4`](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos/releases/tag/0.4.4)（当前镜像适配 **12 GB 内存版**，兼容华星屏与天马屏）
+> - 本分支额外参考与移植的全部开源项目均列于文末 [鸣谢](#鸣谢)。
 
 ## 支持状态
 
@@ -237,6 +242,20 @@ macOS 自己的“软件更新”装不上，请在系统设置里关掉自动�
 | [verssionhack/unixnu-liuqin](https://github.com/verssionhack/unixnu-liuqin) | 同型号平板的移植，参考了它的实机结果 |
 | [yzddmr6/onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos) | 一加平板 2 Pro 的移植：TurnipMetal 显卡驱动、弹出式屏幕键盘、内存和睡眠的做法，以及在平板上安装和更新的方式。本页的结构也参照它的首页 |
 | [yzddmr6/ErhaiStatus](https://github.com/yzddmr6/ErhaiStatus) | 菜单栏状态软件，MiPadTools 就是在它上面改的 |
+
+**`0.4.x` 社区功能融合额外参考与引用**
+
+| 项目 | 用在哪里 |
+| --- | --- |
+| [fangjiejiee/xiaomi-pad-6pro-2-macos](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos) | 本分支直接基于的上游仓库（`0.3.0` 基座：安装器、快充、音频、蓝牙、Wi-Fi、睡眠唤醒与系统主体） |
+| [UniXNU/QcomCamera](https://github.com/UniXNU/QcomCamera) | 高通 CAMSS 独立 C11 驱动核心与 Darwin 内核桥接（前后双摄底层框架） |
+| [LOBO2874/xnu-liuqin-camera](https://github.com/LOBO2874/xnu-liuqin-camera)、[minsaiwaka/liuqin-camera-macos](https://github.com/minsaiwaka/liuqin-camera-macos) | 小米平板 6 Pro (`liuqin`) 前置 IMX596 + 后置 S5KJN1 摄像头传感器配置与纯内核 Virtual UVC 1.1 参考 |
+| [LOBO2874/xnu-liuqin-mic](https://github.com/LOBO2874/xnu-liuqin-mic) | `liuqin` 麦克风与降噪链路参考 |
+| [a414339491-source/xiaomi-pad6max-macos](https://github.com/a414339491-source/xiaomi-pad6max-macos) | 同平台 SM8475 小米平板 6 Max (`yudi`) 的 SLPI 传感器、摄像头 ISP/传感器表、120 Hz 与麦克风降噪移植参考 |
+| [ClozyA/xiaomi-pad-6pro-2-macos](https://github.com/ClozyA/xiaomi-pad-6pro-2-macos)、[fengyuany857-beep/xiaomi-pad-6pro-2-macos](https://github.com/fengyuany857-beep/xiaomi-pad-6pro-2-macos)、[lyc81944-pixel/xiaomi-pad-6pro-2-macos](https://github.com/lyc81944-pixel/xiaomi-pad-6pro-2-macos) | `xiaomi-pad-6pro-2-macos` 社区分支：120 Hz、SLPI 传感器、GPU/TurnipMetal 调优、触控笔与多项实机适配参考 |
+| [QPRS-6/iPadOS18-liuqin](https://github.com/QPRS-6/iPadOS18-liuqin) | 同机型 NT36532 主动笔（小米灵感触控笔 2 代 / WGP）与传感器驱动参数参考 |
+| [Xiaomi-SM8475/android_device_xiaomi_liuqin](https://github.com/Xiaomi-SM8475/android_device_xiaomi_liuqin)、[Xiaomi-SM8475/android_device_xiaomi_liuqin-kernel](https://github.com/Xiaomi-SM8475/android_device_xiaomi_liuqin-kernel) | 原厂 `liuqin` (`m81`) 设备树、`PenUtilsService` 与 `qti_battery_charger_main_m81.ko` 磁吸触控笔霍尔/无线充电/电量 PMIC GLINK 协议核对 |
+| [liuqin-LAB/proprietary_vendor_xiaomi_liuqin](https://github.com/liuqin-LAB/proprietary_vendor_xiaomi_liuqin)、[LosSantosPro/proprietary_vendor_xiaomi_liuqin](https://github.com/LosSantosPro/proprietary_vendor_xiaomi_liuqin)、[Sickyman678/proprietary_vendor_xiaomi_sm8450-common](https://github.com/Sickyman678/proprietary_vendor_xiaomi_sm8450-common) | `liuqin` SLPI 传感器注册表配置结构参考 |
 
 **引导和驱动**
 
