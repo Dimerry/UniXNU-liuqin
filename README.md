@@ -88,6 +88,9 @@
 | 连不上要用户名和密码的 Wi‑Fi（802.1X，常见于学校和公司） | 还不支持，安装程序和 macOS 里都一样，可以改用手机热点（[#12](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/12)） |
 | 连接 SMB 网络存储失败 | 有人反映，原因还没有查（[#15](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/15)） |
 | 屏幕键盘的大写锁定点了马上弹回 | 有人反映，还没有查；可以先用 shift 打大写（[#19](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/19)） |
+| App Store 下载的 macOS 应用可以正常使用，但 iPad 和 iPhone 应用无法使用 | 原因是这些应用无法解密，目前没有解决办法 |
+| 多种场景下触控失灵 | 正在修复 |
+| 触控长按无法保持 | 正在修复 |
 
 遇到别的问题，欢迎提 [Issue](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues)，写上内存、容量、屏幕和版本号。
 
