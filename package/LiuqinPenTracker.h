@@ -109,6 +109,25 @@ constexpr uint32_t unitFloat(uint32_t value, uint32_t max) {
     return ((150u - shift) << 23) | (uint32_t((uint64_t(value) << shift) / max) & 0x7fffffu);
 }
 
+// Ergonomic concave pressure curve: Xiaomi Smart Pen Gen 2 on NT36532 reaches ~1600-2300/4095 under
+// firm writing force. Map raw [0..pmax] (default pmax=2048) smoothly onto 16-bit [0..65535] via
+// f(t) = (3*t - t^2)/2 (C1-smooth, strictly monotonic, pure 64-bit integer math) so light touch stays
+// delicate while Pen / Fountain Pen / Pencil tools achieve their full 0..100% dynamic range.
+constexpr uint32_t kDefaultPressureMax = 2048u;
+
+constexpr uint16_t scalePressure16(uint32_t raw, uint32_t pmax = kDefaultPressureMax) {
+    if (!raw) return 0u;
+    if (pmax < 256u) pmax = 256u;
+    if (pmax > kPressureMax) pmax = kPressureMax;
+    const uint64_t u = raw >= pmax ? pmax : raw;
+    const uint64_t m = pmax;
+    const uint64_t num = 3ull * u * m - u * u;
+    const uint64_t den = 2ull * m * m;
+    const uint64_t scaled = (num * 65535ull + (den >> 1)) / den;
+    if (scaled == 0ull) return 1u;
+    return scaled >= 65535ull ? 65535u : static_cast<uint16_t>(scaled);
+}
+
 }  // namespace liuqin_pen
 
 #endif

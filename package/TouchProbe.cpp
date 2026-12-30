@@ -1246,7 +1246,7 @@ static void touchThread(void *, wait_result_t) {
                     native_pen_diag[9] = ((uint32_t)(rawX & 0xFFFFu) << 16) | (rawY & 0xFFFFu);
                     native_pen_diag[10] = ((uint32_t)(pressure & 0xFFFFu) << 16) | (dist & 0xFFFFu);
                     native_pen_diag[11] = ((uint32_t)(uint8_t)pen[7] << 8) | (uint8_t)pen[8];
-                    if (rawX > absXMax || rawY > absYMax || pressure > 4095u) {
+                    if (rawX > absXMax || rawY > absYMax || pressure > 16384u) {
                         native_pen_diag[6] = native_pen_diag[6] + 1;
                         if (penLogBudget > 0) {
                             --penLogBudget;
@@ -1254,6 +1254,7 @@ static void touchThread(void *, wait_result_t) {
                                   rawX, rawY, pressure, dist, tiltX, tiltY, pen[10], pen[11], pen[12], pen[13]);
                         }
                     } else {
+                        const unsigned clampedPressure = pressure > 4095u ? 4095u : pressure;
                         penSeenThisFrame = true;
                         unsigned cx = rawX == absXMax ? absXMax - 1u : rawX;
                         unsigned cy = rawY == absYMax ? absYMax - 1u : rawY;
@@ -1261,15 +1262,15 @@ static void touchThread(void *, wait_result_t) {
                         int scaledY = (absYMax == TB_PANEL_Y_MAX) ? (int)cy : (int)((uint64_t)cy * (TB_PANEL_Y_MAX - 1u) / (absYMax - 1u));
                         int safeTiltX = (tiltX < -90 || tiltX > 90) ? 0 : tiltX;
                         int safeTiltY = (tiltY < -90 || tiltY > 90) ? 0 : tiltY;
-                        const uint32_t touch = pressure > 0 ? 1u : 0u;
+                        const uint32_t touch = clampedPressure > 0 ? 1u : 0u;
                         const uint32_t inRange = (touch || dist > 0) ? 1u : 0u;
-                        if (pressure > native_pen_diag[7]) native_pen_diag[7] = pressure;
+                        if (clampedPressure > native_pen_diag[7]) native_pen_diag[7] = clampedPressure;
                         if (touch) native_pen_diag[3] = native_pen_diag[3] + 1;
                         else native_pen_diag[2] = native_pen_diag[2] + 1;
                         if (penLogBudget > 0) {
                             --penLogBudget;
                             IOLog("liuqin pen: data xy=%u,%u p=%u d=%u tilt=%d,%d btn=%u bat=%u rng=%u tch=%u\n",
-                                  rawX, rawY, pressure, dist, tiltX, tiltY, btns, bat, inRange, touch);
+                                  rawX, rawY, clampedPressure, dist, tiltX, tiltY, btns, bat, inRange, touch);
                         }
                         if (inRange && prevCount > 0) {
                             publish(0, out);
@@ -1279,7 +1280,7 @@ static void touchThread(void *, wait_result_t) {
                         lastPenY = scaledY;
                         if (inRange) lastPenFrameTicks = processAt;
                         if (inRange || prevPenRange) {
-                            publishPen(inRange, touch, scaledX, scaledY, pressure, safeTiltX, safeTiltY, btns);
+                            publishPen(inRange, touch, scaledX, scaledY, clampedPressure, safeTiltX, safeTiltY, btns);
                             prevPenRange = (inRange != 0);
                         }
                     }

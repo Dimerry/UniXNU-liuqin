@@ -682,6 +682,69 @@ extern "C" int qcom_camera_copy_nv12(uint32_t idx, uint8_t *nv12_dst, uint32_t d
     return rc;
 }
 
+/* Runtime rear-camera (S5KJN1) YUY2 orientation fix: bit0=H-flip, bit1=V-flip.
+ * Default 3 (180 deg H+V) matches liuqin S5KJN1 physical mount (stock s5kjn1_on 0x0101=0x03)
+ * without altering Bayer GRBG color phase or sensor init registers. */
+extern "C" volatile uint32_t native_rear_cam_flip = 3u;
+
+static inline uint32_t swapYuy2MacroPx(uint32_t px)
+{
+    /* [Y0, U, Y1, V] (little-endian: byte0=Y0, byte1=U, byte2=Y1, byte3=V) -> [Y1, U, Y0, V] */
+    return (px & 0xFF00FF00u) | ((px & 0x000000FFu) << 16) | ((px >> 16) & 0x000000FFu);
+}
+
+static void flipYuy2InPlace(uint8_t *buf, uint32_t w, uint32_t h, uint32_t mode)
+{
+    if (!buf || w < 2u || (w & 1u) || h < 1u || (mode & 3u) == 0u) return;
+    const uint32_t m = mode & 3u;
+    const uint32_t pairs = w >> 1;
+    auto *px = reinterpret_cast<uint32_t *>(buf);
+
+    if (m == 3u) {
+        /* 180-degree rotation (H + V flip): swap macropixels across center and swap Y0 <-> Y1. */
+        const size_t total = static_cast<size_t>(pairs) * static_cast<size_t>(h);
+        const size_t half = total >> 1;
+        for (size_t i = 0; i < half; ++i) {
+            const size_t j = total - 1u - i;
+            const uint32_t a = swapYuy2MacroPx(px[i]);
+            const uint32_t b = swapYuy2MacroPx(px[j]);
+            px[i] = b;
+            px[j] = a;
+        }
+        if (total & 1u) {
+            px[half] = swapYuy2MacroPx(px[half]);
+        }
+    } else if (m == 2u) {
+        /* Vertical flip only: swap whole rows. */
+        const uint32_t halfH = h >> 1;
+        for (uint32_t y = 0; y < halfH; ++y) {
+            uint32_t *top = px + static_cast<size_t>(y) * pairs;
+            uint32_t *bot = px + static_cast<size_t>(h - 1u - y) * pairs;
+            for (uint32_t x = 0; x < pairs; ++x) {
+                const uint32_t tmp = top[x];
+                top[x] = bot[x];
+                bot[x] = tmp;
+            }
+        }
+    } else {
+        /* Horizontal flip only: reverse macropixels within each row and swap Y0 <-> Y1. */
+        const uint32_t halfP = pairs >> 1;
+        for (uint32_t y = 0; y < h; ++y) {
+            uint32_t *row = px + static_cast<size_t>(y) * pairs;
+            for (uint32_t x = 0; x < halfP; ++x) {
+                const uint32_t j = pairs - 1u - x;
+                const uint32_t a = swapYuy2MacroPx(row[x]);
+                const uint32_t b = swapYuy2MacroPx(row[j]);
+                row[x] = b;
+                row[j] = a;
+            }
+            if (pairs & 1u) {
+                row[halfP] = swapYuy2MacroPx(row[halfP]);
+            }
+        }
+    }
+}
+
 extern "C" int qcom_camera_copy_yuy2(uint32_t idx, uint8_t *yuy2_dst, uint32_t dst_w, uint32_t dst_h)
 {
     if (!gCam.initialized || idx >= QCOM_CAM_ACTIVE_STREAMS || !yuy2_dst) return -1;
@@ -699,6 +762,10 @@ extern "C" int qcom_camera_copy_yuy2(uint32_t idx, uint8_t *yuy2_dst, uint32_t d
     const int rc = qcom_cam_debayer_raw10_to_yuy2(raw, d->raw_width, d->raw_height,
                                                   d->raw_stride, d->bayer_fmt,
                                                   yuy2_dst, dst_w, dst_h);
+    if (rc == 0 && idx == 0u) {
+        const uint32_t flip = __atomic_load_n(&native_rear_cam_flip, __ATOMIC_ACQUIRE);
+        if (flip & 3u) flipYuy2InPlace(yuy2_dst, dst_w, dst_h, flip);
+    }
     if (rc == 0) {
         const uint32_t fc = ++gCam.aeFrameCount[idx];
         if ((fc == 8u || fc == 40u) && !gCam.ispDiagLogged[idx]) {

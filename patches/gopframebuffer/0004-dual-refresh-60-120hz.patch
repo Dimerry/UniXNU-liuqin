@@ -1,0 +1,184 @@
+diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
+index 085bd06..0f9cefe 100644
+--- a/NativeLegacyDisplay.cpp
++++ b/NativeLegacyDisplay.cpp
+@@ -409,6 +409,12 @@ extern "C" void native_legacy_vsync_notify(void *display,uint64_t timestamp,uint
+ extern "C" __attribute__((weak)) unsigned native_legacy_refresh_hz(void) {
+     unsigned hz=0;PE_parse_boot_argn("vsync",&hz,sizeof(hz));return hz;
+ }
++// Runtime active display refresh rate (60 or boot vsync Hz, e.g. 120), switched by setDigitalOutMode.
++extern "C" volatile uint32_t native_legacy_active_hz=0;
++static inline unsigned activeRefreshHz(void) {
++    const unsigned cur=__atomic_load_n(&native_legacy_active_hz,__ATOMIC_ACQUIRE);
++    return (cur>=30 && cur<=240)?cur:native_legacy_refresh_hz();
++}
+ // The unchanged original setDisplayRefreshProperties: publishes IOMFBDisplayRefresh from slot 301 (getRefreshAttributes below).
+ extern "C" bool native_legacy_set_refresh_properties(void *display);
+ extern "C" void native_legacy_vsync_observed(unsigned event,unsigned hz);
+@@ -478,7 +484,7 @@ extern "C" OSObject *native_legacy_ioav_color(uint32_t standardType,uint32_t dep
+ // IOAVElement: its ID (u64) and score (u32); the byte after the score marks an invalid score (IOAVElement::init clears the ID,
+ // copyProperties reads all three, hasValidScore tests the byte, 26C5035r).
+ static constexpr unsigned kIOAVElementID=16,kIOAVElementScore=24;
+-static constexpr uint64_t kDisplayColorID=100,kDisplayTimingID=1000;
++static constexpr uint64_t kDisplayColorID=100,kDisplayTimingID=1000,kDisplayTimingID60=1001;
+ #endif
+ static const NativeDpuBackendOps *gDpuBackendOps=nullptr;
+ extern "C" volatile uint64_t native_legacy_relbuf_notified=0;
+@@ -1600,8 +1606,9 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+         if(timedKickDeferred){timedKickDeferred=false;kickSwapQueue();}
+     }
+     void startVsync() {
+-        unsigned hz=native_legacy_refresh_hz();
++        unsigned hz=activeRefreshHz();
+         if(!hz || hz>240 || !primary || !bootMapping || vsyncTimer)return;
++        __atomic_store_n(&native_legacy_active_hz,hz,__ATOMIC_RELEASE);
+         IOWorkLoop *loop=getWorkLoop();
+         if(!loop)return;
+         IOTimerEventSource *timer=IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::vsyncFired);
+@@ -2012,13 +2019,29 @@ public:
+     }
+     // The explicit offline system-client experiment publishes only the real
+     // GOP mode. Unknown backend calls retain their stop-with-caller guards.
++    void applyRefreshRate_gated(unsigned hz) {
++        if(hz<30 || hz>240)return;
++        __atomic_store_n(&native_legacy_active_hz,hz,__ATOMIC_RELEASE);
++        vsyncHz=hz;
++        nanoseconds_to_absolutetime(1000000000ull/hz,&vsyncInterval);
++        nanoseconds_to_absolutetime(500000ull,&vsyncPllMaxSlew);
++        if(vsyncInterval && vsyncPllMaxSlew>vsyncInterval/4)vsyncPllMaxSlew=vsyncInterval/4;
++        vsyncPllAnchor=0;periodEst.reset();measuredPeriod=0;vsyncNext=0;
++        if(vsyncTimer && vsyncArmed) {
++            vsyncTimer->cancelTimeout();
++            vsyncArmed=false;
++            armVsync();
++        }
++        native_legacy_set_refresh_properties(this);
++        native_legacy_vsync_observed(5,hz);
++    }
+     void registerService(IOOptionBits options=0) override {
+         unsigned enabled=0;PE_parse_boot_argn("offline-legacy-register",&enabled,sizeof(enabled));
+         if(enabled!=1)native_legacy_backend_guard(84,this,__builtin_return_address(0));
+         // Nothing in the family publishes IOMFBDisplayRefresh (its platform subclass does), and without it the render server keeps its own
+-        // 1/60 s heartbeat (int-210: refresh=0). Publish it before any client can find the display, only when vsync asks for more.
+-        unsigned hz=native_legacy_refresh_hz();
+-        if(primary && hz>60 && hz<=240)native_legacy_set_refresh_properties(this);
++        // 1/60 s heartbeat (int-210: refresh=0). Publish it before any client can find the display.
++        unsigned hz=activeRefreshHz();
++        if(primary && hz>=30 && hz<=240)native_legacy_set_refresh_properties(this);
+         IOService::registerService(options);native_legacy_registration_observed(this);
+     }
+     bool isMainDisplay() override {return primary;}
+@@ -2030,18 +2053,16 @@ public:
+ #endif
+     // The render server paces its display timer by the minimum refresh interval in IOMFBDisplayRefresh (int-209: no vsync client ever
+     // registered, frames came every 16.7 ms), and the generic slot 301 fixes it at 1/60 s. With vsync=<Hz> it reports the panel's
+-    // own rate instead; the maximum interval and the step keep the original values. Words in 32.32 seconds, then their mach times.
+-    // The original maximum interval is 1/24 s (int-240), which offers the render server a 24 to vsync Hz range. The panel has no
+-    // variable refresh, so vsync-fixed=1 reports the maximum interval equal to the minimum: one fixed rate.
++    // active rate instead (60 Hz or 120 Hz, live-switchable via setDigitalOutMode). Words in 32.32 seconds, then their mach times.
+     bool getRefreshAttributes(uint64_t *words,bool fixed) override {
+         if(!IOMobileFramebufferLegacy::getRefreshAttributes(words,fixed) || !words)return false;
+-        unsigned hz=native_legacy_refresh_hz();
+-        if(hz<=60 || hz>240)return true;
++        unsigned hz=activeRefreshHz();
++        if(hz<30 || hz>240)return true;
+         unsigned locked=0;PE_parse_boot_argn("vsync-fixed",&locked,sizeof(locked));
+         const uint64_t interval=(1ull<<32)/hz;
+         uint64_t machTime=0;nanoseconds_to_absolutetime(interval*1000000000ull>>32,&machTime);
+         words[0]=interval;words[1]=machTime;
+-        if(fixed || locked==1){words[2]=interval;words[3]=machTime;}
++        if(fixed || locked==1){words[2]=interval;words[3]=machTime;words[4]=0;words[5]=0;}
+         native_legacy_vsync_observed(5,hz);
+         return true;
+     }
+@@ -2730,28 +2751,43 @@ public:
+     // physical size comes only from the provider's dot pitch; without one it is left out, as no panel size is known here.
+     bool publishDisplayAttributes(uint32_t width,uint32_t height) {
+         unsigned hz=60;PE_parse_boot_argn("vsync",&hz,sizeof(hz));if(!hz || hz>240)hz=60;
+-        uint8_t timingData[80]={};
++        __atomic_store_n(&native_legacy_active_hz,hz,__ATOMIC_RELEASE);
++        const bool dual=(hz>=120);
+         uint32_t hTotal=width+160,vTotal=height+23;
+-        auto word=[&](unsigned offset,uint32_t value){memcpy(timingData+offset,&value,4);};
+-        word(4,hTotal);word(8,width);word(12,32);word(16,80);word(20,48);word(28,1);
+-        word(36,vTotal);word(40,height);word(44,6);word(48,14);word(52,3);word(56,hz<<16);
+-        word(68,(uint32_t)((uint64_t)hTotal*vTotal*hz));
+-        OSObject *timing=native_legacy_ioav_timing(timingData,2,4);
++        auto makeTiming=[&](uint32_t modeHz,uint64_t id,uint32_t score,OSArray *tColors)->OSObject * {
++            uint8_t timingData[80]={};
++            auto word=[&](unsigned offset,uint32_t value){memcpy(timingData+offset,&value,4);};
++            word(4,hTotal);word(8,width);word(12,32);word(16,80);word(20,48);word(28,1);
++            word(36,vTotal);word(40,height);word(44,6);word(48,14);word(52,3);word(56,modeHz<<16);
++            word(68,(uint32_t)((uint64_t)hTotal*vTotal*modeHz));
++            OSObject *t=native_legacy_ioav_timing(timingData,2,4);
++            if(!t)return nullptr;
++            auto base=reinterpret_cast<uint8_t *>(t);
++            memcpy(base+kIOAVElementID,&id,8);memcpy(base+kIOAVElementScore,&score,4);
++            native_legacy_ioav_timing_colors(t,tColors);
++            return t;
++        };
+         OSObject *color=native_legacy_ioav_color(2,8,0,0,0,16,false,nullptr,nullptr,nullptr,nullptr);
+         OSDictionary *attributes=OSDictionary::withCapacity(16),*product=OSDictionary::withCapacity(8),*chromaticity=OSDictionary::withCapacity(3);
+         OSDictionary *white=point(20493,21561),*transport=OSDictionary::withCapacity(2),*source=OSDictionary::withCapacity(5),*scaling=OSDictionary::withCapacity(2);
+-        OSArray *colors=OSArray::withCapacity(1),*timings=OSArray::withCapacity(1),*timingColors=OSArray::withCapacity(1);
++        OSArray *colors=OSArray::withCapacity(1),*timings=OSArray::withCapacity(dual?2:1),*timingColors=OSArray::withCapacity(1);
++        OSObject *timing=nullptr,*timing60=nullptr;
+         bool done=false;
+         do {
+-            if(!timing || !color || !attributes || !product || !chromaticity || !white || !transport || !source || !scaling ||
++            if(!color || !attributes || !product || !chromaticity || !white || !transport || !source || !scaling ||
+                !colors || !timings || !timingColors)break;
+-            auto ident=[](OSObject *element,uint64_t id){
+-                auto base=reinterpret_cast<uint8_t *>(element);uint32_t score=(uint32_t)id;
+-                memcpy(base+kIOAVElementID,&id,8);memcpy(base+kIOAVElementScore,&score,4);
+-            };
+-            ident(color,kDisplayColorID);ident(timing,kDisplayTimingID);
+-            if(!colors->setObject(color) || !timingColors->setObject(color) || !timings->setObject(timing))break;
+-            native_legacy_ioav_timing_colors(timing,timingColors);
++            {
++                auto base=reinterpret_cast<uint8_t *>(color);
++                const uint64_t cid=kDisplayColorID;const uint32_t cscore=(uint32_t)cid;
++                memcpy(base+kIOAVElementID,&cid,8);memcpy(base+kIOAVElementScore,&cscore,4);
++            }
++            if(!colors->setObject(color) || !timingColors->setObject(color))break;
++            timing=makeTiming(hz,kDisplayTimingID,dual?2000u:1000u,timingColors);
++            if(!timing || !timings->setObject(timing))break;
++            if(dual) {
++                timing60=makeTiming(60u,kDisplayTimingID60,1000u,timingColors);
++                if(!timing60 || !timings->setObject(timing60))break;
++            }
+             if(!putString(product,"ManufacturerID","UNX") || !putNumber(product,"ProductID",0) || !putNumber(product,"SerialNumber",0) ||
+                !putString(product,"ProductName","UniXNU Display"))break;
+             if(!putPoint(chromaticity,"Red",41943,21627) || !putPoint(chromaticity,"Green",19661,39322) ||
+@@ -2778,7 +2814,7 @@ public:
+         } while(false);
+         OSSafeReleaseNULL(attributes);OSSafeReleaseNULL(product);OSSafeReleaseNULL(chromaticity);OSSafeReleaseNULL(white);
+         OSSafeReleaseNULL(transport);OSSafeReleaseNULL(source);OSSafeReleaseNULL(scaling);OSSafeReleaseNULL(colors);
+-        OSSafeReleaseNULL(timings);OSSafeReleaseNULL(timingColors);OSSafeReleaseNULL(color);OSSafeReleaseNULL(timing);
++        OSSafeReleaseNULL(timings);OSSafeReleaseNULL(timingColors);OSSafeReleaseNULL(color);OSSafeReleaseNULL(timing);OSSafeReleaseNULL(timing60);
+         return done;
+     }
+     // The display's container identifier, as macOS ties a touch screen to its display: WindowServer (WSHIDDisplayEventListener) takes
+@@ -2893,9 +2929,21 @@ public:
+     // disable Metal GPU cloning and require an AppleM2Scaler device, freezing the built-in screen when mirroring.
+     uint32_t colorRemapMode=0;
+     IOReturn setDigitalOutMode(uint32_t colorID,uint32_t timingID) override {
+-        if(colorID!=kDisplayColorID || timingID!=kDisplayTimingID)return kIOReturnBadArgument;
++        unsigned bootHz=60;PE_parse_boot_argn("vsync",&bootHz,sizeof(bootHz));if(!bootHz || bootHz>240)bootHz=60;
++        const bool dual=(bootHz>=120);
++        if(colorID!=kDisplayColorID || (timingID!=kDisplayTimingID && (!dual || timingID!=kDisplayTimingID60)))return kIOReturnBadArgument;
++        const unsigned wantHz=(dual && timingID==kDisplayTimingID60)?60u:bootHz;
+         uint32_t width=0,height=0;getDisplayDimensions(&width,&height);
+         setProperty("DisplayWidth",width,32);setProperty("DisplayHeight",height,32);setProperty("DPTimingModeId",timingID,32);
++        if(IOWorkLoop *loop=getWorkLoop()) {
++            loop->runAction([](OSObject *owner,void *a0,void *,void *,void *)->IOReturn {
++                static_cast<NativeLegacyDisplay *>(owner)->applyRefreshRate_gated(static_cast<unsigned>(reinterpret_cast<uintptr_t>(a0)));
++                return kIOReturnSuccess;
++            },this,reinterpret_cast<void *>(static_cast<uintptr_t>(wantHz)));
++        } else {
++            applyRefreshRate_gated(wantHz);
++        }
++        IOLog("NativeLegacyDisplay: digital out mode timingID=%u -> %u Hz\n",timingID,wantHz);
+         return kIOReturnSuccess;
+     }
+     IOReturn setDisplayDevice(uint32_t) override {return kIOReturnSuccess;}

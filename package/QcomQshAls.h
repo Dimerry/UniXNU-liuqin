@@ -393,10 +393,11 @@ static inline void sheng_als_ctrl_manual(ShengAlsController *c, int32_t nits_16_
     c->override_until_ms = now_ms + SHENG_ALS_OVERRIDE_PAUSE_MS;
 }
 
-/* Feed one ambient light sample in millilux.
- * Returns 1 and writes *out_nits_16_16 when backlight should update; returns 0 to hold. */
-static inline int sheng_als_ctrl_sample(ShengAlsController *c, uint32_t mlux, uint64_t now_ms,
-                                        int32_t *out_nits_16_16)
+/* Feed one ambient light sample in millilux (designed for both event-driven and 4 Hz periodic ticks).
+ * Returns 1 and writes *out_nits_16_16 / *out_target_mnits when backlight should update; caller should
+ * invoke sheng_als_ctrl_commit() once the backlight accepts the update so paused/ignored updates retry cleanly. */
+static inline int sheng_als_ctrl_step(ShengAlsController *c, uint32_t mlux, uint64_t now_ms,
+                                      int32_t *out_nits_16_16, uint32_t *out_target_mnits)
 {
     if (!c || !out_nits_16_16) return 0;
     const uint32_t raw_mnits = sheng_als_curve_mnits(mlux);
@@ -404,11 +405,11 @@ static inline int sheng_als_ctrl_sample(ShengAlsController *c, uint32_t mlux, ui
         c->initialized = 1;
         c->smoothed_mnits = raw_mnits;
     } else if (raw_mnits > c->smoothed_mnits) {
-        /* Faster brightening: alpha = 1/4 */
+        /* Responsive brightening: alpha = 1/4 (~1 s at 4 Hz tick) */
         c->smoothed_mnits += (raw_mnits - c->smoothed_mnits + 3u) / 4u;
     } else if (raw_mnits < c->smoothed_mnits) {
-        /* Gentle dimming: alpha = 1/16 */
-        c->smoothed_mnits -= (c->smoothed_mnits - raw_mnits + 15u) / 16u;
+        /* Smooth dimming without stalling on on-change ALS: alpha = 1/8 (~2 s at 4 Hz tick) */
+        c->smoothed_mnits -= (c->smoothed_mnits - raw_mnits + 7u) / 8u;
     }
 
     if (!c->display_active) return 0;
@@ -420,17 +421,32 @@ static inline int sheng_als_ctrl_sample(ShengAlsController *c, uint32_t mlux, ui
         emit = 1;
     } else if (target > c->last_target_mnits) {
         const uint32_t diff = target - c->last_target_mnits;
-        const uint32_t thresh = (c->last_target_mnits * 15u) / 100u;
-        emit = (diff >= (thresh > 5000u ? thresh : 5000u));
+        const uint32_t thresh = (c->last_target_mnits * 8u) / 100u;
+        emit = (diff >= (thresh > 3000u ? thresh : 3000u));
     } else if (target < c->last_target_mnits) {
         const uint32_t diff = c->last_target_mnits - target;
-        const uint32_t thresh = (c->last_target_mnits * 20u) / 100u;
-        emit = (diff >= (thresh > 5000u ? thresh : 5000u));
+        const uint32_t thresh = (c->last_target_mnits * 10u) / 100u;
+        emit = (diff >= (thresh > 3000u ? thresh : 3000u));
     }
     if (!emit) return 0;
 
-    c->last_target_mnits = target;
+    if (out_target_mnits) *out_target_mnits = target;
     *out_nits_16_16 = (int32_t)(((uint64_t)target << 16) / 1000u);
+    return 1;
+}
+
+static inline void sheng_als_ctrl_commit(ShengAlsController *c, uint32_t target_mnits)
+{
+    if (c) c->last_target_mnits = target_mnits;
+}
+
+/* Backwards-compatible single-call helper that commits immediately. */
+static inline int sheng_als_ctrl_sample(ShengAlsController *c, uint32_t mlux, uint64_t now_ms,
+                                        int32_t *out_nits_16_16)
+{
+    uint32_t target = 0u;
+    if (!sheng_als_ctrl_step(c, mlux, now_ms, out_nits_16_16, &target)) return 0;
+    sheng_als_ctrl_commit(c, target);
     return 1;
 }
 

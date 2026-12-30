@@ -116,7 +116,10 @@ volatile uint64_t gWakeAt;
 IOTimerEventSource *volatile gWakeTimer;
 IOTimerEventSource *volatile gReqTimer;
 volatile uint64_t gManualBacklightNs;
+volatile uint32_t gDisplayOff;
 extern "C" volatile int32_t native_als_auto = 1;
+// [0] ALS updates applied, [1] last ALS goal level, [2] skipped (manual pause), [3] skipped (off/lid)
+extern "C" volatile uint32_t native_backlight_als_stats[4] = {};
 static inline uint64_t backlightNowNs(void) {
     uint64_t ns = 0;
     absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
@@ -349,6 +352,7 @@ class ShengBacklight : public IOService {
             if (early) __atomic_store_n(&gSystemAsleep, 1u, __ATOMIC_RELEASE);
             self->asked = goal;
             self->beginFade(goal, (uint32_t)request & 0xffff);
+            if (self->published) self->publish(goal);
             if (relit || early) {
                 IOLog("liuqin backlight: %s, panel waits for the display\n", early ? "light before the lock screen" : "the sleep was taken back");
                 waitForDisplay();
@@ -463,6 +467,7 @@ class ShengBacklight : public IOService {
     }
 #endif
     void setLevel(uint32_t value) {
+        __atomic_store_n(&gDisplayOff, value == 0 ? 1u : 0u, __ATOMIC_RELEASE);
         if (value > 0) {
             lastLitLevel = value;
             darkWatch = false;
@@ -773,7 +778,14 @@ public:
         // Handed to the work loop without waiting for it (a runAction here blocks backboardd's brightness thread on the work loop's
         // gate; int-277 got 53 requests in the first 41 s and none after): a newer request replaces one not yet taken. The request timer, not
         // the interrupt source, carries it: int-278 signalled the interrupt source for 345 requests and wrote none.
-        __atomic_store_n(&gManualBacklightNs, backlightNowNs(), __ATOMIC_RELEASE);
+        // Only pause auto-brightness on genuine manual brightness adjustments, not no-op refreshes,
+        // ±8 DBV nits-quantization round-trips, or display-off (goal == 0) writes from corebrightnessd.
+        __atomic_store_n(&gDisplayOff, goal == 0 ? 1u : 0u, __ATOMIC_RELEASE);
+        const uint32_t diffA = goal > asked ? goal - asked : asked - goal;
+        const uint32_t diffL = goal > level ? goal - level : level - goal;
+        if (goal > 0 && diffA > 8 && diffL > 8) {
+            __atomic_store_n(&gManualBacklightNs, backlightNowNs(), __ATOMIC_RELEASE);
+        }
         __atomic_store_n(&gRequest, 1ull << 63 | (uint64_t)goal << 16 | milliseconds, __ATOMIC_RELEASE);
         request->setTimeoutUS(1);
         publish(goal);
@@ -799,18 +811,34 @@ OSDefineMetaClassAndStructors(ShengBacklight, IOService)
 
 // The keyboard cover's lid (KeyboardProbe.cpp publishLid, macOS): closed, the panel goes dark; open, it shows the level asked for again.
 // Called from the keyboard thread; the work loop applies it (a timer carries it, as setProperties does a brightness), so this never waits.
-extern "C" void sheng_backlight_set_als_nits(int32_t nits_16_16) {
-    if (!__atomic_load_n(&native_als_auto, __ATOMIC_ACQUIRE)) return;
-    if (__atomic_load_n(&gLidClosed, __ATOMIC_ACQUIRE)) return;
+extern "C" void sheng_backlight_als_reset_manual(void) {
+    __atomic_store_n(&gManualBacklightNs, 0ull, __ATOMIC_RELEASE);
+}
+
+// Returns 1 when an ALS brightness request was accepted and armed on the backlight work loop, 0 when skipped.
+extern "C" int sheng_backlight_set_als_nits(int32_t nits_16_16) {
+    if (!__atomic_load_n(&native_als_auto, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&gLidClosed, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&gSystemAsleep, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&gDisplayOff, __ATOMIC_ACQUIRE)) {
+        native_backlight_als_stats[3] = native_backlight_als_stats[3] + 1u;
+        return 0;
+    }
     const uint64_t now = backlightNowNs();
     const uint64_t manual = __atomic_load_n(&gManualBacklightNs, __ATOMIC_ACQUIRE);
-    if (manual && now > manual && (now - manual) < 30000000000ull) return;
+    if (manual && now > manual && (now - manual) < 30000000000ull) {
+        native_backlight_als_stats[2] = native_backlight_als_stats[2] + 1u;
+        return 0;
+    }
     IOTimerEventSource *timer = gReqTimer;
-    if (!timer) return;
+    if (!timer) return 0;
     const uint32_t goal = ShengBacklight::levelForNits(nits_16_16);
-    if (goal < 1) return;
+    if (goal < 1) return 0;
     __atomic_store_n(&gRequest, 1ull << 63 | (uint64_t)goal << 16 | 400ull, __ATOMIC_RELEASE);
-    timer->setTimeoutUS(1);
+    timer->setTimeoutMS(1);
+    native_backlight_als_stats[0] = native_backlight_als_stats[0] + 1u;
+    native_backlight_als_stats[1] = goal;
+    return 1;
 }
 
 extern "C" void sheng_backlight_lid(bool closed) {

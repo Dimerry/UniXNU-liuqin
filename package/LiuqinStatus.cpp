@@ -43,6 +43,7 @@ extern volatile uint32_t native_heat_limit_pm[4];
 void sheng_thermal_sample(void);
 // PongAdrenoPlatform.cpp: [4] the GPU's level in MHz; [5] its mean over two seconds, [6] the highest level
 extern volatile uint32_t native_liuqin_gpu_stats[8], native_gpu_dcvs[15];
+extern volatile uint32_t native_legacy_active_hz __attribute__((weak_import));
 void sheng_battery_watch(void);   // ShengBattery.cpp: someone looks at the power figures
 int boot_reset_next(int where, char *text, unsigned cap);   // BootReset.c
 void liuqin_status_static_init(void) __asm__("__GLOBAL__sub_I_LiuqinStatus.cpp");
@@ -89,6 +90,10 @@ class LiuqinStatus : public IOService {
         const uint32_t gpu = native_gpu_dcvs[5] ? native_gpu_dcvs[5] : native_liuqin_gpu_stats[4];
         if (gpu) number("gpu-mhz", gpu);
         if (native_gpu_dcvs[6]) number("gpu-max-mhz", native_gpu_dcvs[6]);
+        if (&native_legacy_active_hz) {
+            const uint32_t activeHz = __atomic_load_n(&native_legacy_active_hz, __ATOMIC_ACQUIRE);
+            if (activeHz >= 30 && activeHz <= 240) number("refresh-hz", activeHz);
+        }
         IOLockUnlock(lock);
         sheng_battery_watch();
     }

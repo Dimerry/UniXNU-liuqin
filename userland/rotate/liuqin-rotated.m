@@ -7,6 +7,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <math.h>
 #include <notify.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -68,6 +69,109 @@ static int currentDisplayDeg(CGDirectDisplayID d) {
     if (!d) return -1;
     int deg = ((int)(CGDisplayRotation(d) + 0.5) % 360 + 360) % 360;
     return validDeg(deg) ? deg : -1;
+}
+
+static bool isRefreshRate(CGDisplayModeRef mode, double hz) {
+    if (!mode) return false;
+    const double d = CGDisplayModeGetRefreshRate(mode) - hz;
+    return d > -1.0 && d < 1.0;
+}
+
+static double currentDisplayHz(CGDirectDisplayID d) {
+    if (!d) return 0.0;
+    CGDisplayModeRef m = CGDisplayCopyDisplayMode(d);
+    double hz = m ? CGDisplayModeGetRefreshRate(m) : 0.0;
+    if (m) CGDisplayModeRelease(m);
+    if (hz <= 0.0) hz = (double)readSysctlInt("kern.liuqin_refresh_hz", 0);
+    return hz;
+}
+
+// Switch the built-in display to `wantHz` (e.g. 60 or 120) while keeping the exact current
+// logical/pixel resolution, matching System Settings -> Displays -> Refresh Rate.
+static bool setDisplayRefreshRate(CGDirectDisplayID d, double wantHz) {
+    if (!d || wantHz < 30.0 || wantHz > 240.0) return false;
+    CGDisplayModeRef now = CGDisplayCopyDisplayMode(d);
+    if (!now) return false;
+    if (isRefreshRate(now, wantHz)) {
+        CGDisplayModeRelease(now);
+        return true;
+    }
+    const size_t w = CGDisplayModeGetWidth(now);
+    const size_t h = CGDisplayModeGetHeight(now);
+    const size_t pw = CGDisplayModeGetPixelWidth(now);
+    const size_t ph = CGDisplayModeGetPixelHeight(now);
+    CGDisplayModeRelease(now);
+
+    const void *key = kCGDisplayShowDuplicateLowResolutionModes;
+    const void *yes = kCFBooleanTrue;
+    CFDictionaryRef opts = CFDictionaryCreate(NULL, &key, &yes, 1,
+                                              &kCFTypeDictionaryKeyCallBacks,
+                                              &kCFTypeDictionaryValueCallBacks);
+    CFArrayRef modes = CGDisplayCopyAllDisplayModes(d, opts);
+    if (opts) CFRelease(opts);
+    if (!modes) return false;
+
+    bool done = false;
+    const CFIndex count = CFArrayGetCount(modes);
+    for (CFIndex i = 0; i < count && !done; ++i) {
+        CGDisplayModeRef m = (CGDisplayModeRef)CFArrayGetValueAtIndex(modes, i);
+        if (!isRefreshRate(m, wantHz) ||
+            CGDisplayModeGetWidth(m) != w || CGDisplayModeGetHeight(m) != h ||
+            CGDisplayModeGetPixelWidth(m) != pw || CGDisplayModeGetPixelHeight(m) != ph) {
+            continue;
+        }
+        CGDisplayConfigRef cfg = NULL;
+        if (CGBeginDisplayConfiguration(&cfg) != kCGErrorSuccess) continue;
+        if (CGConfigureDisplayWithDisplayMode(cfg, d, m, NULL) != kCGErrorSuccess) {
+            CGCancelDisplayConfiguration(cfg);
+            continue;
+        }
+        done = (CGCompleteDisplayConfiguration(cfg, kCGConfigurePermanently) == kCGErrorSuccess);
+    }
+    CFRelease(modes);
+    return done;
+}
+
+static void formatAvailableRates(CGDirectDisplayID d, char *out, size_t cap) {
+    out[0] = '\0';
+    if (!d || cap < 4) return;
+    CGDisplayModeRef now = CGDisplayCopyDisplayMode(d);
+    if (!now) return;
+    const size_t w = CGDisplayModeGetWidth(now), h = CGDisplayModeGetHeight(now);
+    const size_t pw = CGDisplayModeGetPixelWidth(now), ph = CGDisplayModeGetPixelHeight(now);
+    CGDisplayModeRelease(now);
+
+    const void *key = kCGDisplayShowDuplicateLowResolutionModes;
+    const void *yes = kCFBooleanTrue;
+    CFDictionaryRef opts = CFDictionaryCreate(NULL, &key, &yes, 1,
+                                              &kCFTypeDictionaryKeyCallBacks,
+                                              &kCFTypeDictionaryValueCallBacks);
+    CFArrayRef modes = CGDisplayCopyAllDisplayModes(d, opts);
+    if (opts) CFRelease(opts);
+    if (!modes) return;
+
+    int seen[16];
+    int nSeen = 0;
+    const CFIndex count = CFArrayGetCount(modes);
+    for (CFIndex i = 0; i < count && nSeen < 16; ++i) {
+        CGDisplayModeRef m = (CGDisplayModeRef)CFArrayGetValueAtIndex(modes, i);
+        if (CGDisplayModeGetWidth(m) != w || CGDisplayModeGetHeight(m) != h ||
+            CGDisplayModeGetPixelWidth(m) != pw || CGDisplayModeGetPixelHeight(m) != ph) {
+            continue;
+        }
+        int hz = (int)(CGDisplayModeGetRefreshRate(m) + 0.5);
+        if (hz <= 0) continue;
+        bool dup = false;
+        for (int j = 0; j < nSeen; ++j) if (seen[j] == hz) { dup = true; break; }
+        if (!dup) seen[nSeen++] = hz;
+    }
+    CFRelease(modes);
+
+    size_t pos = 0;
+    for (int i = 0; i < nSeen && pos + 8 < cap; ++i) {
+        int n = snprintf(out + pos, cap - pos, "%s%d", i ? "," : "", seen[i]);
+        if (n > 0) pos += (size_t)n;
+    }
 }
 
 // MonitorPanel.framework runtime bridge (same method verified in yzddmr6/onepluspad-2pro-macos)
@@ -141,12 +245,57 @@ static bool isAutoBrightnessEnabled(void) {
     return ![NSUserDefaults.standardUserDefaults boolForKey:@"AutoBrightnessOff"];
 }
 
+static bool isRefresh60Preferred(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:@"Refresh60Hz"];
+}
+
 static void syncAutoBrightness(int *lastApplied) {
     int want = isAutoBrightnessEnabled() ? 1 : 0;
     if (*lastApplied == want) return;
     if (writeSysctlInt("kern.liuqin_als_auto", want)) {
         *lastApplied = want;
         note("auto-brightness -> %d", want);
+    }
+}
+
+// Bidirectional sync between MiPadTools's `Refresh60Hz` toggle and System Settings -> Displays -> Refresh Rate.
+// - On MiPadTools notify / startup / wake: apply the preference (60 Hz or 120 Hz).
+// - While awake with no pref change: if the user switched rates directly in System Settings,
+//   mirror that choice back into `Refresh60Hz` instead of fighting it.
+static void syncRefreshRate(CGDirectDisplayID d, bool fromNotify, bool justWoke,
+                            int *lastPref60, int *lastObservedHz) {
+    if (!d || CGDisplayIsAsleep(d)) return;
+    const int pref60 = isRefresh60Preferred() ? 1 : 0;
+    const int curHz = (int)(currentDisplayHz(d) + 0.5);
+    if (curHz <= 0) return;
+
+    const int wantHz = pref60 ? 60 : 120;
+    if (*lastPref60 == -1 || fromNotify || pref60 != *lastPref60 || justWoke) {
+        *lastPref60 = pref60;
+        if (abs(curHz - wantHz) >= 5) {
+            if (setDisplayRefreshRate(d, (double)wantHz)) {
+                const int nowHz = (int)(currentDisplayHz(d) + 0.5);
+                *lastObservedHz = nowHz > 0 ? nowHz : wantHz;
+                note("refresh rate -> %d Hz (pref60=%d, actual=%d Hz)", wantHz, pref60, *lastObservedHz);
+            } else {
+                *lastObservedHz = curHz;
+                note("refresh rate switch to %d Hz failed (still %d Hz)", wantHz, curHz);
+            }
+        } else {
+            *lastObservedHz = curHz;
+        }
+        return;
+    }
+
+    if (*lastObservedHz > 0 && abs(curHz - *lastObservedHz) >= 5) {
+        const int newPref60 = (curHz < 90) ? 1 : 0;
+        *lastObservedHz = curHz;
+        if (newPref60 != pref60) {
+            [NSUserDefaults.standardUserDefaults setBool:(newPref60 != 0) forKey:@"Refresh60Hz"];
+            [NSUserDefaults.standardUserDefaults synchronize];
+            *lastPref60 = newPref60;
+            note("refresh rate changed externally to %d Hz (synced Refresh60Hz=%d)", curHz, newPref60);
+        }
     }
 }
 
@@ -174,9 +323,31 @@ int main(int argc, char **argv) {
                 int touchRot = readSysctlInt("kern.liuqin_touch_rot", -1);
                 int kbd = readSysctlInt("kern.liuqin_kbd_attached", 0);
                 int alsAuto = readSysctlInt("kern.liuqin_als_auto", -1);
-                printf("display=%#x disp_deg=%d slpi_deg=%d slpi_seq=%d touch_rot=%d kbd=%d mp_ready=%d locked=%d als_auto=%d\n",
-                       d, dispDeg, slpiDeg, slpiSeq, touchRot, kbd, gMp.ready ? 1 : 0, isLocked() ? 1 : 0, alsAuto);
+                int kernHz = readSysctlInt("kern.liuqin_refresh_hz", 0);
+                double dispHz = currentDisplayHz(d);
+                char avail[64];
+                formatAvailableRates(d, avail, sizeof avail);
+                printf("display=%#x disp_deg=%d slpi_deg=%d slpi_seq=%d touch_rot=%d kbd=%d mp_ready=%d locked=%d als_auto=%d hz=%.0f kern_hz=%d pref60=%d avail=[%s]\n",
+                       d, dispDeg, slpiDeg, slpiSeq, touchRot, kbd, gMp.ready ? 1 : 0,
+                       isLocked() ? 1 : 0, alsAuto, dispHz, kernHz, isRefresh60Preferred() ? 1 : 0, avail);
                 return 0;
+            } else if (!strcmp(argv[i], "--hz") && i + 1 < argc) {
+                gStderr = true;
+                int hz = atoi(argv[++i]);
+                if (hz != 60 && hz != 120) {
+                    fprintf(stderr, "invalid hz: %d (expected 60 or 120)\n", hz);
+                    return 2;
+                }
+                CGDirectDisplayID d = builtinDisplay();
+                bool ok = setDisplayRefreshRate(d, (double)hz);
+                if (ok) {
+                    [NSUserDefaults.standardUserDefaults setBool:(hz == 60) forKey:@"Refresh60Hz"];
+                    [NSUserDefaults.standardUserDefaults synchronize];
+                    notify_post("org.liuqin.rotated.changed");
+                }
+                printf("set hz=%d ok=%d now=%.0f kern_hz=%d\n",
+                       hz, ok ? 1 : 0, currentDisplayHz(d), readSysctlInt("kern.liuqin_refresh_hz", 0));
+                return ok ? 0 : 1;
             } else if (!strcmp(argv[i], "--set") && i + 1 < argc) {
                 gStderr = true;
                 int deg = atoi(argv[++i]);
@@ -202,12 +373,16 @@ int main(int argc, char **argv) {
         __block uint64_t pendingSince = 0;
         __block uint64_t lastApply = 0;
         __block int lastAlsAuto = -1;
+        __block int lastPref60 = -1;
+        __block int lastObservedHz = 0;
+        __block bool wasAsleep = false;
 
         int notifyTok = NOTIFY_TOKEN_INVALID;
         notify_register_dispatch("org.liuqin.rotated.changed", &notifyTok, dispatch_get_main_queue(), ^(int tok) {
             (void)tok;
             [NSUserDefaults.standardUserDefaults synchronize];
             syncAutoBrightness(&lastAlsAuto);
+            syncRefreshRate(builtinDisplay(), true, false, &lastPref60, &lastObservedHz);
         });
 
         dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
@@ -218,7 +393,13 @@ int main(int argc, char **argv) {
             syncAutoBrightness(&lastAlsAuto);
 
             CGDirectDisplayID d = builtinDisplay();
-            if (!d || CGDisplayIsAsleep(d)) return;
+            if (!d || CGDisplayIsAsleep(d)) {
+                wasAsleep = true;
+                return;
+            }
+            const bool justWoke = wasAsleep;
+            wasAsleep = false;
+            syncRefreshRate(d, false, justWoke, &lastPref60, &lastObservedHz);
 
             int shown = currentDisplayDeg(d);
             if (validDeg(shown) && shown != readSysctlInt("kern.liuqin_touch_rot", -1)) {

@@ -115,28 +115,51 @@ static const char d_camera_diag[] BDE_DC = "SM8475 dual-camera and Virtual UVC s
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_camera_diag, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_camera_diag, "A",
             d_camera_diag);
 
+extern volatile uint32_t native_rear_cam_flip __attribute__((weak_import));
+static int liuqin_rear_cam_flip_rw SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&native_rear_cam_flip) return ENOENT;
+  int v = (int)__atomic_load_n(&native_rear_cam_flip, __ATOMIC_ACQUIRE);
+  const int rc = sysctl_handle_int(oidp, &v, 0, req);
+  if (rc || !req->newptr) return rc;
+  if (v < 0 || v > 3) return EINVAL;
+  __atomic_store_n(&native_rear_cam_flip, (uint32_t)v, __ATOMIC_RELEASE);
+  return 0;
+}
+static const char d_rear_cam_flip[] BDE_DC = "Rear camera software flip mask (0=off, 1=H, 2=V, 3=180deg)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_rear_cam_flip, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
+            NULL, 0, liuqin_rear_cam_flip_rw, "I", d_rear_cam_flip);
+
 extern volatile int32_t native_slpi_stats[16] __attribute__((weak_import));
 extern char native_slpi_text[96] __attribute__((weak_import));
 extern char native_slpi_miss[96] __attribute__((weak_import));
 extern volatile int32_t native_slpi_orient __attribute__((weak_import));
 extern volatile uint32_t native_slpi_orient_seq __attribute__((weak_import));
 extern volatile int32_t native_als_auto __attribute__((weak_import));
+extern volatile uint32_t native_backlight_als_stats[4] __attribute__((weak_import));
+extern volatile int32_t native_backlight_stats[16] __attribute__((weak_import));
 extern volatile uint32_t native_touch_rot __attribute__((weak_import));
 extern volatile uint32_t native_keyboard_attached __attribute__((weak_import));
 
 static int liuqin_slpi_diag SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
   if (!&native_slpi_stats) return ENOENT;
-  char buf[384];
+  char buf[448];
   const int orient = &native_slpi_orient ? __atomic_load_n(&native_slpi_orient, __ATOMIC_ACQUIRE) : -1;
   const uint32_t seq = &native_slpi_orient_seq ? __atomic_load_n(&native_slpi_orient_seq, __ATOMIC_ACQUIRE) : 0;
   const int als_auto = &native_als_auto ? __atomic_load_n(&native_als_auto, __ATOMIC_ACQUIRE) : 0;
+  const uint32_t ab0 = &native_backlight_als_stats ? native_backlight_als_stats[0] : 0u;
+  const uint32_t ab1 = &native_backlight_als_stats ? native_backlight_als_stats[1] : 0u;
+  const uint32_t ab2 = &native_backlight_als_stats ? native_backlight_als_stats[2] : 0u;
+  const uint32_t ab3 = &native_backlight_als_stats ? native_backlight_als_stats[3] : 0u;
+  const int bl_lvl = &native_backlight_stats ? native_backlight_stats[2] : -1;
   const int n = snprintf(buf, sizeof buf,
-      "stage=%d err=%d smp2p=%#x frpc=%d seed=%d miss=%d mask=%#x accel_n=%d accel=(%d,%d,%d) als_mlux=%d als_n=%d orient=%d seq=%u als_auto=%d note=%s miss_path=%s\n",
+      "stage=%d err=%d smp2p=%#x frpc=%d seed=%d miss=%d mask=%#x accel_n=%d accel=(%d,%d,%d) als_mlux=%d als_n=%d orient=%d seq=%u als_auto=%d als_bl=%u/%u/%u/%u bl_lvl=%d note=%s miss_path=%s\n",
       native_slpi_stats[0], native_slpi_stats[1], native_slpi_stats[2], native_slpi_stats[3],
       native_slpi_stats[4], native_slpi_stats[5], native_slpi_stats[6], native_slpi_stats[7],
       native_slpi_stats[8], native_slpi_stats[9], native_slpi_stats[10],
       native_slpi_stats[11], native_slpi_stats[12], orient, seq, als_auto,
+      ab0, ab1, ab2, ab3, bl_lvl,
       &native_slpi_text ? native_slpi_text : "",
       (&native_slpi_miss && native_slpi_miss[0]) ? native_slpi_miss : "-");
   return SYSCTL_OUT(req, buf, n > 0 ? (size_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1) : 0);
@@ -204,6 +227,9 @@ extern volatile int native_pen_x __attribute__((weak_import));
 extern volatile int native_pen_y __attribute__((weak_import));
 extern volatile int native_pen_tilt_x __attribute__((weak_import));
 extern volatile int native_pen_tilt_y __attribute__((weak_import));
+extern volatile uint32_t native_pen_pmax __attribute__((weak_import));
+extern volatile uint32_t native_pen_drag_ms __attribute__((weak_import));
+extern volatile uint32_t native_pen_coalesced __attribute__((weak_import));
 
 struct liuqin_pen_sample_wire {
   uint64_t time;
@@ -253,12 +279,15 @@ void liuqin_pen_ring_push(uint64_t time, int32_t x, int32_t y, uint16_t pressure
 static int liuqin_pen_diag_get SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
   if (!&native_pen_diag) return ENOENT;
-  char buf[384];
+  char buf[448];
   const volatile uint32_t *d = native_pen_diag;
   const int n = snprintf(buf, sizeof buf,
-      "en=%u ack=%u hover=%u tip=%u leave=%u id=%u unk=%u peak_p=%u hid=%u rng=%u tch=%u xy=%d,%d p=%u tilt=%d,%d btn=%u raw=%08x/%08x/%08x/%04x\n",
+      "en=%u ack=%u hover=%u tip=%u leave=%u id=%u unk=%u peak_p=%u hid=%u pmax=%u drag_ms=%u coal=%u rng=%u tch=%u xy=%d,%d p=%u tilt=%d,%d btn=%u raw=%08x/%08x/%08x/%04x\n",
       d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7],
       &native_pen_hid_reports ? native_pen_hid_reports : 0u,
+      &native_pen_pmax ? __atomic_load_n(&native_pen_pmax, __ATOMIC_RELAXED) : 0u,
+      &native_pen_drag_ms ? __atomic_load_n(&native_pen_drag_ms, __ATOMIC_RELAXED) : 0u,
+      &native_pen_coalesced ? __atomic_load_n(&native_pen_coalesced, __ATOMIC_RELAXED) : 0u,
       &native_pen_range ? native_pen_range : 0u,
       &native_pen_touch ? native_pen_touch : 0u,
       &native_pen_x ? native_pen_x : 0,
@@ -272,6 +301,34 @@ static int liuqin_pen_diag_get SYSCTL_HANDLER_ARGS {
 }
 static const char d_pen_diag[] BDE_DC = "NT36532 active stylus telemetry and raw packet header";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_pen_diag, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, liuqin_pen_diag_get, "A", d_pen_diag);
+
+static int liuqin_pen_pmax_rw SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&native_pen_pmax) return ENOENT;
+  int v = (int)__atomic_load_n(&native_pen_pmax, __ATOMIC_ACQUIRE);
+  const int rc = sysctl_handle_int(oidp, &v, 0, req);
+  if (rc || !req->newptr) return rc;
+  if (v < 256 || v > 4095) return EINVAL;
+  __atomic_store_n(&native_pen_pmax, (uint32_t)v, __ATOMIC_RELEASE);
+  return 0;
+}
+static const char d_pen_pmax[] BDE_DC = "Stylus raw pressure value mapped to 100% full force (256..4095, default 2048)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_pen_pmax, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
+            NULL, 0, liuqin_pen_pmax_rw, "I", d_pen_pmax);
+
+static int liuqin_pen_drag_ms_rw SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&native_pen_drag_ms) return ENOENT;
+  int v = (int)__atomic_load_n(&native_pen_drag_ms, __ATOMIC_ACQUIRE);
+  const int rc = sysctl_handle_int(oidp, &v, 0, req);
+  if (rc || !req->newptr) return rc;
+  if (v < 0 || v > 32) return EINVAL;
+  __atomic_store_n(&native_pen_drag_ms, (uint32_t)v, __ATOMIC_RELEASE);
+  return 0;
+}
+static const char d_pen_drag_ms[] BDE_DC = "Stylus steady-state motion coalescing interval in ms (0=unpaced, default 8)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_pen_drag_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
+            NULL, 0, liuqin_pen_drag_ms_rw, "I", d_pen_drag_ms);
 
 static int liuqin_pen_events_get SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
@@ -1460,6 +1517,7 @@ static const char phase1_e1_name[] __attribute__((section("__DATA_CONST,__const"
 static const char phase1_e1_note[] __attribute__((section("__DATA_CONST,__const"))) = "phase1-e1-budget";
 
 extern _Bool native_legacy_phase1_snapshot(uint64_t *, unsigned) __attribute__((weak_import));
+extern volatile uint32_t native_legacy_active_hz __attribute__((weak_import));
 extern volatile uint32_t native_legacy_frame_lag[8] __attribute__((weak_import));
 extern volatile uint32_t native_legacy_scan_return[3] __attribute__((weak_import));
 extern volatile uint64_t native_legacy_e1_stats[16] __attribute__((weak_import));
@@ -1524,6 +1582,10 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
 #pragma clang diagnostic ignored "-Wformat-nonliteral"
   static const char f_time[] BL_DC_STR = "[disp clock] uptime_us=%llu mach_abs=%llu\n";
   DD_PUT(f_time, (unsigned long long)(now_ns / 1000), (unsigned long long)now_abs);
+  if (&native_legacy_active_hz) {
+    static const char f_dhz[] BL_DC_STR = "[display] active_hz=%u\n";
+    DD_PUT(f_dhz, __atomic_load_n(&native_legacy_active_hz, __ATOMIC_ACQUIRE));
+  }
   if (&native_legacy_frame_lag) {
     static const char f_lag[] BL_DC_STR = "[mfb lag] -2=%u -1=%u 0=%u +1=%u +2=%u +3=%u 4+=%u unk=%u\n";
     const volatile uint32_t *l = native_legacy_frame_lag;
@@ -1758,6 +1820,14 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
 static const char d_disp_diag[] BDE_DC = "Live GopFramebuffer and Adreno740 telemetry snapshot";
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_disp_diag, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_disp_diag, "A",
             d_disp_diag);
+static int liuqin_refresh_hz_get SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  int v = &native_legacy_active_hz ? (int)__atomic_load_n(&native_legacy_active_hz, __ATOMIC_ACQUIRE) : 0;
+  return sysctl_handle_int(oidp, &v, 0, req);
+}
+static const char d_refresh_hz[] BDE_DC = "Active display refresh rate in Hz (60 or 120)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_refresh_hz, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, liuqin_refresh_hz_get, "I",
+            d_refresh_hz);
 static uint8_t *shot_data[DiagShots];
 static uint32_t shot_time[DiagShots], shot_index[DiagShots], shot_w, shot_h, shot_taken, shot_first, shot_first_read, shots_kept;
 static void shot_tick(unsigned now) {

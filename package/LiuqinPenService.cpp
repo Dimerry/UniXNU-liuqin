@@ -40,6 +40,9 @@ extern volatile uint32_t native_pen_seq, native_pen_range, native_pen_touch, nat
 extern volatile int native_pen_x, native_pen_y, native_pen_tilt_x, native_pen_tilt_y;
 extern volatile uint32_t native_legacy_turned __attribute__((weak_import));
 extern volatile uint32_t native_touch_rot __attribute__((weak_import));
+volatile uint32_t native_pen_pmax = liuqin_pen::kDefaultPressureMax;
+volatile uint32_t native_pen_drag_ms = 8u;
+volatile uint32_t native_pen_coalesced = 0u;
 }
 
 namespace {
@@ -82,11 +85,17 @@ class LiuqinPenService : public IOHIDEventService {
     static constexpr uint16_t kGeneralStylus = 0x0802; // Wacom transducer code recognized by AppKit/Qt/Krita
 
     IOWorkLoop *penLoop = nullptr;
+    IOTimerEventSource *flushTimer = nullptr;
     liuqin_pen::PenTracker tracker{};
+    liuqin_pen::PenSample deferredSample{};
+    uint64_t deferredMs = 0;
+    uint64_t lastMotionNs = 0;
     uint32_t modifiers = 0;
     uint32_t clickMs = 500;
     uint32_t lastSeq = 0;
     uint32_t logBudget = 16;
+    uint8_t lastFlags = 0;
+    bool hasDeferred = false;
 
     static void penNotify(void *context) {
         auto *self = static_cast<LiuqinPenService *>(context);
@@ -97,6 +106,22 @@ class LiuqinPenService : public IOHIDEventService {
         auto *self = OSDynamicCast(LiuqinPenService, owner);
         if (self) self->processPending();
         return kIOReturnSuccess;
+    }
+
+    static void flushFired(OSObject *owner, IOTimerEventSource *) {
+        auto *self = OSDynamicCast(LiuqinPenService, owner);
+        if (self) self->flushDeferred();
+    }
+
+    void flushDeferred() {
+        if (!hasDeferred) return;
+        hasDeferred = false;
+        uint64_t ns = 0;
+        absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+        const uint32_t dclick = __atomic_load_n(&clickMs, __ATOMIC_RELAXED);
+        tracker.frame(deferredSample, deferredMs, dclick, [this](const liuqin_pen::PenEvent &e) { post(e); });
+        lastFlags = deferredSample.flags;
+        lastMotionNs = ns;
     }
 
     void post(const liuqin_pen::PenEvent &pen) {
@@ -133,8 +158,8 @@ class LiuqinPenService : public IOHIDEventService {
             point.y = pen.sample.y;
             point.buttons = ((pen.sample.flags & kFlagTip) ? NX_TABLET_BUTTON_PENTIPMASK : 0u) |
                             ((pen.sample.flags & kFlagBarrel) ? NX_TABLET_BUTTON_PENLOWERSIDEMASK : 0u);
-            const uint32_t clampedP = pen.sample.pressure > kPressureMax ? kPressureMax : pen.sample.pressure;
-            point.pressure = UInt16((clampedP * 65535u) / kPressureMax);
+            const uint32_t pmax = __atomic_load_n(&native_pen_pmax, __ATOMIC_RELAXED);
+            point.pressure = scalePressure16(pen.sample.pressure, pmax);
             // macOS tablet tilt Y grows away from the user (opposite screen Y).
             point.tilt.x = SInt16((pen.sample.tiltX * 32767) / kTiltMax);
             point.tilt.y = SInt16((-pen.sample.tiltY * 32767) / kTiltMax);
@@ -194,7 +219,11 @@ class LiuqinPenService : public IOHIDEventService {
         lastSeq = before;
 
         if (!range) {
+            if (flushTimer) flushTimer->cancelTimeout();
+            if (hasDeferred) flushDeferred();
             tracker.leave([this](const liuqin_pen::PenEvent &e) { post(e); });
+            lastFlags = 0;
+            lastMotionNs = 0;
             return;
         }
 
@@ -226,8 +255,37 @@ class LiuqinPenService : public IOHIDEventService {
         uint64_t ns = 0;
         absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
         const uint64_t nowMs = ns / 1000000ull;
+
+        // Pace steady-state Move/Drag frames to match the 120 Hz display cadence (default 8 ms) so
+        // 240 Hz SPI packets cannot starve AppKit / PencilKit live-stroke Metal presentation during
+        // thick high-pressure strokes. Enter/Down/Up/Leave and button changes dispatch immediately,
+        // flushing any held tail sample first so zero stroke endpoints are ever lost.
+        const bool steadyState = tracker.inRange() && (sample.flags == lastFlags);
+        uint32_t dragMs = __atomic_load_n(&native_pen_drag_ms, __ATOMIC_RELAXED);
+        if (dragMs > 32u) dragMs = 32u;
+        if (steadyState && dragMs > 0u && lastMotionNs != 0u) {
+            const uint64_t minNs = static_cast<uint64_t>(dragMs) * 1000000ull;
+            if (ns >= lastMotionNs && (ns - lastMotionNs) < minNs) {
+                deferredSample = sample;
+                deferredMs = nowMs;
+                hasDeferred = true;
+                native_pen_coalesced = native_pen_coalesced + 1u;
+                const uint32_t remUs = static_cast<uint32_t>((minNs - (ns - lastMotionNs) + 999ull) / 1000ull);
+                if (flushTimer) flushTimer->setTimeoutUS(remUs ? remUs : 1u);
+                return;
+            }
+        }
+
+        if (flushTimer) flushTimer->cancelTimeout();
+        if (hasDeferred) {
+            if (!steadyState) flushDeferred();
+            else hasDeferred = false;
+        }
+
         const uint32_t dclick = __atomic_load_n(&clickMs, __ATOMIC_RELAXED);
         tracker.frame(sample, nowMs, dclick, [this](const liuqin_pen::PenEvent &e) { post(e); });
+        lastFlags = sample.flags;
+        lastMotionNs = ns;
     }
 
 protected:
@@ -235,6 +293,12 @@ protected:
         if (!IOHIDEventService::handleStart(provider)) return false;
         penLoop = IOWorkLoop::workLoop();
         if (!penLoop) return false;
+        flushTimer = IOTimerEventSource::timerEventSource(this, &LiuqinPenService::flushFired);
+        if (!flushTimer || penLoop->addEventSource(flushTimer) != kIOReturnSuccess) {
+            OSSafeReleaseNULL(flushTimer);
+            OSSafeReleaseNULL(penLoop);
+            return false;
+        }
 
         OSDictionary *pair = OSDictionary::withCapacity(2);
         OSNumber *page = OSNumber::withNumber(kPageAppleVendor, 32);
@@ -257,6 +321,8 @@ protected:
         OSSafeReleaseNULL(page);
         OSSafeReleaseNULL(pair);
         if (!ok) {
+            penLoop->removeEventSource(flushTimer);
+            OSSafeReleaseNULL(flushTimer);
             OSSafeReleaseNULL(penLoop);
             return false;
         }
@@ -267,6 +333,12 @@ protected:
 
     void handleStop(IOService *provider) override {
         if (&native_pen_set_sink) native_pen_set_sink(nullptr, nullptr);
+        if (flushTimer) {
+            flushTimer->cancelTimeout();
+            if (penLoop) penLoop->removeEventSource(flushTimer);
+            OSSafeReleaseNULL(flushTimer);
+        }
+        hasDeferred = false;
         tracker.leave([this](const liuqin_pen::PenEvent &e) { post(e); });
         OSSafeReleaseNULL(penLoop);
         IOHIDEventService::handleStop(provider);

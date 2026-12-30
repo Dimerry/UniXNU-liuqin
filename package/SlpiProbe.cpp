@@ -61,7 +61,9 @@ extern const uint32_t native_slpi_sensors_fs_size __attribute__((weak_import));
 // [15] GLINK rx messages count
 extern "C" {
 #include "QcomQshAls.h"
-void sheng_backlight_set_als_nits(int32_t nits_16_16) __attribute__((weak_import));
+int sheng_backlight_set_als_nits(int32_t nits_16_16) __attribute__((weak_import));
+void sheng_backlight_als_reset_manual(void) __attribute__((weak_import));
+extern volatile int32_t native_als_auto __attribute__((weak_import));
 volatile int32_t native_slpi_stats[16];
 volatile int32_t native_slpi_orient = -1;
 volatile uint32_t native_slpi_orient_seq = 0;
@@ -93,6 +95,37 @@ constexpr uint64_t kSuid = 0xababababababababULL;
 
 static ShengAlsController gAlsCtrl = {};
 static bool gAlsCtrlInit = false;
+static uint32_t gLastAlsMlux = 0;
+static bool gHaveAlsSample = false;
+static uint64_t gLastAlsTickMs = 0;
+static int32_t gLastAlsAutoSeen = -1;
+
+static void alsControlStep(uint64_t now) {
+    if (!gHaveAlsSample || !&sheng_backlight_set_als_nits) return;
+    if (!gAlsCtrlInit) {
+        sheng_als_ctrl_init(&gAlsCtrl);
+        gAlsCtrlInit = true;
+    }
+    const int32_t autoOn = &native_als_auto ? __atomic_load_n(&native_als_auto, __ATOMIC_ACQUIRE) : 1;
+    if (gLastAlsAutoSeen == 0 && autoOn != 0) {
+        // User just re-enabled Auto-Brightness: clear manual override pause and immediately snap curve.
+        gAlsCtrl.last_target_mnits = 0u;
+        gAlsCtrl.bias_mnits = 0;
+        gAlsCtrl.override_until_ms = 0u;
+        if (&sheng_backlight_als_reset_manual) sheng_backlight_als_reset_manual();
+    }
+    gLastAlsAutoSeen = autoOn;
+    if (!autoOn) return;
+
+    int32_t nits16 = 0;
+    uint32_t targetMnits = 0;
+    if (sheng_als_ctrl_step(&gAlsCtrl, gLastAlsMlux, now, &nits16, &targetMnits)) {
+        if (sheng_backlight_set_als_nits(nits16)) {
+            sheng_als_ctrl_commit(&gAlsCtrl, targetMnits);
+        }
+    }
+    gLastAlsTickMs = now;
+}
 
 static int32_t classifyOrientationDeg(int32_t ax, int32_t ay, int32_t az) {
     const int64_t ax2 = (int64_t)ax * ax, ay2 = (int64_t)ay * ay, az2 = (int64_t)az * az;
@@ -537,12 +570,10 @@ void snsEvent(const uint8_t *d, uint32_t n) {
                 const uint64_t ts = mach_absolute_time();
                 native_slpi_stats[11] = mlux;
                 native_slpi_stats[12] = native_slpi_stats[12] + 1;
-                if (mlux >= 0 && &sheng_backlight_set_als_nits) {
-                    if (!gAlsCtrlInit) { sheng_als_ctrl_init(&gAlsCtrl); gAlsCtrlInit = true; }
-                    int32_t nits16 = 0;
-                    if (sheng_als_ctrl_sample(&gAlsCtrl, (uint32_t)mlux, nowMs(), &nits16)) {
-                        sheng_backlight_set_als_nits(nits16);
-                    }
+                if (mlux >= 0) {
+                    gLastAlsMlux = static_cast<uint32_t>(mlux);
+                    gHaveAlsSample = true;
+                    alsControlStep(nowMs());
                 }
                 liuqin_slpi_shm[5] = mlux;
                 liuqin_slpi_shm_times[1] = ts;
@@ -1214,6 +1245,12 @@ void slpiThread(void *, wait_result_t) {
             }
         }
         const uint64_t now = nowMs();
+        // Periodic 4 Hz ALS EMA tick: SLPI ambient_light is an on-change sensor that sends only 1-2
+        // packets when room lighting changes and then goes silent; ticking gAlsCtrl every 250 ms lets
+        // smoothed_mnits converge smoothly to the new steady lux without needing UI activity.
+        if (gHaveAlsSample && (now >= gLastAlsTickMs + 250ull || gLastAlsTickMs == 0ull)) {
+            alsControlStep(now);
+        }
         if (gSlpiMode >= 2 && gSnsNode != 0xffffffffu && gIpcrtr && gIpcrtr->up && now >= gSnsNextMs) {
             switch (gSnsStage) {
             case 0: gSnsNextMs = now + 150; ++gSnsStage; break;
