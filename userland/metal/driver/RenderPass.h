@@ -3,6 +3,7 @@
 // it is known what they touch and what they wait for, how the client wants the attachments stored, and which part of them is drawn to.
 #pragma once
 #import "Buffer.h"
+#import "PassLog.h"
 #import "Texture.h"
 
 #include <algorithm>
@@ -44,6 +45,8 @@ struct PassPart {
     uint32_t drawCount;
     const char *_Nullable name;                        // of the last draw's fragment function, while its pipeline is kept
     std::vector<std::string> pictures;                 // the large textures the draws read, for PassLog.h
+    bool timesDraws;                                   // and what each takes, for PassLog.h
+    std::vector<PassLog::Draw> timedDraws;
     uint8_t usedColors;                                // the colour attachments that a draw may have written or read
     bool commandsMatter() const { return draws || !queries.empty(); }
 };

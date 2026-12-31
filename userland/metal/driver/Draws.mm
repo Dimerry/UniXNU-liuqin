@@ -27,6 +27,7 @@ const Draws::Topology Draws::patches = {VK_PRIMITIVE_TOPOLOGY_PATCH_LIST, false}
 Draws::Draws(Recording &recording, RenderPass &pass, PassPart &part, Upkeep &upkeep)
     : upkeep(upkeep), _recording(recording), _pass(pass), _part(part) {
     _commands = _part.commands = pass.beginPart(recording.device->_gpu);
+    _part.timesDraws = recording.logsPasses() && PassLog::timesDraws();
     upkeep.retain(_commands);
     const MTLViewport whole = {0, 0, double(pass.width()), double(pass.height()), 0, 1};
     setViewports(&whole, 1);
@@ -275,6 +276,11 @@ bool Draws::prepare(const Topology &topology) {
     _part.draws = true;
     _part.drawCount++;
     _part.name = _pipeline->_fragmentName;
+    if (_part.timesDraws)
+        if (const Slice start = upkeep.allocate(sizeof(uint64_t)); start.contents) {
+            adreno::writeTimestamp(_commands, start.address, true);
+            _part.timedDraws.push_back({_part.name, _scissor.extent.width, _scissor.extent.height, static_cast<const uint64_t *>(start.contents)});
+        }
     return true;
 }
 
