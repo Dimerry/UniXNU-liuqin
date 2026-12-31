@@ -506,5 +506,12 @@
 
 ## 0.5.14（2027-01-01）：处理器的发热限制放宽（还没上平板）
 
+- 测试镜像 sha256 `215248c3b94ee3d5ca28daa10d942f5b1ee1c0f079d63902c18b1170d53aeef9`，104714240 字节，只有 12 GB 的部分；代码 91eb9f5。
 - 处理器从 85°C 才降频改为 92°C（`package/HeatLimit.h`），7 号核心最少留最高频率的六成，105°C 的保护不变；显卡仍按 85°C。平板会比以前热一点，耗电也会多一点。
 - 不再带 `gpu-passes`，计时本身的开销也没有了。
+
+## 0.5.15（2027-01-01）：程序的图层用高通的压缩格式（还没上平板）
+
+- 以前所有画面都不压缩，因为把画面转 90 度送到屏幕的代码只认没压缩的。现在只有 WindowServer 自己的画面保持不压缩，各个程序的图层只由显卡读写，允许 Core Animation 按压缩格式（UBWC）分配（`userland/metal/SurfacePixels.h`、`Plugin.mm`）。
+- 依据：上游驱动 yzddmr6/TurnipMetal 的 issue 23 说 Adreno 830 上没压缩的图层采样慢约 3 倍；Adreno 730 上能快多少没有量过。
+- 是否真的用上：内核日志里程序名后面会有一行 `reads or draws compressed surfaces`。

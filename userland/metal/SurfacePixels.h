@@ -13,10 +13,8 @@
  * DRM_FORMAT_MOD_QCOM_COMPRESSED) and the display controller reads them (Linux dpu_formats.c). The pixels are R, G, B, A in this order,
  * whatever the surface's format says: the display reads no other (mdp_format.c, ABGR8888 and ARGB8888). */
 /* On this tablet the picture is turned on its way to the panel, by the GPU (backend/screen.cc) or the display driver's CPU copy, and both read
- * plain rows from the front. So no surface is compressed here, whatever type it came with. */
-#ifndef SURFACE_COMPRESSION
-#define SURFACE_COMPRESSION 0
-#endif
+ * plain rows from the front. So the compositor's frames stay plain: driver/Plugin.mm has Core Animation make them without a compression type.
+ * What programs draw for the compositor is only read by the GPU and is compressed. */
 /* IOSurfaceGetCompressionTypeOfPlane, IOSurface::getCompressionTypeOfPlane, as Core Animation sets them (CA::SurfaceUtil::
  * create_htpc_plane_dict, create_agx_plane_dict, create_universal_plane_dict). WindowServer's frames are Agx where MobileGestalt knows no
  * universal compression, as here: 3392 x 2400 in rows of 13568 bytes, 4 bytes an element. */
@@ -41,7 +39,7 @@ static constexpr SurfacePixels surfacePixels(const SurfacePlane &plane)
     const uint32_t pixels = plane.elementPixels ? plane.elementPixels : 1;
     const uint32_t bytesPerPixel = plane.bytesPerElement % pixels ? 0 : plane.bytesPerElement / pixels;
     const uint64_t rowBytes = plane.width * bytesPerPixel;
-    if (SURFACE_COMPRESSION && plane.compressionType && plane.planes == 1 && bytesPerPixel == 4 && plane.width >= 64 && plane.offset % 4096 == 0) {
+    if (plane.compressionType && plane.planes == 1 && bytesPerPixel == 4 && plane.width >= 64 && plane.offset % 4096 == 0) {
         const uint64_t flagsRow = surfaceAlign(surfaceAlign(plane.width, 16) / 16, 64);
         const uint64_t flags = surfaceAlign(flagsRow * surfaceAlign(surfaceAlign(plane.height, 4) / 4, 16), 4096);
         const uint64_t row = surfaceAlign(rowBytes, 256), tiles = surfaceAlign(row * surfaceAlign(plane.height, 16), 4096);

@@ -18,7 +18,6 @@
 #include <mach/mach_time.h>
 #include "darwin/backend/adreno.h"
 #include "tu_util.h"
-#define SURFACE_COMPRESSION 1                          // Mesa's layout is compared, though no surface here has it
 #include "../../SurfacePixels.h"
 #include "darwin/backend/screen_rows.h"
 #include "streams.h"
