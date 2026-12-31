@@ -2,8 +2,9 @@
 /* How much of its highest frequency a hot part may still use, and any part in Low Power Mode: pure rules, shared by ThermalProbe.cpp and scripts/check-heat-limit.py.
  * Nothing on this tablet lowers a clock for heat by itself: on 2026-12-26 a music player's animation kept the processor at 94 to 96
  * degrees for minutes, cores 4 to 6 at their highest 2745 MHz and the GPU around 800 MHz. The temperature is looked at four times a
- * second. It is held at 85 degrees, not at the 90 (GPU 85) where Linux starts on this chip: the tablet has no fan and is held in the
- * hand. jcs66/UniXNU-liuqin-ipados27 has a limit too (package/ThermalCap.h), in steps of a fifth of the levels. */
+ * second. The processor was held at 85 degrees first. A screen recording then kept cores 4 to 7 at 45 % of their clock, and WindowServer,
+ * which draws every window on one of them, had no time left (0.5.13, reports/installer-runs.md). It is 92 now, near the 90 where Linux
+ * starts on this chip; the chip lowers its clocks by itself too, seen at 93. The GPU stays at 85 as in Linux. jcs66/UniXNU-liuqin-ipados27 has a limit too (package/ThermalCap.h), in steps of a fifth of the levels. */
 #ifndef LIUQIN_HEAT_LIMIT_H
 #define LIUQIN_HEAT_LIMIT_H
 
@@ -11,7 +12,7 @@
 
 enum {
     HEAT_PERIOD_MS = 250,
-    HEAT_CPU_MC = 85000,
+    HEAT_CPU_MC = 92000,
     HEAT_GPU_MC = 85000,     /* in start 19 it was 80: the processor beside it kept the GPU at its lowest limit */
     HEAT_FAR_MC = 5000,      /* so much above it the limit falls three steps at a time */
     HEAT_REST_MC = 3000,     /* so much below it the limit may rise again */
@@ -55,6 +56,13 @@ static inline unsigned heat_limit_top(const uint32_t *freq, unsigned low, unsign
 static inline int32_t heat_limit_by(unsigned i, const int32_t mc[4])
 {
     return i != 1 && i != 2 ? mc[i] : mc[1] > mc[2] ? mc[1] : mc[2];
+}
+
+/* What a part may use of the limit PM. Core 7 keeps six tenths of its clock: what everything on the screen waits for runs there, and one core
+ * at that clock costs little beside the three others and the GPU. The alarm still takes it all. */
+static inline uint32_t heat_limit_allowed(unsigned part, uint32_t pm)
+{
+    return part == 2 && pm >= HEAT_LEAST && pm < 600 ? 600 : pm;
 }
 
 /* The limits of macOS's Low Power Mode: 0 to 3 as native_heat_limit_pm. The small cores do the work for less, so they keep all they have; the
