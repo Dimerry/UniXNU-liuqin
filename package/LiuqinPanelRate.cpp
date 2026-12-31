@@ -36,7 +36,7 @@ constexpr uint32_t kHsync = 0x08, kVsyncPeriod = 0x0c, kCountOn = 0xa8, kFrame =
 constexpr uint32_t kDisplayH = 0x3c;
 constexpr uint32_t kStatus = 0x14, kClear = 0x18, kDry = 1u << 26 | 1u << 28;               // both interfaces' underrun, dpu_hw_interrupts.c
 constexpr uint32_t kFlush = 0x18, kIntfActive = 0xf4, kIntfFlush = 0x110, kBoth = 1u << 1 | 1u << 2;    // dpu_hw_ctl.c, interfaces 1 and 2
-constexpr uint32_t kDsiFifo = 0x0c, kDsiActiveH = 0x24, kDsiTotal = 0x2c, kDsiTimeout = 0xc0, kDsiFlush = 0x1e4, kDsiDouble = 0x1e8;  // dsi_ctrl_reg.h
+constexpr uint32_t kDsiActiveH = 0x24, kDsiTotal = 0x2c, kDsiFlush = 0x1e4, kDsiDouble = 0x1e8;  // dsi_ctrl_reg.h
 constexpr uint32_t kCmdDbSize = 0x20000, kRscTcs = 0xd00, kLevelNominal = 256;
 constexpr unsigned kOwnedTcs = 2;       // shared with the video processor, USB, the keyboard and the audio, under the apps SMMU lock
 constexpr unsigned kTrialMs = 30000;
