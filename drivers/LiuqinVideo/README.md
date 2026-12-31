@@ -5,8 +5,9 @@ by the hardware, for every program that uses VideoToolbox. The screen recording 
 
 **On the tablet (0.5.1) it decodes HEVC, 8-bit and 4K 10-bit. The encoder is off unless asked for:** 0.5.2, the first version that
 gives it pictures, stopped the whole tablet at the login, where a remote desktop program tries the encoder, and so did 0.5.4 at the
-first picture of a test, after a bus error of the VPU. The likely cause, dealt with from 0.5.5 on but not yet tried on the tablet: the
-encoder's ARP buffer needs protected memory behind a stream of its own (`LiuqinVideoSecure.h`). reports/installer-runs.md has the
+first picture of a test, after a bus error of the VPU. The encoder's ARP buffer needs protected memory behind a stream of its own
+(`LiuqinVideoSecure.h`). With it 0.5.5 encodes H.264 and HEVC on the tablet, 2880 x 1800 at about 200 pictures a second in a test;
+the screen recording with it is still to be tried. reports/installer-runs.md has the
 details, `scripts/hw-encoder-test/run.sh` tries it.
 
 | Part | Where from |
