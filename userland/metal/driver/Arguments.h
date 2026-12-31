@@ -115,6 +115,14 @@ public:
             if (texture->_copied) visit(texture, written);
         });
     }
+    // Calls VISIT(texture, written) for the function's textures.
+    template <typename Visit> void forEachTexture(const shader::Arguments &arguments, Visit visit) const {
+        for (int half = 0; half < 2; half++)
+            forEachBit(arguments.textures[half], [&](unsigned i) {
+                AdrenoTexture *__unsafe_unretained texture = _textures[64 * half + i].texture;
+                if (texture) visit(texture, arguments.writtenTextures[half] >> i & 1);
+            });
+    }
 
 private:
     struct BoundTexture {
@@ -130,14 +138,6 @@ private:
         }
         _version++;
     }
-    template <typename Visit> void forEachTexture(const shader::Arguments &arguments, Visit visit) const {
-        for (int half = 0; half < 2; half++)
-            forEachBit(arguments.textures[half], [&](unsigned i) {
-                AdrenoTexture *__unsafe_unretained texture = _textures[64 * half + i].texture;
-                if (texture) visit(texture, arguments.writtenTextures[half] >> i & 1);
-            });
-    }
-
     BoundBuffer _buffers[31] = {};
     BoundTexture _textures[128] = {};
     uint32_t _samplers[16] = {};

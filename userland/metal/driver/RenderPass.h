@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <span>
+#include <string>
+#include <vector>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -41,6 +43,7 @@ struct PassPart {
     VkRect2D drawn;                                    // the scissors of every draw together
     uint32_t drawCount;
     const char *_Nullable name;                        // of the last draw's fragment function, while its pipeline is kept
+    std::vector<std::string> pictures;                 // the large textures the draws read, for PassLog.h
     uint8_t usedColors;                                // the colour attachments that a draw may have written or read
     bool commandsMatter() const { return draws || !queries.empty(); }
 };

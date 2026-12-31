@@ -4,6 +4,7 @@
 #import "States.h"
 
 #include <algorithm>
+#include <string>
 
 namespace {
 
@@ -214,6 +215,17 @@ void Draws::bindVertexBuffers() {
     adreno::bindVertexBuffers(_commands, first, {buffers + first, count}, strides + first);
 }
 
+// The textures of half a million texels and more, once each: what slow passes have in common.
+void Draws::notePictures(const shader::Arguments &arguments) {
+    _fragment->forEachTexture(arguments, [&](AdrenoTexture *__unsafe_unretained texture, bool) {
+        const TextureShape &shape = texture->_shape;
+        if (shape.width * shape.height < 500000) return;
+        std::string text = std::to_string(shape.width) + "x" + std::to_string(shape.height) + " f" + std::to_string(shape.pixelFormat) + " " +
+                           [texture layoutName] + (texture->_codes ? " coded" : "") + (texture->_memory->_surface ? " surface" : "");
+        if (std::ranges::find(_part.pictures, text) == _part.pictures.end()) _part.pictures.push_back(std::move(text));
+    });
+}
+
 // Everything a draw needs besides itself; false when it cannot be drawn.
 bool Draws::prepare(const Topology &topology) {
     if (!_pipeline) {
@@ -229,6 +241,7 @@ bool Draws::prepare(const Topology &topology) {
             _bound = fitting->_pipeline;
         }
         writeArguments(_fragment, fitting->_fragment, shader::Stage::Fragment, nullptr);
+        if (_recording.logsPasses()) notePictures(fitting->_fragment.arguments);
     }
     if (_pipelineChanged || _vertex.changed()) {
         if (_vertex->coded(_pipeline->_vertex.arguments)) {

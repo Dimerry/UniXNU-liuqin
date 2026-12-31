@@ -10,7 +10,7 @@
 namespace {
 
 constexpr uint64_t second = 24000000;                  // of mach_absolute_time
-constexpr uint64_t windowTicks = 10 * second, reportTicks = 30 * second, startTicks = 30 * second, allTicks = 600 * second;
+constexpr uint64_t windowTicks = 10 * second, reportTicks = 30 * second, startTicks = 30 * second, allTicks = 2400 * second;
 constexpr const char *names[] = {"own choice", "memory", "tiles"};
 constexpr size_t shown = 8;
 
