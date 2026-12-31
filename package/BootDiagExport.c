@@ -2163,3 +2163,22 @@ static int unixnu_cam_log SYSCTL_HANDLER_ARGS {
 static const char d_cam_log[] BDE_DC = "The current kernel log lines of the camera driver";
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_cam_log, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_cam_log, "A",
             d_cam_log);
+
+// Debugging aid: the live kernel log ring (most recent bytes last). Read with `sysctl -n kern.unixnu_klog`.
+static int unixnu_klog SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  struct cam_diag_msgbuf *m = msgbufp;
+  if (!m || !m->bytes || m->size <= 0 || m->next < 0 || m->next >= m->size) return ENOENT;
+  char *out = IOMallocData((size_t)m->size);
+  if (!out) return ENOMEM;
+  size_t used = 0;
+  for (int i = 0; i < m->size; ++i) {
+    const char c = m->bytes[(m->next + i) % m->size];
+    if (c) out[used++] = c;
+  }
+  const int error = SYSCTL_OUT(req, out, (int)used);
+  IOFreeData(out, (size_t)m->size);
+  return error;
+}
+static const char d_klog[] BDE_DC = "The live kernel log ring";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_klog, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_klog, "A", d_klog);

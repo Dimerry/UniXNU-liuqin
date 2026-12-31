@@ -262,6 +262,7 @@ typedef struct {
 
 typedef struct {
   int rotate180;
+  int flipH;              // mirror left-to-right after rotation: cancels the mirror macOS applies to camera streams
   LiuqinIspCcm ccm;
   LiuqinIspShadingTable shading;
 } LiuqinIspSensorParams;
@@ -272,13 +273,14 @@ _Static_assert(kSm8475CameraRear == 1, "sensor table index");
 
 // Per-sensor parameters outside Sm8475CameraLiveFrame. The rear S5KJN1's device-tree node
 // (camera@10 in sm8475-xiaomi-liuqin.dts) specifies orientation = <1> and rotation = <180>
-// with the sensor's native readout.
+// with the sensor's native readout. macOS camera clients mirror their preview as a front
+// camera, so the stream is mirrored once here; LiuqinCamera mirrors its own copy to match.
 static inline const LiuqinIspSensorParams *liuqinIspSensorParams(uint32_t sensor)
 {
   // Only the rear S5KJN1 is enabled (4080x3060, 19.2 MHz MCLK, GRBG). There is no lens-shading
   // tuning table for it yet, so the shading entry stays NULL and the frame keeps its own falloff.
   static const LiuqinIspSensorParams kParams = {
-      1, LIUQIN_ISP_DEFAULT_CCM, {NULL, NULL, NULL, 0u, 0.0f, 0.0f}};
+      1, 1, LIUQIN_ISP_DEFAULT_CCM, {NULL, NULL, NULL, 0u, 0.0f, 0.0f}};
   if (sensor != kSm8475CameraRear) return NULL;
   return &kParams;
 }
@@ -418,7 +420,7 @@ static inline void liuqinIspRefine4(const float *in, uint32_t n, size_t inStep, 
   out[(n - 1u) * 4u * outStep] = in[(n - 1u) * inStep];
 }
 
-static inline int liuqinIspShadingPrepare(const LiuqinIspShadingTable *t, int rotate180, uint32_t w, uint32_t h,
+static inline int liuqinIspShadingPrepare(const LiuqinIspShadingTable *t, int flipX, int flipY, uint32_t w, uint32_t h,
                                          float sensorGain, uint32_t exposure, const LiuqinIspAwbState *awb,
                                          LiuqinIspShading *s)
 {
@@ -437,7 +439,7 @@ static inline int liuqinIspShadingPrepare(const LiuqinIspShadingTable *t, int ro
     for (uint32_t j = 0; j < 13u; ++j) {
       float node[17];
       for (uint32_t i = 0; i < 17u; ++i) {
-        const uint32_t tj = rotate180 ? 12u - j : j, ti = rotate180 ? 16u - i : i;
+        const uint32_t tj = flipY ? 12u - j : j, ti = flipX ? 16u - i : i;
         float g = t->gains[c][tj][ti];
         if (warm > 0.0f) g += warm * (t->warm[c][tj][ti] - g);
         node[i] = 1.0f + strength * (g - 1.0f);
@@ -488,8 +490,9 @@ static inline void liuqinIspShadeRow(const LiuqinIspShading *s, uint32_t y, uint
 }
 
 // Unpack MIPI RAW10 (4 pixels in 5 bytes) into linear uint16_t minus black level, and correct the lens shading.
-// When rotate180 is non-zero, output (dx, dy) receives source (srcW-1-dx, srcH-1-dy)
-// and the effective Bayer order flips by XOR 3 (BGGR <-> RGGB, GRBG <-> GBRG).
+// When flipX is non-zero, output (dx, dy) receives source (srcW-1-dx, dy); when flipY is non-zero,
+// it receives source (flipX ? srcW-1-dx : dx, srcH-1-dy). The effective Bayer order flips by XOR 1 for
+// flipX and XOR 2 for flipY (matching the source column/row parity changes).
 typedef struct {
   const uint8_t *raw;
   uint16_t *lin;
@@ -497,7 +500,7 @@ typedef struct {
   uint32_t srcH;
   uint32_t stride;
   uint32_t black;
-  int rotate180;
+  int flipX, flipY;
   uint32_t effBayer;
   const LiuqinIspShading *shading; // NULL: leave the frame as it is
   uint32_t strips;
@@ -510,10 +513,10 @@ static inline void liuqinIspUnpackRows(const LiuqinIspUnpackJob *job, uint32_t y
   const uint32_t groups = w >> 2;
   const uint32_t blk = job->black;
   for (uint32_t dy = y0; dy < y1; ++dy) {
-    const uint32_t sy = job->rotate180 ? (h - 1u - dy) : dy;
+    const uint32_t sy = job->flipY ? (h - 1u - dy) : dy;
     const uint8_t *line = job->raw + (size_t)sy * job->stride;
     uint16_t *dst = job->lin + (size_t)dy * w;
-    if (!job->rotate180) {
+    if (!job->flipX) {
       for (uint32_t g = 0; g < groups; ++g) {
         uint32_t v[4];
         liuqinRaw10Group(line + (size_t)g * 5u, v);
@@ -1204,7 +1207,7 @@ static inline void liuqinIspDenoiseStrip(void *ctx, size_t idx)
 // demosaic, CCM, and optional 2D+3D denoise (when is420v=1 and dn != NULL).
 static inline int liuqinIspRenderCore(const uint8_t *raw, size_t rawBytes,
                                      uint32_t srcW, uint32_t srcH, uint32_t srcStride,
-                                     uint32_t bayer, uint32_t black, int rotate180,
+                                     uint32_t bayer, uint32_t black, int flipX, int flipY,
                                      LiuqinIspCcm baseCcm,
                                      const LiuqinIspShadingTable *table, uint32_t exposure,
                                      const LiuqinIspTuning *tuning,
@@ -1241,11 +1244,11 @@ static inline int liuqinIspRenderCore(const uint8_t *raw, size_t rawBytes,
 
   LiuqinIspShading shading;
   const int shaded = table && table->gains &&
-                     liuqinIspShadingPrepare(table, rotate180, srcW, srcH, sensorGain, exposure, awb, &shading);
+                     liuqinIspShadingPrepare(table, flipX, flipY, srcW, srcH, sensorGain, exposure, awb, &shading);
 
   const uint32_t strips = 6u;
-  const uint32_t effBayer = rotate180 ? (bayer ^ 3u) : bayer;
-  LiuqinIspUnpackJob ujob = {raw, lin, srcW, srcH, srcStride, black, rotate180, effBayer,
+  const uint32_t effBayer = (bayer ^ (flipX ? 1u : 0u) ^ (flipY ? 2u : 0u)) & 3u;
+  LiuqinIspUnpackJob ujob = {raw, lin, srcW, srcH, srcStride, black, flipX, flipY, effBayer,
                             shaded ? &shading : NULL, strips};
 #ifdef __APPLE__
   dispatch_apply_f(strips, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), &ujob, liuqinIspUnpackStrip);
@@ -1342,7 +1345,8 @@ static inline int liuqinIspRenderEx(const uint8_t *raw, size_t rawBytes,
                                    uint32_t dstW, uint32_t dstH)
 {
   const LiuqinIspCcm baseCcm = LIUQIN_ISP_DEFAULT_CCM;
-  return liuqinIspRenderCore(raw, rawBytes, srcW, srcH, srcStride, bayer, black, rotate180, baseCcm, NULL, 0u,
+  const int flip = rotate180 ? 1 : 0;
+  return liuqinIspRenderCore(raw, rawBytes, srcW, srcH, srcStride, bayer, black, flip, flip, baseCcm, NULL, 0u,
                             NULL, lin, linCount, awb, sensorGain, dn, is420v, plane0, stride0, plane1, stride1, dstW, dstH);
 }
 
@@ -1362,7 +1366,9 @@ static inline int liuqinIspRenderSensorTuned(uint32_t sensor,
 {
   const LiuqinIspSensorParams *sp = liuqinIspSensorParams(sensor);
   if (!sp) return -1;
-  return liuqinIspRenderCore(raw, rawBytes, srcW, srcH, srcStride, bayer, black, sp->rotate180, sp->ccm,
+  const int flipX = (sp->rotate180 ? 1 : 0) ^ (sp->flipH ? 1 : 0);
+  const int flipY = sp->rotate180 ? 1 : 0;
+  return liuqinIspRenderCore(raw, rawBytes, srcW, srcH, srcStride, bayer, black, flipX, flipY, sp->ccm,
                             sp->shading.gains ? &sp->shading : NULL, exposure, tuning,
                             lin, linCount, awb, sensorGain, dn, is420v, plane0, stride0, plane1, stride1, dstW, dstH);
 }

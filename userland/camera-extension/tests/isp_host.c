@@ -202,11 +202,11 @@ static void test_grbg_rotation_and_colors(void)
   assert(liuqinIspRenderSensor(kSm8475CameraRear, raw, rawBytes, sw, sh, stride, kSm8475CameraGRBG, 64u,
                                lin, (size_t)sw * sh, &awb, 3.0f, 0u, NULL, 0,
                                bgra, (size_t)dw * 4u, NULL, 0, dw, dh) == 0);
-  const uint8_t *tl = bgra + ((size_t)10 * dw + 10) * 4u;
-  const uint8_t *br = bgra + ((size_t)50 * dw + 70) * 4u;
-  assert(tl[3] == 255 && br[3] == 255);
-  assert(tl[2] > tl[0] + 60); // R > B in BGRA (enhanced by CCM)
-  assert(tl[2] > br[2] + 50); // Top-left brighter than bottom-right (180 deg rotation confirmed)
+  const uint8_t *tr = bgra + ((size_t)10 * dw + 70) * 4u;
+  const uint8_t *bl = bgra + ((size_t)50 * dw + 10) * 4u;
+  assert(tr[3] == 255 && bl[3] == 255);
+  assert(tr[2] > tr[0] + 60); // R > B in BGRA (enhanced by CCM)
+  assert(tr[2] > bl[2] + 50); // Bottom-right raw becomes top-right after 180 rotation + horizontal mirror
   free(raw);
   free(lin);
   free(bgra);
@@ -562,6 +562,7 @@ static void test_sensor_table_and_rear_formats(void)
   const LiuqinIspSensorParams *sp = liuqinIspSensorParams(kSm8475CameraRear);
   assert(sp != NULL);
   assert(sp->rotate180 == 1);
+  assert(sp->flipH == 1);
   assert(sp->shading.gains == NULL && sp->shading.lux == NULL);
   assert(sp->ccm.rr == 256 && sp->ccm.rg == 0 && sp->ccm.rb == 0);
   for (uint32_t nl = 0u; nl <= 256u; nl += 32u) {
@@ -618,12 +619,12 @@ static void test_sensor_table_and_rear_formats(void)
       assert(liuqinIspRenderSensor(kSm8475CameraRear, raw, rawBytes, sw, sh, stride, kSm8475CameraBGGR, 64u,
                                   lin, (size_t)sw * sh, &awb, 12.0f, 0u, &dn, 1,
                                   yPlane, dw, uvPlane, dw, dw, dh) == 0);
-      const uint8_t tlY = yPlane[(dh / 6u) * dw + (dw / 6u)];
-      const uint8_t brY = yPlane[((dh * 5u) / 6u) * dw + ((dw * 5u) / 6u)];
-      const uint8_t tlCr = uvPlane[(dh / 12u) * dw + ((dw / 6u) & ~1u) + 1u];
-      assert(tlY >= 16u && tlY <= 235u && brY >= 16u && brY <= 235u);
-      assert(tlY > brY + 30u);
-      assert(tlCr > 140u && tlCr <= 240u);
+      const uint8_t trY = yPlane[(dh / 6u) * dw + ((dw * 5u) / 6u)];
+      const uint8_t blY = yPlane[((dh * 5u) / 6u) * dw + (dw / 6u)];
+      const uint8_t trCr = uvPlane[(dh / 12u) * dw + (((dw * 5u) / 6u) & ~1u) + 1u];
+      assert(trY >= 16u && trY <= 235u && blY >= 16u && blY <= 235u);
+      assert(trY > blY + 30u);
+      assert(trCr > 140u && trCr <= 240u);
       free(yPlane);
       free(uvPlane);
     } else {
@@ -634,10 +635,10 @@ static void test_sensor_table_and_rear_formats(void)
       assert(liuqinIspRenderSensor(kSm8475CameraRear, raw, rawBytes, sw, sh, stride, kSm8475CameraBGGR, 64u,
                                   lin, (size_t)sw * sh, &awb, 3.0f, 0u, &dn, 0,
                                   bgraSensor, bgraStride, NULL, 0, dw, dh) == 0);
-      const uint8_t *tl = bgraSensor + ((size_t)(dh / 6u) * dw + (dw / 6u)) * 4u;
-      const uint8_t *br = bgraSensor + ((size_t)((dh * 5u) / 6u) * dw + ((dw * 5u) / 6u)) * 4u;
-      assert(tl[3] == 255u && br[3] == 255u);
-      assert(tl[2] > tl[0] + 60u && tl[2] > br[2] + 50u);
+      const uint8_t *tr = bgraSensor + ((size_t)(dh / 6u) * dw + ((dw * 5u) / 6u)) * 4u;
+      const uint8_t *bl = bgraSensor + ((size_t)((dh * 5u) / 6u) * dw + (dw / 6u)) * 4u;
+      assert(tr[3] == 255u && bl[3] == 255u);
+      assert(tr[2] > tr[0] + 60u && tr[2] > bl[2] + 50u);
 
       Sm8475CameraLiveFrame rearF = {0};
       rearF.version = kSm8475CameraLiveVersion;
