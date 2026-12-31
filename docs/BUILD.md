@@ -102,6 +102,8 @@ aarch64-linux-gnu-strip --strip-debug linux-apfs-rw/apfs.ko
 | --- | --- |
 | `scripts/check-installer.py --core UniXNU --seed pack/0.1.5/seed` | 各种内存、存储和屏幕的检测与拒绝，两种内存的版本放在一个安装包里；分区表（含损坏的和不认识的）、断线续传、文件损坏、每一种大小的数据卷；用内核自己的代码读结果 |
 | `scripts/check-start-stage.py`、`scripts/check-start-menu.py`、`scripts/check-start-touch.py` | 选择页在 QEMU 里用按键和触摸启动三种系统，按键和手指的各种顺序，触摸芯片的模型收到完整固件并报出手指的位置 |
+| `scripts/check-copy-wait.py` | 内屏上由处理器复制的画面（分辨率和屏幕不同时）：显卡画完才复制，最多等 0.25 秒，不影响显卡自己的复制 |
+| `scripts/check-sheng-dp-host.py`、`scripts/check-sheng-dp-pipe-host.py` | 外接显示器：EDID、时序、链路参数和各处接线；显示控制器的寄存器模型拒绝 SM8475 没有的地址，并确认不碰内屏在用的部分 |
 | `scripts/check-installer-vm.py installer.img …` | 整个 `installer.img` 在一台虚拟平板里：别的内存和屏幕会被拒绝或标成社区适配（`--memory 8 --panel tm` 换一台虚拟平板走完全部步骤）；点触屏安装、中途断电、继续、从选择页进安装程序、联网更新、恢复安卓；`install-single look-single restore-single` 是 0 GB 的单系统。约 8 分钟 |
 
 # 开发时从 Mac 启动
@@ -148,7 +150,7 @@ LIUQIN_RAM_GB=8 scripts/build-mac.sh pack 0.1.5
 
 8 GB 各种屏幕和存储容量共用一份内存表。在原有 8 MiB 预留之外，再保留 `[0x837C00000, 0x83AF00000)` 和 `[0x83B500000, 0x83D300000)`，少交给系统 81 MiB。一台 8 GB + 128 GB 华星屏平板在第一段的 `0x839700000` 发生异常，见[社区实测](../reports/ram-starts.md#8-gb-华星屏社区实测)。两段都要留：[#20](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/20) 里读出的同一台平板的内存节点缺 `[0x839700000, 0x839D00000)` 和 `[0x83BB00000, 0x840000000)`，后一处从第二段中间开始。一台 8 GB + 128 GB 天马屏平板（HyperOS 3.0.7）的内存节点和它完全一样。Bootloader 不报的位置每个系统版本不同，所以从 `0x837400000` 到 `0x840000000` 整段都不用。`scripts/check-liuqin.py` 检查这完整 140 MiB 保留区。12 GB 的内存表不变。
 
-**本地实验布局（基于 PR #20）：** 低于 4 GiB 的五段合计 1,055 MiB，涉及原 PIL、OEM VM 和 MTE 预留。仅在上述一台 8 GB + 128 GB 华星屏平板上验证过启动。尚未排除固件或 DMA 占用，冲突可能造成崩溃或数据损坏；不要据此推断天马屏或其他容量也安全。`LIUQIN_RAM_GB=8 python3 scripts/check-low-memory.py` 检查原始描述符边界、扣除板级预留后的范围和驱动源码中的固定地址；`LIUQIN_RAM_GB=12` 应为 1,129 MiB。静态检查无法判定运行时内存归属。
+**本地实验布局（基于 PR #20）：** 低于 4 GiB 的五段原始合计 1,055 MiB，其中 `0xF4000000` 起 64 MiB 留给外接显示器的两块缓冲区，实际交给系统的为 991 MiB；涉及原 PIL、OEM VM 和 MTE 预留。仅在上述一台 8 GB + 128 GB 华星屏平板上验证过启动。尚未排除固件或 DMA 占用，冲突可能造成崩溃或数据损坏；不要据此推断天马屏或其他容量也安全。`LIUQIN_RAM_GB=8 python3 scripts/check-low-memory.py` 检查原始描述符边界、扣除板级预留后的范围和驱动源码中的固定地址；`LIUQIN_RAM_GB=12` 应为 1,065 MiB。静态检查无法判定运行时内存归属。
 
 ## 默认配置
 
@@ -157,7 +159,7 @@ LIUQIN_RAM_GB=8 scripts/build-mac.sh pack 0.1.5
 | 项目 | 值 | 来源 |
 | --- | --- | --- |
 | UniXNU 核心、uefi-sheng | 固定 `733ec93`、`f8cd578` | 核心之后的 `main` 与 `patches/unixnu/0004` 冲突 |
-| 内存布局 | `owned_memory_size = 0x180000000`，高位 `0x800000000` 起归内核；低位 2 GiB 里空闲的部分经 `owned_memory_outside_reserved` 排除后也交给系统。系统看到 10.98 GiB | 本机 `/proc/iomem`；[1696108518/UniXNU-liuqin-ipados27](https://github.com/1696108518/UniXNU-liuqin-ipados27) 的 12 GB 真机 |
+| 内存布局 | `owned_memory_size = 0x180000000`，高位 `0x800000000` 起归内核；低位 2 GiB 里空闲的部分经 `owned_memory_outside_reserved` 排除后也交给系统；其中 `0xF4000000` 起的 64 MiB 留给外接显示器的两块缓冲区（`package/ShengExternalDisplay.cpp`）。系统看到 10.98 GiB | 本机 `/proc/iomem`；[1696108518/UniXNU-liuqin-ipados27](https://github.com/1696108518/UniXNU-liuqin-ipados27) 的 12 GB 真机 |
 | 从 Mac 装时的 `userdata` | `first_lba = 2758144`、`last_lba = 61731834`、`lba_bytes = 4096`（256 GB 机型） | 本机只读实测（`sda35`，241,556,238,336 字节）。用 `installer.img` 装时，分区由平板上的安装程序按实际容量划 |
 | Data 卷 | `data_gib = 200`（从 Mac 装）；安装包里按分区大小选，24 到 480 GiB | |
 | 触摸固件 | `touch-fw=0`，华星屏 | 本机面板 `mdss_dsi_m81_42_02_0b`；天马屏（`m81_36_02_0a`）要用 `touch-fw=1`，安装程序会换 |
@@ -210,7 +212,7 @@ python3 "$UNIXNU_DEVICE/scripts/build-userdata-macos.py" --page-size 16k
 ./unixnu bootimg -D "$UNIXNU_DEVICE" --uefi "$UNIXNU_UEFI"
 ```
 
-- 第一步之前要给 UniXNU 打上 `patches/` 里 `unixnu/`、`adrenometal/`、`gopframebuffer/`、`darwinboot/` 的补丁。`scripts/package.sh` 会自己打，已经打过的跳过；改了一个打过的补丁，要先把旧的撤掉。
+- 第一步之前要给 UniXNU 打上 `patches/` 里 `unixnu/`、`adrenometal/`、`gopframebuffer/`、`applekeystorestate/`、`armdtplatform/`、`darwinboot/` 的补丁。`scripts/package.sh` 会自己打，已经打过的跳过；改了一个打过的补丁，要先把旧的撤掉。
 - `prepare-macos-install.py` 给三个系统镜像算出完整的块哈希表，和 `scripts/policies/macos-27.3-26C5035r/` 里的签名策略核对；`build-userdata-macos.py` 把系统和哈希表做成一个镜像。平板读每一块时都按它校验，没有跳过校验的路径。
 - 没有选用的上游模块（指纹、面板电源等）由 `scripts/gen-liuqin-weak-defaults.py` 在构建时补上空的默认实现。
 - 数据卷模板、设备编号和所有构建产物都只留在本机，不提交。

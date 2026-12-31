@@ -97,14 +97,16 @@ int auth_retries(void) {return (int)a.retries;}
 int auth_last(void) {return a.last_result;}
 int auth_finished(void) {return a.state == ChargeDone || a.state == ChargeFailed;}
 int auth_failed(void) {return a.state == ChargeFailed;}
+int auth_moved(void) {return a.moved;}
+int auth_result(void) {return a.result;}
 /* The board's properties one slow refresh asks for, in order. */
-unsigned refresh_properties(uint8_t *out) {
+unsigned refresh_properties(uint8_t *out, unsigned moved) {
     ShengBattmgr b; uint8_t q[24], r[24]; unsigned n = 0;
-    sheng_battmgr_init(&b); sheng_battmgr_refresh(&b, 1);
+    sheng_battmgr_init(&b); b.moved = (uint8_t)moved; sheng_battmgr_refresh(&b, 1);
     while (sheng_battmgr_next(&b, q)) {
         memcpy(r, q, 12); memcpy(r + 12, q + 16, 4); memset(r + 16, 0, 8);
         if (q[8] == SHENG_BATTMGR_OP_BOARD_GET) out[n++] = q[16];
-        sheng_battmgr_receive(&b, r, 24);
+        if (sheng_battmgr_receive(&b, r, 24) == BmIgnored) return 0;
     }
     return n;
 }
@@ -128,7 +130,13 @@ GAUGE_KEY, SEEDS, ADAPTER_KEYS = TABLES['gauge_keys'][0], TABLES['session_seeds'
 DIGEST, CONNECTOR, AUTHENTIC, REAL_TYPE, VDM, PORT, ADAPTER_ID, SVID, PERMIT, PDO2, VDM_STATE, PUMP, SUSPEND, FAST, SLAVE = 1, 2, 3, 6, 7, 16, 17, 18, 19, 20, 21, 24, 37, 38, 139
 LIMIT = 0x3100 + 10                                       # the battery's property 10, written with another opcode
 PPS_LIMITS = (12200, 9800, 8600, 7800, 6750, 5750, 5500, 4750, 3900, 2800, 2500, 2000, 1700, 1200, 700, 280)     # the firmware's table, mA
-MAY_WRITE = {DIGEST, CONNECTOR, AUTHENTIC, SLAVE, PERMIT, SUSPEND} | {VDM + i for i in range(1, 8)}
+MAY_WRITE = {DIGEST, CONNECTOR, AUTHENTIC, PERMIT, SUSPEND} | {VDM + i for i in range(1, 8)}
+# The board's properties from 119 on, as the owner's firmware answers them: per gauge the design's charge, what remains, the full charge, the
+# health twice, cycles, the fast charge flag, the highest current and voltage and so on; and of both the voltage, level, temperature and current.
+GAUGES = {119: 4310000, 120: 1565000, 121: 3985000, 122: 96, 123: 95, 124: 226, 125: 0, 126: 5000000, 127: 4480, 128: 31, 129: 1000, 130: 1900000, 131: 32,
+          132: 31, 133: 33, 134: 40, 135: 1900000, 138: 1, 140: 3985, 141: 40, 142: 32, 143: -1026000, 144: 25, 145: 27, 146: 0, 147: 3984, 148: 39,
+          149: 32, 150: -983000, 151: 4290000, 152: 1448000, 153: 3927000, 154: 97, 155: 96, 156: 226, 157: 0, 158: 5000000, 159: 4480, 160: 31,
+          161: 1000, 162: 1900000, 163: 32, 164: 31, 165: 33}
 
 
 def words(data):
@@ -138,11 +146,14 @@ def words(data):
 class Tablet:
     """The firmware with what hangs on it, and the owner's loop (ShengBattery.cpp pump)."""
 
-    def __init__(self, lib, crypto, enabled=True, standard=1, **supply):
+    def __init__(self, lib, crypto, enabled=True, standard=1, moved=0, gauges=None, **supply):
         self.lib, self.now, self.online = lib, 1000, False
+        self.moved, self.slave = moved, SLAVE + moved
+        self.answers = {prop + moved: value for prop, value in (GAUGES | (gauges or {})).items()} | {118 + i: 58 for i in range(1, moved + 1)}
         self.supply = dict(real=8, port=31, pdo2=0x9c, svid=0x2717, shy=False, genuine=True, contract_ms=0, host=1) | supply
         self.gauges = [GAUGE_KEY, TABLES['gauge_keys'][1]]
-        self.props, self.log, self.problems, self.challenge, self.permit = {AUTHENTIC: 0, SLAVE: 0}, [], [], None, None
+        self.props, self.log, self.problems, self.challenge, self.permit = {AUTHENTIC: 0, self.slave: 0}, [], [], None, None
+        self.asked = []                                    # the properties read
         self.connector, self.battery, self.refuse, self.silent, self.host_asked, self.host_since = 300, 3000, {}, {}, 0, 0
         self.attached_ms = self.last_battery = 0
         # A fast charge begins with the permission; from then on, with this charger, without it too, whenever the limit is above 2000 mA.
@@ -178,7 +189,9 @@ class Tablet:
     def firmware(self):
         """The limit of the battery's current, which a level brings down by 200 mA a second, and the charge pumps."""
         level = 0 if self.deaf else self.props.get(LIMIT, 0)
-        free, passed = 12200 if self.permit else 5400, self.now - self.limit_ms
+        # Without both marks 2000 mA, whatever else is permitted (the firmware's set_xm_power_supply_properties).
+        marked = self.props[AUTHENTIC] == 1 and self.props[self.slave] == 1
+        free, passed = 2000 if not marked else 12200 if self.permit else 5400, self.now - self.limit_ms
         want = min(free, PPS_LIMITS[level])
         self.limit = max(want, min(self.limit, free) - passed / 5) if want < self.limit else want
         self.limit_ms = self.now
@@ -205,7 +218,7 @@ class Tablet:
         def scalar(value=0, result=0):
             return frame[:12] + struct.pack('<IIi', number, value & 0xffffffff, result)
         if op in (0x31, 0x51):
-            if prop not in MAY_WRITE | {LIMIT}:
+            if prop not in MAY_WRITE | {LIMIT, self.slave}:
                 self.problems.append(f'wrote property {prop}')
             if self.refuse.get(prop):
                 self.refuse[prop] -= 1
@@ -251,12 +264,15 @@ class Tablet:
             key = ADAPTER_KEYS[self.seed] if self.supply['genuine'] else bytes(32)
             digest = hmac.new(key, self.words + struct.pack('>I', 0xa661), hashlib.sha256).digest()
             return frame[:12] + struct.pack('<I', prop) + words(digest[:16])
+        self.asked.append(prop)
         there = self.online and self.now - self.attached_ms >= self.supply['contract_ms']
         if there and self.supply['svid'] and (self.host_given or not self.supply['shy']):
             self.named = self.supply['svid']
         live = {REAL_TYPE: self.supply['real'] if there else 0, PORT: self.supply['port'] if there else 25,
                 PDO2: self.supply['pdo2'] if there else 0, PUMP: (650 if self.low or self.weak else 1400) if self.fast else 39,
                 PUMP + 1: (560 if self.low or self.weak else 1350) if self.fast else 39, FAST: int(self.fast), 30: self.level, SVID: self.named, ADAPTER_ID: 0xa661}
+        if prop in self.answers and prop != self.slave:
+            return scalar(self.answers[prop]) if self.answers[prop] is not None else scalar(result=-5)
         return scalar(live[prop] if prop in live else self.props.get(prop, 0))
 
     def run(self, ms, observe=True):
@@ -464,6 +480,37 @@ def main():
         for which in (0, 1):
             t = tablet(svid=0x2717 * which); t.gauges[which] = bytes(32); t.attach(); t.run(60000)
             check(1 not in t.writes(PERMIT) and lib.auth_failed() and lib.auth_attempts() == 0 and lib.auth_blocked() & 2, f'gauge {which + 1}')
+        # Firmware that numbers the second gauge otherwise (issue 28: three higher). Its mark goes where that firmware keeps it, or nowhere.
+        def scans(t):
+            return t.asked.count(168)
+        for moved in range(15):
+            t = tablet(moved=moved); t.attach(); t.run(20000)
+            check(t.permit == 1 and t.fast and t.limit == 12200 and lib.auth_moved() == moved, f'moved by {moved}: {lib.auth_moved()}, {t.limit} mA')
+            check([(p, v) for _, p, v in t.log if p in (AUTHENTIC, SLAVE, SLAVE + moved)] == [(AUTHENTIC, 1), (SLAVE + moved, 1)], f'moved by {moved}: the marks')
+            took = next(when for when, p, v in t.log if (p, v) == (PERMIT, 1)) - t.attached_ms; check(took < 12000, f'permitted after {took} ms')
+        t = tablet(moved=3); t.attach(); t.run(20000); t.props[t.slave] = 0; t.run(100); check(not t.fast and t.limit == 2000, 'one mark alone: 2000 mA, as the issue shows')
+        t = tablet(moved=3); t.attach(); t.run(20000)
+        for _ in range(3):
+            t.attach(False); t.run(3000); t.attach(); t.run(15000)
+        check(t.permit == 1 and scans(t) == 1, 'the numbers are looked for once')
+        t.switch(crypto, 0); t.run(3000); t.switch(crypto, 1); t.run(20000); check(t.permit == 1 and scans(t) == 1, 'also when it is switched off and on')
+        t.battery = 4500; t.run(70000); check(not t.fast and t.limit == 2000 and t.props[LIMIT] == 11, 'heat ends it there as well'); t.battery = 3000; t.run(12000)
+        lib.auth_sleep(1, t.now); t.run(30); check(t.permit == 0 and t.props[LIMIT] == 11 and lib.auth_may_sleep(), 'and a sleep'); lib.auth_sleep(0, t.now)
+        full = {119: 3985000, 120: 3985000, 151: 3927000, 152: 3927000}
+        for moved in (0, 3):
+            t = tablet(moved=moved, gauges=full); t.attach(); t.run(20000); check(t.permit == 1 and lib.auth_moved() == moved, f'a full battery: {lib.auth_moved()}')
+            t = tablet(moved=moved, gauges={144: None, 146: None, 160: None}); t.silent = {130: 1, 131: 1}; t.attach(); t.run(30000)
+            check(t.permit == 1 and lib.auth_moved() == moved, 'some that this firmware does not answer')
+            t = tablet(moved=moved, gauges={120: 0, 152: 0}); t.attach(); t.run(9000); check(not t.permit and lib.auth_moved() == -1 and lib.auth_result() == -78, 'an empty battery')
+            t.answers |= {120 + moved: 52000, 152 + moved: 49000}; t.run(50000); check(t.permit == 1 and t.fast, 'which has taken some charge')
+        unlike = (('further away than is looked', dict(moved=16)), ('the second gauge moved alone', dict(gauges={152: 32, 153: -1026000, 155: 1448000, 156: 3927000, 157: 97})),
+                  ('gauges that say nothing', dict(gauges={121: 0, 153: 0})), ('something else where the mark should be', dict(moved=3)))
+        for name, more in unlike:
+            t = tablet(**more); t.props[t.slave] = 3985 * (more.get('moved') == 3); t.attach(); t.run(600000)
+            check({p for _, p, _ in t.log} <= {PERMIT, LIMIT, CONNECTOR, AUTHENTIC, DIGEST} and 1 not in t.writes(PERMIT), f'{name}: {sorted({p for _, p, _ in t.log})}')
+            check(lib.auth_blocked() & 2 and lib.auth_failed() and scans(t) == 10 and not t.fast, f'{name}: {scans(t)} times')
+        t = tablet(); t.silent = {i: 1 for i in range(120, 168)}; t.attach(); t.run(9000 + 12000); check(scans(t) == 0, 'no answers: given up for now')
+        t.silent = {}; t.run(40000); check(t.permit == 1, 'and looked for again')
         # Left permitted by whatever ran before.
         t = tablet(); t.permit = 1; t.props[PERMIT] = 1; t.run(12000); check(t.permit == 0, 'a permission found at the start')
         t.permit = t.props[PERMIT] = 1; t.run(12000); check(t.permit == 0, 'a permission nobody here gave')
@@ -607,8 +654,9 @@ def main():
             check(not t.problems, f'{t.supply}: {sorted(set(t.problems))}')
 
         properties = (ctypes.c_uint8 * 32)()
-        n = lib.refresh_properties(properties)
-        check(list(properties[:n]) == [120, 121, 152, 153, 6, 46, 19, 3, 139, 37], f'board properties read: {list(properties[:n])}')
+        for moved in (0, 3):
+            n = lib.refresh_properties(properties, moved)
+            check(list(properties[:n]) == [120 + moved, 121 + moved, 152 + moved, 153 + moved, 6, 46, 19, 3, 139 + moved, 37], f'board properties read: {list(properties[:n])}')
 
         temperature, busy, others = ctypes.c_int(), ctypes.c_uint(), ctypes.c_uint32()
         def adc(value, wait=0, fault=0):

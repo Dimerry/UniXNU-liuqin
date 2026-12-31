@@ -2311,14 +2311,14 @@
    "parameters": ""
   },
   "390": {
-   "name": "opaque390_117154",
-   "returns": "void",
-   "parameters": ""
+   "name": "isochronousFilterInterrupt",
+   "returns": "bool",
+   "parameters": "IOFilterInterruptEventSource *"
   },
   "391": {
-   "name": "opaque391_225204",
+   "name": "isochronousInterrupt",
    "returns": "void",
-   "parameters": ""
+   "parameters": "IOInterruptEventSource *,int"
   },
   "392": {
    "name": "opaque392_173046",
@@ -2326,9 +2326,9 @@
    "parameters": ""
   },
   "393": {
-   "name": "opaque393_337423",
+   "name": "ioInterrupt",
    "returns": "void",
-   "parameters": ""
+   "parameters": "IOInterruptEventSource *,int"
   },
   "394": {
    "name": "opaque394_124790",
@@ -2351,9 +2351,9 @@
    "parameters": ""
   },
   "398": {
-   "name": "opaque398_178090",
-   "returns": "void",
-   "parameters": ""
+   "name": "ringDoorbell",
+   "returns": "IOReturn",
+   "parameters": "uint32_t,uint32_t"
   },
   "399": {
    "name": "opaque399_133021",

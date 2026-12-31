@@ -21,16 +21,16 @@
 
 ✅ 支持　🟡 部分支持　❌ 暂不支持
 
-以下状态基于 **`0.4.4`** 在真机（小米平板 6 Pro，12 GB + 256 GB，华星屏，HyperOS 3 底包）上实测更新；基础系统承接自上游 `0.2.6` / `0.3.0`。别的内存、容量和屏幕见[支持的机型](#支持的机型)。上游历史测试记录见 [reports/ram-starts.md](reports/ram-starts.md) 和 [reports/installer-runs.md](reports/installer-runs.md)。
+以下状态基于 **`0.4.10` + `0.4.4` 社区功能融合版** 在真机（小米平板 6 Pro，12 GB + 256 GB，华星屏，HyperOS 3 底包）上实测更新；基础系统承接自上游 `0.2.6` / `0.3.0`，并合入上游 `0.4.10` 的扩展坞、外接显示器、充电修复，以及 0.4.4 社区硬件功能和 Dimerry 的 PR #34 / 8 GB 低位内存。别的内存、容量和屏幕见[支持的机型](#支持的机型)。记录在 [reports/ram-starts.md](reports/ram-starts.md) 和 [reports/installer-runs.md](reports/installer-runs.md)。
 
 ### 系统与性能
 
 | 状态 | 功能 | 说明 |
 | :---: | --- | --- |
 | ✅ | 系统 | macOS 27.3 测试版（26C5035r），开机自动登录到桌面，只有桌面，不再打开上次的访达窗口；只能运行 arm64 应用 |
-| 🟡 | 处理器与内存 | 八核全部启用；12 GB 机型可用 10.98 GiB。8 GB 机型实验性启用 1,055 MiB 低位内存后可用约 6.88 GiB（仅在天马屏单系统上验证过临时启动；0.3.0 / 0.4.4 安装包仍为约 5.74 GiB，需使用包含该实验的 8 GB 构建） |
+| 🟡 | 处理器与内存 | 八核全部启用；12 GB 机型可用 10.98 GiB。8 GB 机型实验性启用 1,055 MiB 低位内存后可用约 6.82 GiB（其中 64 MiB 留给外接显示器缓冲；仅在天马屏单系统上验证过临时启动；0.3.0 / 0.4.4 安装包仍为约 5.74 GiB，需使用包含该实验的 8 GB 构建） |
 | ✅ | 存储 | 装在内置存储里，文件和设置在重启后保留。安装程序会给 macOS 单独分一个区，安卓留多少自己选 |
-| ✅ | 状态栏 | MiPadTools：菜单栏显示处理器、内存、网速和整机功耗，点开是详细面板，内置 **60/120 Hz 刷新率切换、自动旋转开关与自动亮度开关**；随镜像自带，登录后自动打开 |
+| ✅ | 状态栏 | MiPadTools：菜单栏显示处理器、内存、网速和整机功耗，点开是详细面板，内置 **60/120 Hz 刷新率切换、自动旋转开关与自动亮度开关**；随镜像自带，登录后自动打开。点面板右上角的叉或面板外面收起；有新版本时图标前面多一个绿色标记（标记还没有在平板上试过）。从 0.4.10 起读数会常驻菜单栏，面板里的“菜单栏常驻”开关可以关掉它，重启后保持所选（还没有在平板上试过） |
 | ✅ | 安装与开机 | 安装在平板上完成，装好以后不用电脑就能开机进 macOS。输完密码约 6 秒进桌面，之后约一分钟里各个程序陆续启动，会慢一些。安装时自己设账户、选语言和地区，以及只装 macOS，是 [@Dimerry](https://github.com/Dimerry) 在自己的平板上试过的，项目的平板上没有试过 |
 | ✅ | Mac & Android 双系统 | 开机先出现选择页，可以选 macOS、安卓或“安装与更新”，点屏幕或者按键；两边的数据互不影响。“恢复安卓”只在虚拟机里走通过。见[关于 Mac & Android 双系统](#关于-mac--android-双系统) |
 | ✅ | 在平板上更新 | 平板自己从本仓库下载新版本并更新，不用电脑，文件和设置都保留。见[关于更新](#关于更新) |
@@ -41,14 +41,15 @@
 
 | 状态 | 功能 | 说明 |
 | :---: | --- | --- |
-| ✅ | 显示与图形 | Adreno 730 硬件加速（TurnipMetal + GPU/Mesa 性能调优 + Core Image 修复）；**原生 120 Hz 高刷新率**，支持在 MiPadTools 一键切换 **60 Hz / 120 Hz**，一档 HiDPI 缩放（1440 × 900）。Safari 测试网页 120 fps 需先关闭功能标志里的 `Prefer Page Rendering Updates near 60fps` |
+| ✅ | 显示与图形 | Adreno 730 硬件加速（TurnipMetal + GPU/Mesa 性能调优 + Core Image 修复）；**原生 120 Hz 高刷新率**，支持在 MiPadTools 一键切换 **60 Hz / 120 Hz**，默认 HiDPI 缩放 1440 × 900；从 0.4.10 起也可以在系统设置里换别的分辨率，之前换了以后图标会反复闪的问题已修复。Safari 测试网页 120 fps 需先关闭功能标志里的 `Prefer Page Rendering Updates near 60fps` |
 | ✅ | 亮度与自动亮度 | 手动调节亮度 + **SLPI 环境光传感器（ALS）连续自动亮度**，可在 MiPadTools 中开关 |
 | ✅ | 自动旋转 | **SLPI 重力传感器四向自动旋转**（0°/90°/180°/270°），显示画面、手指触控与手写笔坐标同步旋转，可在 MiPadTools 中锁定/开启 |
 | 🟡 | 触屏 | 基本可用；支持多点触控并随屏幕四向旋转自动对齐坐标，但多种场景下会失灵、长按无法保持，正在修复（见[已知问题](#已知问题)） |
 | ✅ | 手写笔与磁吸充电弹窗 | **小米灵感触控笔 2 代（NT36532 / WGP）**，支持悬停、压感（`pmax=2048`）、倾斜、按键与 16 ms 平滑拖拽节流（无边记/备忘录书写跟手）；笔吸上磁吸充电条时通过 ADSP PMIC GLINK 实时检测吸附、无线充电状态与笔电量，顶部弹出类 Apple Pencil 悬浮胶囊窗（`liuqin-pen-hud`） |
 | ✅ | 屏幕键盘 | 没有接键盘时，点输入框会从底部弹出，锁屏和开机的登录页也能用（登录页用的是系统自带的键盘） |
 | ✅ | 键盘保护套 | 按键和触控板可用；触控板最多识别三根手指，手势要设成“用三指轻扫” |
-| ❌ | 夜览、外接显示器 | |
+| 🟡 | 外接显示器 | 从 0.4.10 起，用带 HDMI 或 DP 口的扩展坞、转接头接显示器，macOS 把它当作第二块屏幕，镜像或扩展在系统设置里选。12 GB 的平板上用 C 转 DP 的扩展坞接 1920×1080、165 Hz 的显示器正常；HDMI、更高的分辨率和 8 GB 的平板还没有试过，8 GB 上现在的做法不会出画面；没有声音 |
+| ❌ | 夜览 | |
 
 ### 网络与外设
 
@@ -57,15 +58,15 @@
 | ✅ | Wi-Fi | 从系统菜单连接 WPA2 网络，开机和睡眠唤醒后自动连上存过的网络；WPA3 已写好，没有试过。从 0.2.6 起每台平板用自己的 Wi‑Fi 地址，同一个网络里可以有几台；从旧版更新上来，这个地址会变一次，路由器上按它设过固定 IP 或白名单的要改一下。在有的网络里，同一个 Wi‑Fi 上的别的设备过一阵子会连不上平板（比如 SSH），平板自己上网不受影响 |
 | ✅ | 蓝牙 | 能发现和连接设备；配对在重启后是否保留还没有确认 |
 | ✅ | 隔空投送 | 能搜到设备、能接收照片和视频；一次收到几个时，要在“照片”里再点一下“导入所有新项目”。从平板往外发还没有确认 |
-| ❌ | USB-C 外设 | 数据口现在只向电脑输出启动日志，不能接键鼠、U 盘和扩展坞 |
+| 🟡 | USB-C 外设 | 从 0.4.10 起插上扩展坞或转接头会自动切换，用来接鼠标、键盘和 2.4G 接收器，速度是 USB 2.0；拔掉后回到向电脑输出启动日志。更早的版本里数据口只能输出日志。接扩展坞实测：鼠标和键盘正常，硬盘能读能写，扩展坞的供电口可以给平板充电 |
 
 ### 电源
 
 | 状态 | 功能 | 说明 |
 | :---: | --- | --- |
-| ✅ | 电池与充电 | 显示电量和功率；普通充电约 15 到 18 W |
-| ✅ | 快充 | 默认打开，小米充电器和支持 PPS 的 PD 充电器插上就用。发布前的测试版上实测：小米 33 W 的约 23 W，67 W 的充进电池约 45 W。电池到 45 °C、接口太热或合盖睡眠时，电流会降到约 2 A。别的牌子还没有试过，第一次用时请看着点；macOS 卡死时平板不会自己降电流，只剩充电固件的保护。不想快充，在“终端”里运行 `sudo sysctl kern.fastcharge=0`，到重启为止。在 0.1.20 上打开过快充的，关掉开关停不下来，请拔掉充电器再更新 |
-| 🟡 | 睡眠与唤醒 | 合盖或按电源键睡眠，开盖或按电源键唤醒，唤醒后要输密码；电源键睡眠、锁屏和唤醒后触控已加入修复，并在 8 GB 天马屏上验证。刚睡下就唤醒时仍要等锁屏准备好才亮屏；长时间睡眠和更多场景还在观察 |
+| ✅ | 电池与充电 | 显示电量和功率；普通充电约 15 到 18 W。0.3.0 和更早的版本里，充电时系统显示的电量不往上走，离充满的时间也不对，0.4.10 改好了 |
+| ✅ | 快充 | 默认打开，小米充电器和支持 PPS 的 PD 充电器插上就用。发布前的测试版上实测：小米 33 W 的约 23 W，67 W 的充进电池约 45 W。电池到 45 °C、接口太热或合盖睡眠时，电流会降到约 2 A。别的牌子还没有试过，第一次用时请看着点；macOS 卡死时平板不会自己降电流，只剩充电固件的保护。不想快充，在“终端”里运行 `sudo sysctl kern.fastcharge=0`，到重启为止。有的平板充电固件版本不同，到 0.3.0 为止快充启动不了，一直不到 20 W（[#28](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/28)），从 0.4.10 起会先认出固件的编号，还没有在这样的平板上试过。在 0.1.20 上打开过快充的，关掉开关停不下来，请拔掉充电器再更新 |
+| 🟡 | 睡眠与唤醒 | 合盖或按电源键睡眠，开盖或按电源键唤醒，唤醒后要输密码；电源键睡眠、锁屏和唤醒后触控已加入修复，并在 8 GB 天马屏上验证。刚睡下就唤醒时仍要等锁屏准备好才亮屏；睡很久以后的唤醒还在观察。睡着时只有处理器停下，别的芯片还通着电：由一晚的读数推算，每小时约掉 7 % 的电，过夜请接着充电器或关机 |
 | ✅ | 温度保护 | 过热时自动降频 |
 | 🟡 | 低电量模式 | 已写好，没有试过 |
 
@@ -209,7 +210,8 @@ macOS 自己的“软件更新”装不上，请在系统设置里关掉自动�
 
 | 日期 | 变化 |
 | --- | --- |
-| 2026-12-31 | [0.4.4](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos/releases/tag/0.4.4)（本分支社区功能融合版，12 GB 机型）：新增 120 Hz 原生刷新率与 MiPadTools 60/120 Hz 切换；前后双摄像头（IMX596 + S5KJN1，Virtual UVC 1.1，已修正后置正向无镜像）；SLPI 四向自动旋转与连续自动亮度（含菜单栏开关）；小米灵感触控笔 2 代（悬停/压感/倾斜/16 ms 平滑拖拽）；ADSP PMIC GLINK 磁吸充电检测与类 Apple Pencil 顶部悬浮弹窗（`liuqin-pen-hud`）；麦克风降噪、GPU/TurnipMetal 调优与 Core Image 修复 |
+| 2026-12-31 | [0.4.10](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.4.10)：接扩展坞可以用鼠标、键盘、2.4G 接收器和硬盘，12 GB 的平板还能接显示器。内屏可以换分辨率，不再闪。充电时系统电量会跟着涨，离充满的时间也对了。MiPadTools 的读数可以常驻菜单栏。有的平板快充一直不到 20 W，这一版换了认固件的办法，还没有在那样的平板上试过 |
+| 2026-12-31 | [0.4.4](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos/releases/tag/0.4.4)（社区功能融合版，12 GB 机型）：新增 120 Hz 原生刷新率与 MiPadTools 60/120 Hz 切换；前后双摄像头（IMX596 + S5KJN1，Virtual UVC 1.1，已修正后置正向无镜像）；SLPI 四向自动旋转与连续自动亮度（含菜单栏开关）；小米灵感触控笔 2 代（悬停/压感/倾斜/16 ms 平滑拖拽）；ADSP PMIC GLINK 磁吸充电检测与类 Apple Pencil 顶部悬浮弹窗（`liuqin-pen-hud`）；麦克风降噪、GPU/TurnipMetal 调优与 Core Image 修复 |
 | 2026-12-30 | [0.3.0](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.3.0)：修好 8 GB 内存的平板装好后卡在苹果标志。12 GB 的平板没有功能变化 |
 | 2026-12-30 | [0.2.6](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.2.6)：可以登录 Apple 账户，iCloud 云盘、App Store 和“查找”都能用。快充默认打开，太热、合盖或关掉开关时会停下来。每台平板用自己的 Wi‑Fi 地址，开机后更稳定地自动连上。开机只显示桌面，不再打开上次的访达窗口。MiPadTools 可以点叉或点旁边收起，有新版本时菜单栏显示绿色标记，去掉了鼠标和触控板反向 |
 | 2026-12-30 | [0.1.20](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.1.20)：输完密码不再黑屏，从登录到壁纸画好由约 23 秒缩短到约 6 秒；忙的时候内存跑得更快。睡眠唤醒后自动重连 Wi‑Fi，亮屏时直接是锁屏，不会先露出桌面。可以在系统设置里改用户名和密码，登录页有屏幕键盘。安装程序会自动检测机型，支持社区适配的 8 GB 内存和天马屏，安装时可以自己设账户、语言和地区，或者只装 macOS |
@@ -241,7 +243,7 @@ macOS 自己的“软件更新”装不上，请在系统设置里关掉自动�
 | 项目 | 用在哪里 |
 | --- | --- |
 | [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) | 让 macOS 在这类平板上启动的公共核心：内核补丁、系统配置和构建系统 |
-| [UniXNU/UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng) | 小米平板 6S Pro 的移植，音频、电池、Wi-Fi 接口等许多部分以它为底 |
+| [UniXNU/UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng) | 小米平板 6S Pro 的移植，音频、电池、Wi-Fi 接口、外接显示器等许多部分以它为底 |
 | [Dimerry/UniXNU-liuqin](https://github.com/Dimerry/UniXNU-liuqin) | 小米平板 6 Pro 的移植，本仓库从它开始 |
 | [jcs66/UniXNU-liuqin-ipados27](https://github.com/jcs66/UniXNU-liuqin-ipados27) | 同型号平板的移植：存储、USB、Wi-Fi 底层和睡眠唤醒的实机参数 |
 | [Dimerry](https://github.com/Dimerry)、[ClozyA](https://github.com/ClozyA)、[qyxxw998](https://github.com/qyxxw998)、[Cocoeasy](https://github.com/Cocoeasy) | 本仓库的社区适配：8 GB 内存的布局、天马屏、其他容量；找到并修复 8 GB 华星屏卡在苹果标志的原因（Cocoeasy）；安装时自己设置账户、语言和地区，以及只装 macOS（Dimerry） |
@@ -274,7 +276,7 @@ macOS 自己的“软件更新”装不上，请在系统设置里关掉自动�
 | [QcaBluetooth](https://github.com/UniXNU/QcaBluetooth)、[daimile2/renoir_xnu_bluethooth](https://github.com/daimile2/renoir_xnu_bluethooth)、[ianchb/sm8550-mainline](https://github.com/ianchb/sm8550-mainline)、[ianchb/debian-sheng](https://github.com/ianchb/debian-sheng)、[bluez/bluez](https://github.com/bluez/bluez) | 蓝牙 |
 | [Mesa](https://gitlab.freedesktop.org/mesa/mesa)（Turnip）、[UniXNU/AdrenoMetal](https://github.com/UniXNU/AdrenoMetal)、[llvm/llvm-project](https://github.com/llvm/llvm-project) | 显卡驱动和着色器编译器 |
 | [lenzhang/UniXNU-xiaomipad8pro](https://github.com/lenzhang/UniXNU-xiaomipad8pro)、[Droid-VM/UniXNU](https://github.com/Droid-VM-UniXNU/UniXNU)、[Thxsry/unixnu-elden](https://github.com/Thxsry/unixnu-elden) | 显卡驱动里的几个 Mesa 补丁 |
-| [yzddmr6/linux-sm8450-liuqin](https://github.com/yzddmr6/linux-sm8450-liuqin)、[yzddmr6/xiaomipad-6pro-mainline](https://github.com/yzddmr6/xiaomipad-6pro-mainline) | 小米平板 6 Pro 的主线 Linux：键盘保护套、扬声器、快充流程和板级资料；安装程序就运行在它的内核上 |
+| [yzddmr6/linux-sm8450-liuqin](https://github.com/yzddmr6/linux-sm8450-liuqin)、[yzddmr6/xiaomipad-6pro-mainline](https://github.com/yzddmr6/xiaomipad-6pro-mainline) | 小米平板 6 Pro 的主线 Linux：键盘保护套、扬声器、外接显示器、快充流程和板级资料；安装程序就运行在它的内核上 |
 | [linux-apfs/linux-apfs-rw](https://github.com/linux-apfs/linux-apfs-rw) | 安装程序的 `apfs.ko`：在平板上把选好的账户、语言和地区写进新的数据卷 |
 | [FFT-infra/QcomXnuUsbDebug](https://github.com/FFT-infra/QcomXnuUsbDebug)、[AsahiLinux/m1n1](https://github.com/AsahiLinux/m1n1) | 经 USB 输出启动日志 |
 | [linux-firmware](https://gitlab.com/kernel-firmware/linux-firmware) | 蓝牙固件 |

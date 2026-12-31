@@ -13,7 +13,7 @@ const char *sheng_battmgr_revision(void) {return LIUQIN_BATTMGR_REVISION;}
  * USB: online 0, voltage now 1 (uV), voltage max 2, current now 3 (uA), current max 4, input current limit 5, type 6, adapter type 7.
  * Board, as liuqin numbers them (ShengChargeAuth.h has the source; sheng's numbers differ from the fifth on): battery authenticated 3,
  * adapter type 6, PD adapter authenticated 19, input suspended 37, adapter watts 46, the fuel gauges 120/121 and 152/153, second gauge
- * authenticated 139. */
+ * authenticated 139. Some firmware has those from 119 on a few numbers higher (moved). */
 static const struct {uint8_t opcode, property, slow;} kFields[BmFields] = {
     [BmStatus] = {SHENG_BATTMGR_OP_BATTERY_GET, 0, 0},
     [BmPresent] = {SHENG_BATTMGR_OP_BATTERY_GET, 2, 0},
@@ -50,6 +50,12 @@ static const struct {uint8_t opcode, property, slow;} kFields[BmFields] = {
     [BmInputSuspend] = {SHENG_BATTMGR_OP_BOARD_GET, 37, 0},
 };
 #define NO_CYCLE 0xff
+enum {MovesFrom = 119};
+static uint32_t property_of(const ShengBattmgr *b)
+{
+    const uint32_t property = kFields[b->cursor].property;
+    return property + (kFields[b->cursor].opcode == SHENG_BATTMGR_OP_BOARD_GET && property >= MovesFrom ? b->moved : 0u);
+}
 
 static void put32(uint8_t *p, uint32_t v) {p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);}
 static uint32_t le32(const uint8_t *p) {return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;}
@@ -137,7 +143,7 @@ uint32_t sheng_battmgr_next(ShengBattmgr *b, uint8_t out[SHENG_BATTMGR_REQUEST_B
     if (b->cursor == NO_CYCLE || b->cursor >= BmFields) return 0;
     header(out, kFields[b->cursor].opcode);
     put32(out + 12, 0);
-    put32(out + 16, kFields[b->cursor].property);
+    put32(out + 16, property_of(b));
     put32(out + 20, 0);
     b->in_flight = 1;
     return SHENG_BATTMGR_REQUEST_BYTES;
@@ -222,7 +228,7 @@ int sheng_battmgr_receive(ShengBattmgr *b, const uint8_t *data, uint32_t length)
     }
     if (b->cursor == NO_CYCLE || b->cursor >= BmFields || !b->in_flight || length < 24) {b->ignored++; return BmIgnored;}
     const uint32_t property = le32(data + 12), value = le32(data + 16), result = le32(data + 20);
-    if (opcode != kFields[b->cursor].opcode || property != kFields[b->cursor].property) {b->ignored++; return BmIgnored;}
+    if (opcode != kFields[b->cursor].opcode || property != property_of(b)) {b->ignored++; return BmIgnored;}
     b->responses++;
     if (result) {
         b->errors++;
@@ -281,9 +287,10 @@ void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s)
     s->full_mah = HAS(BmFull) ? V(BmFull) / 1000 : 0;
     s->design_mah = HAS(BmDesign) ? V(BmDesign) / 1000 : 0;
     s->cycles = HAS(BmCycles) ? V(BmCycles) : 0;
-    /* The gauge reports times in seconds, and a negative or huge value when it has none. */
-    s->time_to_empty_min = HAS(BmTimeToEmpty) && V(BmTimeToEmpty) > 0 && V(BmTimeToEmpty) < 100 * 3600 ? V(BmTimeToEmpty) / 60 : -1;
-    s->time_to_full_min = HAS(BmTimeToFull) && V(BmTimeToFull) > 0 && V(BmTimeToFull) < 100 * 3600 ? V(BmTimeToFull) / 60 : -1;
+    /* Minutes, and a negative or huge value when there is none. Taken for seconds before: macOS said 0:01 to full at 26 to 34 % with
+     * 4.4 A (71 to 79 min by the charge that is missing) and 0:08 left at 100 % with 843 mA of 7533 mAh (#29; 536 min). */
+    s->time_to_empty_min = HAS(BmTimeToEmpty) && V(BmTimeToEmpty) > 0 && V(BmTimeToEmpty) < 100 * 60 ? V(BmTimeToEmpty) : -1;
+    s->time_to_full_min = HAS(BmTimeToFull) && V(BmTimeToFull) > 0 && V(BmTimeToFull) < 100 * 60 ? V(BmTimeToFull) : -1;
     if (s->external) {
         const int adapter = HAS(BmUsbAdapter) && V(BmUsbAdapter) > 0 ? V(BmUsbAdapter) : HAS(BmUsbType) ? V(BmUsbType) : 0;
         s->adapter_family = family(adapter);

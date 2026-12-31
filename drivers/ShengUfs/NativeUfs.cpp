@@ -1800,13 +1800,14 @@ static bool hostBringUp (const char **why)
     }
     native_ufs_extra_stream = 0x80000000U | extraReport[0];
   }
-  // The display's streams (dpu=2 or more, or dpu-scanout), read here for the same reason: what the boot loader left for 0x2800 and 0x2802 (`iommus =
+  // The display's streams (dpu=2 or more, dpu-scanout, or dp=3), read here for the same reason: what the boot loader left for 0x2800 and 0x2802 (`iommus =
   // <&apps_smmu 0x2800 0x402>`; SM8475 hardware 2026-11-27: SMR 0x84022800 on bank 3), the first step of letting the display fetch the
   // compositor's pages. Nothing is written.
-  uint32_t dpu = 0, scanout = 0;
+  uint32_t dpu = 0, scanout = 0, external = 0;
   PE_parse_boot_argn ("dpu", &dpu, sizeof (dpu));
   PE_parse_boot_argn ("dpu-scanout", &scanout, sizeof (scanout));
-  if (dpu >= 2 || scanout) {
+  PE_parse_boot_argn ("dp", &external, sizeof (external));   // dp=3: whether the external display may use physical addresses
+  if (dpu >= 2 || scanout || external >= 3) {
     const uintptr_t s = gHost.smmu;
     const uint32_t idr0 = read32 (s, 0x20), idr1 = read32 (s, 0x24);
     const unsigned groups = (idr0 & 255) > 128 ? 128 : (idr0 & 255), banks = idr1 & 255;

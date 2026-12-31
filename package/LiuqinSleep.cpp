@@ -51,12 +51,15 @@ extern "C" void sheng_wifi_awdl_sleep_quiesce(void);   // WifiAwdl.cpp
 extern "C" void sheng_battery_sleep(int sleeping);   // ShengBattery.cpp: waits up to 3 s until fast charging is given up
 extern "C" void sheng_wifi_sleep_radio(int sleeping);   // WifiNet.cpp: waits up to 2 s for the radio to go off
 extern "C" void liuqin_touch_sleep_changed(void) __attribute__((weak_import));   // TouchProbe.cpp
+extern "C" void sheng_dp_sleep_quiesce(void) __attribute__((weak_import));   // ShengDp.cpp: a display on a dock is let go of
+extern "C" void sheng_dp_sleep_wake(void) __attribute__((weak_import));      // ShengDp.cpp: and looked for again
 extern "C" {
 // Read by BootLog.c and BootDiagExport.c: [0] stage (1 probing, 2 registered, negatives: the step that failed), [1] waits prepared,
 // [2] lid wakes, [3] power key wakes, [4] lid pin interrupts that woke nothing, [5] registration answer, [6] will sleep, [7] powered on.
 volatile int32_t sheng_sleep_stats[8];
 // 1 from the notice of a sleep to that of its end (ArmCpu, HidInputProbe.cpp).
 volatile uint32_t sheng_system_sleeping;
+extern volatile int32_t native_battery_raw[10], native_battery_stats[16];   // ShengBattery.cpp
 }
 
 namespace {
@@ -68,6 +71,11 @@ uint32_t gSaved[LQ_SLEEP_PINS];
 uint32_t gEntries;   // the waits so far as the sleep under way was announced
 volatile int gSource;   // sheng_wake_source of the last wake
 bool gLidWasClosed;     // at the start of the wait or since
+// What a sleep takes from the battery: the sum of its two gauges as the sleep was announced, and as the second or third round of readings
+// after the wake has it. The percentage does not tell: the firmware lets it follow slowly after a wake (56 to 52 % within 4 minutes, 2026-12-30).
+struct Charge {int64_t uah; int32_t mv; uint64_t at;};
+Charge gBefore;
+volatile uint32_t gReadAfter;   // the rounds of readings to wait for, 0: nothing to tell
 const uint32_t kWakeSpis[] = {LQ_SLEEP_PIN_INTID, LQ_SLEEP_POWER_INTID};
 
 volatile uint32_t &reg(uint32_t pin, uint32_t offset) {
@@ -135,6 +143,24 @@ void powerSnapshot(const char *phase) {
               armcpu_sleep_stats.entries, armcpu_sleep_stats.ticks, boot_reset_wdt_stats[3]);
 }
 
+Charge charge() {
+    uint64_t ticks;
+    __asm__ volatile("isb\n\tmrs %0, cntpct_el0" : "=r"(ticks));
+    const int32_t one = native_battery_raw[1], two = native_battery_raw[3];   // uAh, negative without a reading
+    return {one >= 0 && two >= 0 && (one || two) ? static_cast<int64_t>(one) + two : -1, native_battery_stats[2], ticks};
+}
+
+void tellDrain() {
+    const uint32_t due = __atomic_load_n(&gReadAfter, __ATOMIC_ACQUIRE);
+    if (!due || static_cast<int32_t>(static_cast<uint32_t>(native_battery_stats[6]) - due) < 0) return;
+    __atomic_store_n(&gReadAfter, 0u, __ATOMIC_RELEASE);
+    const Charge now = charge(), before = gBefore;
+    if (now.uah < 0 || before.uah < 0) return;
+    const uint64_t ms = counterMs(now.at - before.at);
+    IOLog("liuqin sleep: battery %lld mAh, %d mV before, %lld mAh, %d mV after %llu s: %d mA out of it on average%s\n", before.uah / 1000, before.mv,
+          now.uah / 1000, now.mv, ms / 1000, lq_sleep_mean_ma(before.uah, now.uah, ms), native_battery_stats[5] & 2 ? "; a supply is there" : "");
+}
+
 IOReturn sleepWake(void *, void *, UInt32 message, IOService *, void *, vm_size_t) {
     IOPMrootDomain *root = IOService::getPMRootDomain();
     const char *source = gSource == ShengWakeLid ? "liuqin lid" : "liuqin power key";
@@ -144,10 +170,13 @@ IOReturn sleepWake(void *, void *, UInt32 message, IOService *, void *, vm_size_
         if (&liuqin_touch_sleep_changed) liuqin_touch_sleep_changed();
         gSource = ShengWakeNone;   // a sleep taken back before the wait must not claim the wake of the one before
         gEntries = armcpu_sleep_stats.entries;
+        __atomic_store_n(&gReadAfter, 0u, __ATOMIC_RELEASE);
+        gBefore = charge();
         count(6);
         IOLog("liuqin sleep: going to sleep, lid %s\n", lidClosed() ? "closed" : "open");
         powerSnapshot("prepare");
         sheng_battery_sleep(1);
+        if (sheng_dp_sleep_quiesce) sheng_dp_sleep_quiesce();
         sheng_wifi_awdl_sleep_quiesce();
         sheng_wifi_sleep_radio(1);
         boot_reset_watchdog_ping();
@@ -158,6 +187,7 @@ IOReturn sleepWake(void *, void *, UInt32 message, IOService *, void *, vm_size_
         if (&liuqin_touch_sleep_changed) liuqin_touch_sleep_changed();
         sheng_wifi_sleep_radio(0);
         sheng_battery_sleep(0);
+        if (sheng_dp_sleep_wake) sheng_dp_sleep_wake();
         break;
     case kIOMessageSystemWillPowerOn:
         if (root && gSource != ShengWakeNone) root->claimSystemWakeEvent(root, kWakeEventSource, source);
@@ -167,7 +197,9 @@ IOReturn sleepWake(void *, void *, UInt32 message, IOService *, void *, vm_size_
         if (&liuqin_touch_sleep_changed) liuqin_touch_sleep_changed();
         sheng_wifi_sleep_radio(0);
         sheng_battery_sleep(0);
+        if (sheng_dp_sleep_wake) sheng_dp_sleep_wake();
         count(7);
+        __atomic_store_n(&gReadAfter, (static_cast<uint32_t>(native_battery_stats[6]) + 2) | 1u, __ATOMIC_RELEASE);
         const volatile struct armcpu_sleep_stats &st = armcpu_sleep_stats;
         if (st.entries == gEntries) {IOLog("liuqin sleep: ended before the processor slept\n"); break;}
         if (liuqin_gpu_after_sleep) liuqin_gpu_after_sleep();
@@ -200,6 +232,7 @@ void sleepThread(void *, wait_result_t) {
     // Every wait of the processor: one that ends without the display (a dark wake) sends this driver no message.
     for (uint32_t told = armcpu_sleep_stats.entries;; IOSleep(1000)) {
         const volatile struct armcpu_sleep_stats &st = armcpu_sleep_stats;
+        tellDrain();
         if (st.entries == told) continue;
         told = st.entries;
         IOLog("liuqin sleep: wait %u took %llu ms, ended by %s (intid %u, reason %u); lid pin interrupts turned down %d, spurious %u, "

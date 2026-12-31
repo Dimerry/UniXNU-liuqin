@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// Pure-C11/C++17 DisplayPort Alt-Mode, FSA4480/PS5169 mux planner, DPCD/EDID
-// parser, and SM8550 hardware constants for Xiaomi Pad 6S Pro (sheng).
+// Pure-C11/C++17 DisplayPort Alt-Mode, FSA4480 mux planner, DPCD/EDID parser, and hardware constants.
 //
-// SM8550 register bases and offsets verified against mainline Linux:
-//   - arch/arm64/boot/dts/qcom/sm8550.dtsi (mdss_dp0 @ 0x0ae90000, usb_dp_qmpphy @ 0x088e8000, i2c_hub_2 @ 0x00988000)
-//   - ianchb/sm8550-mainline arch/arm64/boot/dts/qcom/sm8550-xiaomi-sheng.dts (ps5169 @ i2c0 0x28, fsa4480 @ i2c_hub_2 0x42)
+// Written for the Xiaomi Pad 6S Pro (sheng / SM8550) against mainline Linux:
+//   - arch/arm64/boot/dts/qcom/sm8550.dtsi (mdss_dp0 @ 0x0ae90000, usb_dp_qmpphy @ 0x088e8000)
+//   - ianchb/sm8550-mainline arch/arm64/boot/dts/qcom/sm8550-xiaomi-sheng.dts
 //   - drivers/clk/qcom/dispcc-sm8550.c (DISP_CC_MDSS_DPTX0_* & MDSS_GDSC)
 //   - drivers/gpu/drm/msm/dp/dp_reg.h
 //   - drivers/phy/qualcomm/phy-qcom-qmp-combo.c (sm8550_usb3dpphy_cfg, qmp_combo_offsets_v3, qmp_v4_dp_aux_init)
-//   - drivers/soc/qcom/pmic_glink_altmode.c
-//   - drivers/usb/typec/mux/fsa4480.c & ps5169.c
+//   - drivers/phy/qualcomm/phy-qcom-qmp-qserdes-com-v6.h / qserdes-txrx-v6.h
+//   - drivers/usb/typec/mux/fsa4480.c
 // Architecture inspired by breezeczz/UniXNU-caihong (PadDp / PadExternalDisplay).
+// Xiaomi Pad 6 Pro (liuqin / SM8475): the DisplayPort controller, the PHY's register layout and most of the DPU's blocks are the same. What
+// differs is marked "liuqin" below, from dispcc-sm8450.c, gcc-sm8450.c, dpu_8_1_sm8450.h and the working external display of
+// yzddmr6/linux-sm8450-liuqin (sm8475-xiaomi-liuqin.dts, phy-qcom-qmp-combo.c).
 // Zero kernel dependencies; host-tested by package/tests/sheng_dp_core_host.c.
 #ifndef SHENG_DP_CORE_H
 #define SHENG_DP_CORE_H
@@ -62,8 +64,8 @@ extern "C" {
 #define SHENG_DP_PIN_E                  5u
 #define SHENG_DP_PIN_F                  6u
 
-// ---- Board I2C Type-C mux / retimer (sheng) ----
-// FSA4480 on i2c_hub_2 (0x00988000, shared with ktz8866b backlight @ 0x11)
+// ---- Board I2C Type-C mux ----
+// FSA4480; liuqin: on i2c5 (0x00994000), beside the eUSB2 repeater at 0x4f. QcomDwc3.cpp owns the engine.
 #define SHENG_FSA4480_I2C_ADDR          0x42u
 #define SHENG_FSA4480_REG_DEVICE_ID     0x00u
 #define SHENG_FSA4480_REG_SWITCH_ENABLE 0x04u
@@ -75,22 +77,9 @@ extern "C" {
 #define SHENG_FSA4480_SEL_SBU_REVERSE   0x60u
 #define SHENG_FSA4480_SEL_USB           0x18u
 
-// PS5169 retimer on i2c0 (0x00a80000, reset TLMM GPIO 7 active-low)
-#define SHENG_PS5169_I2C_ADDR           0x28u
-#define SHENG_PS5169_REG_MODE           0x40u
-#define SHENG_PS5169_REG_DP_CFG0        0xa0u
-#define SHENG_PS5169_REG_DP_CFG1        0xa1u
-#define SHENG_PS5169_REG_CHIP_ID        0xacu
-#define SHENG_PS5169_CHIP_ID            0x6987u
+// liuqin has no PS5169 retimer: the PHY drives the connector.
 
-enum ShengPs5169Mode {
-    SHENG_PS5169_SAFE    = 0,
-    SHENG_PS5169_USB     = 1,
-    SHENG_PS5169_DP4     = 2,
-    SHENG_PS5169_USB_DP2 = 3
-};
-
-// ---- SM8550 QMP v6 Combo PHY (0x088e8000, size 0x3000, qmp_combo_offsets_v3) ----
+// ---- QMP v6 combo PHY, the same registers in SM8550 and SM8475 (0x088e8000, size 0x3000, qmp_combo_offsets_v3) ----
 #define SHENG_QMP_PHY_BASE              UINT64_C(0x088e8000)
 #define SHENG_QMP_PHY_SIZE              UINT64_C(0x3000)
 #define SHENG_QMP_COM_OFF               0x0000u
@@ -142,8 +131,8 @@ enum ShengPs5169Mode {
 #define SHENG_QMP_DP_PHY_AUX_INT_STAT   0x0e0u
 #define SHENG_QMP_DP_PHY_STATUS         0x0e4u
 
-// ---- SM8550 GCC / DISPCC DPTX0 clocks (dispcc-sm8550.c) ----
-#define SHENG_GCC_USB3_COM_AUX_PA       UINT64_C(0x00139000)
+// ---- GCC / DISPCC DPTX0 clocks. liuqin: dispcc-sm8450.c has the branches where sheng has them and the generators elsewhere ----
+#define SHENG_GCC_USB3_COM_AUX_PA       UINT64_C(0x00149000) // gcc-sm8450.c GCC_USB3_PRIM_PHY_COM_AUX_CLK
 #define SHENG_GCC_USB3_COM_AUX_OFF      0x060u
 #define SHENG_DISPCC_BASE               UINT64_C(0x0af00000)
 #define SHENG_DISPCC_SIZE               UINT64_C(0x10000)
@@ -153,13 +142,16 @@ enum ShengPs5169Mode {
 #define SHENG_DISPCC_DPTX0_CRYPTO_CBCR  0x804cu
 #define SHENG_DISPCC_DPTX0_PIXEL0_CBCR  0x8050u
 #define SHENG_DISPCC_DPTX0_AUX_CBCR     0x8058u
-#define SHENG_DISPCC_DPTX0_LINK_RCG     0x8170u
-#define SHENG_DISPCC_DPTX0_LINK_DIV     0x8188u
-#define SHENG_DISPCC_DPTX0_PIXEL0_RCG   0x818cu
-#define SHENG_DISPCC_DPTX0_AUX_RCG      0x81bcu
+#define SHENG_DISPCC_DPTX0_LINK_RCG     0x819cu
+#define SHENG_DISPCC_DPTX0_LINK_DIV     0x81b4u
+#define SHENG_DISPCC_DPTX0_PIXEL0_RCG   0x81bcu
+#define SHENG_DISPCC_DPTX0_AUX_RCG      0x81ecu
 #define SHENG_DISPCC_MDSS_GDSC          0x9000u
+#define SHENG_DISPCC_PLL0_L             0x0010u // Lucid OLE: whole multiple of 19.2 MHz in bits 15:0, 1/65536 parts in the next word
+#define SHENG_DISPCC_PLL0_ALPHA         0x0014u
+#define SHENG_DISPCC_MDP_RCG            0x80ecu
 
-// ---- SM8550 DisplayPort 1.4 Controller (mdss_dp0 @ 0x0ae90000, sm8550.dtsi) ----
+// ---- DisplayPort 1.4 controller, the same in SM8550 and SM8475 (mdss_dp0 @ 0x0ae90000, sm8550.dtsi, sm8450.dtsi) ----
 #define SHENG_DP_MMIO_BASE              UINT64_C(0x0ae90000)
 #define SHENG_DP_MMIO_SIZE              UINT64_C(0x2000)
 #define SHENG_DP_AHB_OFF                0x0000u
@@ -256,16 +248,19 @@ enum ShengPs5169Mode {
                                          SHENG_DP_INTR_WRONG_CNT | SHENG_DP_INTR_I2C_NACK | \
                                          SHENG_DP_INTR_I2C_DEFER | SHENG_DP_INTR_AUX_ERR)
 
-// ---- SM8550 DPU 9.0 External Scanout Pipeline (verified against Linux dpu_9_0_sm8550.h) ----
-// All offsets are relative to MDSS base 0x0ae00000 (= catalog MDP offset + 0x1000).
-// 100% disjoint from internal Dual-DSI (CTL_0=0x16000, VIG0-1, DMA0-1, LM_0-1, PP_0-1, INTF_1-2).
+// ---- External scanout pipeline. liuqin: DPU 8.1 (Linux dpu_8_1_sm8450.h), whose DMA pipes end at DMA3 ----
+// All offsets are relative to MDSS base 0x0ae00000 (= catalog MDP offset + 0x1000). Every block but the pipes is where the DPU 9.0 has it.
+// Disjoint from the internal dual DSI (CTL_0, LM_0-1, PP_0-1, INTF_1-2); sheng_dp_pipeline_in_use() looks before it is taken.
 #define SHENG_DPU_MDSS_BASE             UINT64_C(0x0ae00000)
 #define SHENG_DPU_MDSS_SIZE             UINT64_C(0x80000)
-#define SHENG_DPU_VIG0                  0x05000u // Read-only QoS/LUT/CDP/CLK source from firmware
+#define SHENG_DPU_CTL0                  0x16000u // CTL_0, the internal display: only read
 #define SHENG_DPU_CTL1                  0x17000u // CTL_1 (catalog 0x16000 + 0x1000)
-#define SHENG_DPU_DMA4                  0x2d000u // SSPP_DMA4 (catalog 0x2c000 + 0x1000, len 0x344)
-#define SHENG_DPU_DMA5                  0x2f000u // SSPP_DMA5 (catalog 0x2e000 + 0x1000, len 0x344)
+#define SHENG_DPU_DMA2                  0x29000u // SSPP_DMA2 (catalog 0x28000 + 0x1000, len 0x32c)
+#define SHENG_DPU_DMA3                  0x2b000u // SSPP_DMA3 (catalog 0x2a000 + 0x1000, len 0x32c)
 #define SHENG_DPU_INTF0                 0x35000u // INTF_0 (INTF_DP, catalog 0x34000 + 0x1000)
+#define SHENG_DPU_INTF_TIMING_EN        0x000u   // INTF_TIMING_ENGINE_EN
+#define SHENG_DPU_INTF_STATUS           0x26cu   // INTF_STATUS (bit 0 = ACTIVE)
+#define SHENG_DPU_INTF_STATUS_ACTIVE    0x00000001u
 #define SHENG_DPU_LM4                   0x49000u // LM_4 (catalog 0x48000 + 0x1000)
 #define SHENG_DPU_LM5                   0x4a000u // LM_5 (catalog 0x49000 + 0x1000)
 #define SHENG_DPU_MERGE3D2              0x51000u // MERGE_3D_2 (catalog 0x50000 + 0x1000)
@@ -274,13 +269,80 @@ enum ShengPs5169Mode {
 
 // CTL_1 flush bits (verified against mainline Linux dpu_hw_ctl.c)
 #define SHENG_DPU_FLUSH_LM4             (1u << 10)
-#define SHENG_DPU_FLUSH_DMA4            (1u << 13)
-#define SHENG_DPU_FLUSH_DMA5            (1u << 14)
 #define SHENG_DPU_FLUSH_CTL             (1u << 17)
 #define SHENG_DPU_FLUSH_LM5             (1u << 20)
 #define SHENG_DPU_FLUSH_MERGE3D         (1u << 23)
+#define SHENG_DPU_FLUSH_DMA2            (1u << 24)
+#define SHENG_DPU_FLUSH_DMA3            (1u << 25)
 #define SHENG_DPU_FLUSH_PERIPH          (1u << 30)
 #define SHENG_DPU_FLUSH_INTF            (1u << 31)
+
+#define SHENG_DPU_FETCH_DMA2            (1u << 2)
+#define SHENG_DPU_FETCH_DMA3            (1u << 3)
+// CTL_LAYER_EXT2 stages DMA2 (bits 3:0) and DMA3 (bits 7:4): dpu_hw_ctl.c ctl_blend_config. The DPU 8.1 has no CTL_LAYER_EXT4.
+#define SHENG_DPU_CTL_LAYER_LM4         0x010u
+#define SHENG_DPU_CTL_LAYER_LM5         0x024u
+#define SHENG_DPU_CTL_EXT2_LM4          0x080u
+#define SHENG_DPU_CTL_EXT2_LM5          0x084u
+#define SHENG_DPU_EXT2_STAGE0_DMA2      0x00000002u
+#define SHENG_DPU_EXT2_STAGE0_DMA3      0x00000020u
+
+// Linear real-time quality of service of dpu_8_1_sm8450.h (sm8450_perf_data, sc7180_qos_linear).
+#define SHENG_DPU_QOS_DANGER            0x0003ffffu
+#define SHENG_DPU_QOS_SAFE              0x0000fe00u
+#define SHENG_DPU_QOS_CREQ0             0x22335777u
+#define SHENG_DPU_QOS_CREQ1             0x00112222u
+#define SHENG_DPU_QOS_CTRL              0x00000001u // DANGER_SAFE_EN
+#define SHENG_DPU_CDP_LINEAR            0x00000009u // ENABLE | PRELOAD_AHEAD_64
+
+// SSPP register offsets & UBWC 4.0 bitfields (mainline dpu_hw_sspp.c).
+#define SHENG_DPU_SSPP_SRC_SIZE          0x000u
+#define SHENG_DPU_SSPP_SRC_IMG_SIZE      0x004u
+#define SHENG_DPU_SSPP_SRC_XY            0x008u
+#define SHENG_DPU_SSPP_OUT_SIZE          0x00cu
+#define SHENG_DPU_SSPP_OUT_XY            0x010u
+#define SHENG_DPU_SSPP_SRC0_ADDR         0x014u
+#define SHENG_DPU_SSPP_SRC1_ADDR         0x018u
+#define SHENG_DPU_SSPP_SRC2_ADDR         0x01cu
+#define SHENG_DPU_SSPP_SRC3_ADDR         0x020u
+#define SHENG_DPU_SSPP_SRC_YSTRIDE0      0x024u
+#define SHENG_DPU_SSPP_SRC_YSTRIDE1      0x028u
+#define SHENG_DPU_SSPP_SRC_FORMAT        0x030u
+#define SHENG_DPU_SSPP_SRC_UNPACK_PAT    0x034u
+#define SHENG_DPU_SSPP_SRC_OP_MODE       0x038u
+#define SHENG_DPU_SSPP_SRC_CONST_COLOR   0x03cu
+#define SHENG_DPU_SSPP_UBWC_STATIC_CTRL  0x044u
+#define SHENG_DPU_SSPP_FETCH_CONFIG      0x048u
+#define SHENG_DPU_SSPP_DANGER_LUT        0x060u
+#define SHENG_DPU_SSPP_SAFE_LUT          0x064u
+#define SHENG_DPU_SSPP_QOS_CTRL          0x06cu
+#define SHENG_DPU_SSPP_CREQ_LUT0         0x074u
+#define SHENG_DPU_SSPP_CREQ_LUT1         0x078u
+#define SHENG_DPU_SSPP_DECIMATION        0x0b4u
+#define SHENG_DPU_SSPP_SW_PIX_EXT_C0_LR  0x100u
+#define SHENG_DPU_SSPP_SW_PIX_EXT_C0_TB  0x104u
+#define SHENG_DPU_SSPP_SW_PIX_EXT_C0_REQ 0x108u
+#define SHENG_DPU_SSPP_SW_PIX_EXT_C1_LR  0x110u
+#define SHENG_DPU_SSPP_SW_PIX_EXT_C1_TB  0x114u
+#define SHENG_DPU_SSPP_SW_PIX_EXT_C1_REQ 0x118u
+#define SHENG_DPU_SSPP_SW_PIX_EXT_C3_LR  0x120u
+#define SHENG_DPU_SSPP_SW_PIX_EXT_C3_TB  0x124u
+#define SHENG_DPU_SSPP_SW_PIX_EXT_C3_REQ 0x128u
+#define SHENG_DPU_SSPP_CDP_CNTL          0x134u
+#define SHENG_DPU_SSPP_UBWC_ERROR_STATUS 0x138u
+#define SHENG_DPU_SSPP_MULTIRECT         0x170u
+
+#define SHENG_DPU_FETCH_CFG_RESET        0x00000087u
+#define SHENG_DPU_OP_BWC_EN              (1u << 0)
+#define SHENG_DPU_OP_PE_OVERRIDE         (1u << 31)
+#define SHENG_DPU_FMT_BGRA8888           0x000237ffu
+#define SHENG_DPU_FMT_SOLID_FILL         (1u << 22) // in SRC_FORMAT (dpu_hw_sspp_setup_format), not in SRC_OP_MODE: else the pipe reads memory
+#define SHENG_DPU_FMT_UBWC_FETCH         (2u << 30)
+#define SHENG_DPU_UNPACK_BGRA            0x03020001u
+#define SHENG_DPU_UNPACK_UBWC_WZYX       0x03010002u
+#define SHENG_DPU_UBWC_STATIC_RGB40      (1u << 30)
+#define SHENG_DPU_UBWC_ERR_CLEAR         (1u << 31)
+#define SHENG_DPU_UBWC_DEFAULT_HBB       16u
 
 // ---- Structures ----
 
@@ -392,6 +454,36 @@ struct ShengDpDpuPlan {
     uint32_t ctl_flush_flip;
 };
 
+struct ShengDpUbwc {
+    uint8_t  active;
+    uint32_t pixel_offset;
+    uint32_t pixel_pitch;
+    uint32_t flag_pitch;
+    uint32_t total_bytes;
+};
+
+struct ShengDpSsppFrameRegs {
+    uint32_t src_size;
+    uint32_t src_img_size;
+    uint32_t src_xy;
+    uint32_t out_size;
+    uint32_t out_xy;
+    uint32_t src0_addr;
+    uint32_t src1_addr;
+    uint32_t src2_addr;
+    uint32_t src3_addr;
+    uint32_t ystride0;
+    uint32_t ystride1;
+    uint32_t src_format;
+    uint32_t unpack_pattern;
+    uint32_t op_mode;
+    uint32_t const_color;
+    uint32_t ubwc_static_ctrl;
+    uint32_t fetch_config;
+    uint32_t pe_req_size;
+    uint8_t  ubwc_active;
+};
+
 struct ShengDpStatusSnapshot {
     uint8_t  enabled;
     uint8_t  dp_level;       // boot-arg dp=<1|2|3>
@@ -405,10 +497,19 @@ struct ShengDpStatusSnapshot {
     uint8_t  mux_ctrl;
     uint16_t svid;
     uint32_t alt_count;
+    // PMIC GLINK AltMode PAN handshake telemetry
+    uint8_t  pan_en_sent;
+    uint8_t  pan_en_acked;
+    uint8_t  pan_en_retries;
+    uint32_t pan_rx_count;
+    uint32_t pan_ack_sent;
+    uint32_t pan_last_op;
+    uint32_t pan_last_len;
+    uint32_t pan_last_res;
     uint8_t  fsa_ok;
     uint8_t  fsa_id;
-    uint8_t  ps5169_ok;
-    uint16_t ps5169_id;
+    uint8_t  phy_on;         // what qcom_dp_phy_power() found: 1 the rail and the clocks are on
+    uint32_t mdp_khz;
     uint32_t dp_hw_version;
     uint32_t usb_com_aux;
     uint32_t disp_gdsc;
@@ -445,7 +546,11 @@ struct ShengDpStatusSnapshot {
     // Phase 3: DPU 9.0 INTF_0 scanout telemetry
     uint8_t  dpu_active;
     uint8_t  dpu_dual;
+    uint8_t  dpu_ubwc_active;
     uint32_t dpu_flips;
+    uint32_t dpu_ubwc_flips;
+    uint32_t dpu_ubwc_errors;
+    uint32_t dpu_ubwc_last_err;
     uint32_t dpu_frames;
     uint32_t ext_vblanks;
     uint32_t ext_underruns;
@@ -509,16 +614,17 @@ static inline int sheng_dp_altmode_decode(const uint8_t *data, uint32_t len,
     }
 
     memset(out, 0, sizeof(*out));
+    out->orientation = SHENG_DP_ORI_NONE;
     if (op == SHENG_DP_ALTMODE_OP_NOTIFY_IND) {
-        // SM8550/SM8650 usbc_notify is 32 bytes; accept >= 21 bytes so header + port/ori/mux/vid/svid/dpByte are valid.
-        if (len < 21u) return SHENG_DP_ALT_IGNORED;
-        out->port_idx = data[12];
-        out->orientation = (data[13] <= 1u) ? data[13] : SHENG_DP_ORI_NONE;
-        out->mux_ctrl = data[14];
-        out->vid = sheng_dp_le16(data + 16u);
-        const uint16_t body_svid = sheng_dp_le16(data + 18u);
+        // Accept any USBC_NOTIFY_IND >= 12 B so short non-DP / disconnect notices are decoded
+        // and still receive ALTMODE_PAN_ACK (skipping PAN_ACK stalls the ADSP PAN queue).
+        if (len >= 13u) out->port_idx = data[12];
+        if (len >= 14u) out->orientation = (data[13] <= 1u) ? data[13] : SHENG_DP_ORI_NONE;
+        if (len >= 15u) out->mux_ctrl = data[14];
+        if (len >= 18u) out->vid = sheng_dp_le16(data + 16u);
+        const uint16_t body_svid = (len >= 20u) ? sheng_dp_le16(data + 18u) : 0u;
         out->svid = hdr_svid ? hdr_svid : body_svid;
-        if (out->svid == SHENG_DP_SVID) {
+        if (out->svid == SHENG_DP_SVID && len >= 21u) {
             const uint8_t dp_byte = data[20];
             out->pin_assign = dp_byte & 0x3fu;
             out->hpd_state = (dp_byte >> 6) & 1u;
@@ -528,17 +634,21 @@ static inline int sheng_dp_altmode_decode(const uint8_t *data, uint32_t len,
     }
 
     if (op == SHENG_DP_ALTMODE_OP_SC8180X_IND) {
-        if (len < 16u) return SHENG_DP_ALT_IGNORED;
-        const uint32_t n = sheng_dp_le32(data + 12u);
-        out->port_idx = (uint8_t)(n & 0xffu);
-        const uint8_t ori = (uint8_t)((n >> 8) & 0xffu);
-        out->orientation = (ori <= 1u) ? ori : SHENG_DP_ORI_NONE;
-        out->mux_ctrl = (uint8_t)((n >> 16) & 0xffu);
-        out->pin_assign = (uint8_t)((n >> 24) & 0x3fu);
-        out->hpd_state = (uint8_t)((n >> 30) & 1u);
-        out->hpd_irq = (uint8_t)((n >> 31) & 1u);
-        out->svid = hdr_svid ? hdr_svid : ((out->mux_ctrl == SHENG_DP_MUX_DP4LN ||
-                                            out->mux_ctrl == SHENG_DP_MUX_USB3_DP) ? SHENG_DP_SVID : 0u);
+        if (len >= 16u) {
+            const uint32_t n = sheng_dp_le32(data + 12u);
+            out->port_idx = (uint8_t)(n & 0xffu);
+            const uint8_t ori = (uint8_t)((n >> 8) & 0xffu);
+            out->orientation = (ori <= 1u) ? ori : SHENG_DP_ORI_NONE;
+            out->mux_ctrl = (uint8_t)((n >> 16) & 0xffu);
+            out->pin_assign = (uint8_t)((n >> 24) & 0x3fu);
+            out->hpd_state = (uint8_t)((n >> 30) & 1u);
+            out->hpd_irq = (uint8_t)((n >> 31) & 1u);
+            out->svid = hdr_svid ? hdr_svid : ((out->mux_ctrl == SHENG_DP_MUX_DP4LN ||
+                                                out->mux_ctrl == SHENG_DP_MUX_USB3_DP) ? SHENG_DP_SVID : 0u);
+        } else {
+            if (len >= 13u) out->port_idx = data[12];
+            out->svid = hdr_svid;
+        }
         out->is_legacy = 1u;
         return SHENG_DP_ALT_NOTIFY;
     }
@@ -546,12 +656,37 @@ static inline int sheng_dp_altmode_decode(const uint8_t *data, uint32_t len,
     return SHENG_DP_ALT_IGNORED;
 }
 
+// A notification in one word, never 0, so the battery service's thread hands it over without waiting for the DisplayPort worker, which holds
+// its lock for seconds at a time. pending: what the worker has not taken yet; an HPD pulse in it is kept.
+static inline uint64_t sheng_dp_altmode_pack(const struct ShengDpAltmodeEvent *ev, uint64_t pending)
+{
+    return (uint64_t)ev->svid | (uint64_t)ev->vid << 16 | (uint64_t)ev->port_idx << 32 | (uint64_t)ev->mux_ctrl << 40 |
+           (uint64_t)(ev->pin_assign & 0x3fu) << 48 | (uint64_t)(ev->orientation & 3u) << 54 | (uint64_t)(ev->hpd_state & 1u) << 56 |
+           (uint64_t)(ev->hpd_irq & 1u) << 57 | (uint64_t)(ev->is_legacy & 1u) << 58 | (pending & (1ull << 57)) | 1ull << 63;
+}
+
+static inline void sheng_dp_altmode_unpack(uint64_t v, struct ShengDpAltmodeEvent *out)
+{
+    out->svid = (uint16_t)v;
+    out->vid = (uint16_t)(v >> 16);
+    out->port_idx = (uint8_t)(v >> 32);
+    out->mux_ctrl = (uint8_t)(v >> 40);
+    out->pin_assign = (uint8_t)((v >> 48) & 0x3fu);
+    out->orientation = (uint8_t)((v >> 54) & 3u);
+    out->hpd_state = (uint8_t)((v >> 56) & 1u);
+    out->hpd_irq = (uint8_t)((v >> 57) & 1u);
+    out->is_legacy = (uint8_t)((v >> 58) & 1u);
+}
+
 static inline int sheng_dp_altmode_is_dp_active(const struct ShengDpAltmodeEvent *ev,
                                                 int *out_four_lane, int *out_reverse)
 {
     if (!ev) return 0;
+    // The Linux port for this tablet goes by the pin assignment and never looks at mux_ctrl, so a notification that names pins and a way
+    // the plug is in counts as well when mux_ctrl says nothing.
+    const int by_pins = ev->mux_ctrl == SHENG_DP_MUX_NO_CONN && ev->pin_assign != 0u && ev->orientation != SHENG_DP_ORI_NONE;
     const int active = (ev->svid == SHENG_DP_SVID) &&
-                       (ev->mux_ctrl == SHENG_DP_MUX_DP4LN || ev->mux_ctrl == SHENG_DP_MUX_USB3_DP);
+                       (ev->mux_ctrl == SHENG_DP_MUX_DP4LN || ev->mux_ctrl == SHENG_DP_MUX_USB3_DP || by_pins);
     if (out_four_lane) {
         if (ev->mux_ctrl == SHENG_DP_MUX_DP4LN) *out_four_lane = 1;
         else if (ev->mux_ctrl == SHENG_DP_MUX_USB3_DP) *out_four_lane = 0;
@@ -582,34 +717,6 @@ static inline void sheng_dp_plan_fsa4480(int dp_active, int reverse, uint8_t cur
     }
     out->sel = sel;
     out->enable = enable;
-}
-
-// Plans PS5169 register writes matching drivers/usb/typec/mux/ps5169.c (ps5169_set).
-static inline unsigned sheng_dp_plan_ps5169(enum ShengPs5169Mode mode, int reverse,
-                                            struct ShengDpRegWrite out[3])
-{
-    if (!out) return 0u;
-    switch (mode) {
-    case SHENG_PS5169_SAFE:
-        out[0].reg = SHENG_PS5169_REG_MODE;    out[0].val = 0x80u;
-        out[1].reg = SHENG_PS5169_REG_DP_CFG0; out[1].val = 0x02u;
-        out[2].reg = SHENG_PS5169_REG_DP_CFG1; out[2].val = 0x00u;
-        return 3u;
-    case SHENG_PS5169_USB:
-        out[0].reg = SHENG_PS5169_REG_MODE;    out[0].val = reverse ? 0xd0u : 0xc0u;
-        return 1u;
-    case SHENG_PS5169_DP4:
-        out[0].reg = SHENG_PS5169_REG_MODE;    out[0].val = reverse ? 0xb0u : 0xa0u;
-        out[1].reg = SHENG_PS5169_REG_DP_CFG0; out[1].val = 0x00u;
-        out[2].reg = SHENG_PS5169_REG_DP_CFG1; out[2].val = 0x04u;
-        return 3u;
-    case SHENG_PS5169_USB_DP2:
-        out[0].reg = SHENG_PS5169_REG_MODE;    out[0].val = reverse ? 0xf0u : 0xe0u;
-        out[1].reg = SHENG_PS5169_REG_DP_CFG0; out[1].val = 0x00u;
-        out[2].reg = SHENG_PS5169_REG_DP_CFG1; out[2].val = 0x04u;
-        return 3u;
-    }
-    return 0u;
 }
 
 static inline uint32_t sheng_dp_bw_code_to_khz(uint8_t code)
@@ -752,6 +859,42 @@ static inline int sheng_dp_check_eq(const uint8_t st[6], uint8_t lanes)
         if ((s & 0x07u) != 0x07u) return 0; // CR | EQ | SYMBOL_LOCK
     }
     return 1;
+}
+
+// What to do about a short HPD pulse, from DPCD 0x200..0x207 read waited_ms after it. A dock whose HDMI output follows a new mode answers
+// "no display" or "link not locked" for a moment. Taken for an unplug, that made macOS lose the mode it had just set, so an answer has to
+// stay bad for SHENG_DP_IRQ_SETTLE_MS. A display that is there but has lost the link does not find it again without a training, so that is
+// given up after SHENG_DP_LINK_SETTLE_MS. A cable that is really pulled is told by the Alt-Mode event, without this wait.
+#define SHENG_DP_IRQ_POLL_MS 50u
+#define SHENG_DP_IRQ_SETTLE_MS 1500u
+#define SHENG_DP_LINK_SETTLE_MS 200u
+enum { SHENG_DP_IRQ_KEEP = 0, SHENG_DP_IRQ_WAIT = 1, SHENG_DP_IRQ_LOST = 2 };
+static inline int sheng_dp_irq_action(int read_ok, const uint8_t status[8], uint8_t lanes, uint32_t waited_ms)
+{
+    const int sink = read_ok && status && (status[0] & 0x3fu) != 0u;
+    if (sink && sheng_dp_check_cr(status + 2, lanes) && sheng_dp_check_eq(status + 2, lanes)) return SHENG_DP_IRQ_KEEP;
+    return waited_ms < (sink ? SHENG_DP_LINK_SETTLE_MS : SHENG_DP_IRQ_SETTLE_MS) ? SHENG_DP_IRQ_WAIT : SHENG_DP_IRQ_LOST;
+}
+
+// The place of a mode in what a display offers, or -1.
+static inline int sheng_dp_find_mode(const struct ShengDpTiming *modes, unsigned count, const struct ShengDpTiming *want)
+{
+    if (!modes || !want) return -1;
+    for (unsigned i = 0; i < count; ++i) {
+        if (modes[i].h_active == want->h_active && modes[i].v_active == want->v_active &&
+            modes[i].refresh_hz == want->refresh_hz && modes[i].pixel_clock_khz == want->pixel_clock_khz) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+// Whether a display that lost its link comes back in the mode it was showing. Not when that mode had just been brought back this way and
+// lost the link again within SHENG_DP_RESUME_GUARD_MS: then the display gets its preferred mode instead of going dark over and over.
+#define SHENG_DP_RESUME_GUARD_MS 10000u
+static inline int sheng_dp_resume_again(int resumed, uint32_t shown_ms)
+{
+    return !resumed || shown_ms >= SHENG_DP_RESUME_GUARD_MS;
 }
 
 static inline void sheng_dp_adjust_levels(const uint8_t st[6], uint8_t lanes, uint8_t *v, uint8_t *p)
@@ -1211,7 +1354,84 @@ static inline int sheng_dp_edid_parse(const uint8_t *edid, uint32_t len, struct 
     return 1;
 }
 
-static inline int sheng_dp_dpu_plan_mode(const struct ShengDpTiming *m,
+// The rate the DPU runs at, from DISPCC's PLL0 and the generator's divider (0: not from PLL0, unknown). The boot loader sets it for the
+// internal display, and nothing here changes it.
+static inline uint32_t sheng_dp_mdp_clk_khz(uint32_t pll_l, uint32_t pll_alpha, uint32_t rcg_cfg)
+{
+    const uint32_t src = (rcg_cfg >> 8) & 7u, div = rcg_cfg & 31u;
+    if (src == 0u) return 19200u;
+    if (src != 1u) return 0u;
+    const uint64_t khz = 19200ull * (((uint64_t)(pll_l & 0xffffu) << 16) | (pll_alpha & 0xffffu)) >> 16;
+    return (uint32_t)(khz * 2u / (div ? div + 1u : 2u));
+}
+
+// The DPU clock a mode takes with its lines shared by `mixers` mixers, as Linux reckons it (dpu_plane.c _dpu_plane_calc_clk, and 105 % for the
+// clock's inefficiency: sm8450_perf_data). The blanking counts nothing: the interface fetches ahead through it.
+static inline uint32_t sheng_dp_dpu_clk_needed_khz(const struct ShengDpTiming *m, uint32_t mixers)
+{
+    const uint64_t total = (uint64_t)m->h_active + m->h_blank;
+    if (!mixers || !total) return 0xffffffffu;
+    return (uint32_t)((uint64_t)m->pixel_clock_khz * ((m->h_active + mixers - 1u) / mixers) * 105u / (total * 100u)) + 1u;
+}
+
+// How many mixers a mode takes: one is 2560 pixels wide at most. 0: more than the pair can do at this clock.
+static inline uint32_t sheng_dp_dpu_mixers(const struct ShengDpTiming *m, uint32_t mdp_khz)
+{
+    if (!mdp_khz) mdp_khz = 172000u;    // unknown: the slowest rate Linux runs a display at on this chip
+    if (m->h_active <= 2560u && sheng_dp_dpu_clk_needed_khz(m, 1u) <= mdp_khz) return 1u;
+    if (m->h_active <= 5120u && sheng_dp_dpu_clk_needed_khz(m, 2u) <= mdp_khz) return 2u;
+    return 0u;
+}
+
+// A fast monitor's own favourite can be 144 Hz and more. The picture starts at 60 Hz of the same size when there is one, which asks the
+// least of the link and the DPU; the other rates stay in macOS' list. Returns whether the favourite changed.
+static inline int sheng_dp_edid_start_at_60(struct ShengDpEdidInfo *info)
+{
+    int first = -1, calm = -1;
+    for (unsigned i = 0u; i < info->mode_count && first < 0; ++i) if (info->modes[i].preferred) first = (int)i;
+    if (first < 0 || info->modes[first].refresh_hz <= 61u) return 0;
+    for (unsigned i = 0u; i < info->mode_count; ++i) {
+        const struct ShengDpTiming *m = &info->modes[i];
+        if (m->h_active != info->modes[first].h_active || m->v_active != info->modes[first].v_active) continue;
+        if (m->refresh_hz < 59u || m->refresh_hz > 61u) continue;
+        if (calm < 0 || m->refresh_hz == 60u) calm = (int)i;
+    }
+    if (calm < 0) return 0;
+    for (unsigned i = 0u; i < info->mode_count; ++i) info->modes[i].preferred = i == (unsigned)calm ? 1u : 0u;
+    return 1;
+}
+
+// Drops the modes the DPU cannot put out, so neither the first mode nor macOS' list has one that would underrun on every line.
+static inline unsigned sheng_dp_edid_drop_too_fast(struct ShengDpEdidInfo *info, uint32_t mdp_khz)
+{
+    unsigned kept = 0u, dropped = 0u;
+    for (unsigned i = 0u; i < info->mode_count; ++i) {
+        if (!sheng_dp_dpu_mixers(&info->modes[i], mdp_khz)) {++dropped; continue;}
+        if (kept != i) info->modes[kept] = info->modes[i];
+        ++kept;
+    }
+    info->mode_count = (uint8_t)kept;
+    return dropped;
+}
+
+// Whether the boot loader's display uses a block the external pipeline is about to take: then it is left alone.
+struct ShengDpPipelineRegs {uint32_t ctl1_intf, ctl0_fetch, ctl0_merge, ctl0_layer_lm4, ctl0_layer_lm5, intf0_en;};
+static inline int sheng_dp_pipeline_in_use(const struct ShengDpPipelineRegs *r)
+{
+    return r->ctl1_intf != 0u || (r->ctl0_fetch & (SHENG_DPU_FETCH_DMA2 | SHENG_DPU_FETCH_DMA3)) != 0u ||
+           (r->ctl0_merge & (1u << 2)) != 0u || r->ctl0_layer_lm4 != 0u || r->ctl0_layer_lm5 != 0u || (r->intf0_en & 1u) != 0u;
+}
+
+// Whether the display's addresses go to memory as they are: native_ufs_dpu_smmu (ShengUfs/NativeUfs.cpp) as the boot loader left the stream
+// 0x2800. That is so with a stream-to-context register of the bypass type, or one that names a bank with its stage 1 off.
+static inline int sheng_dp_smmu_untranslated(const volatile uint32_t *found)
+{
+    if (!(found[0] >> 31) || found[4] == 0xffffffffu) return 0;
+    const uint32_t type = (found[6] >> 16) & 3u;
+    return type == 1u || (type == 0u && ((found[7] >> 16) & 3u) == 1u && !(found[9] & 1u));
+}
+
+static inline int sheng_dp_dpu_plan_mode(const struct ShengDpTiming *m, uint32_t mdp_khz,
                                          struct ShengDpDpuPlan *out)
 {
     if (!m || !out) return 0;
@@ -1220,14 +1440,14 @@ static inline int sheng_dp_dpu_plan_mode(const struct ShengDpTiming *m,
     const uint32_t h = m->v_active;
     if (w < 320u || w > 3840u || (w & 1u) != 0u || h < 240u || h > 2160u) return 0;
 
-    // SM8550 DPU 9.0 single LM handles up to 2560 px wide AND <= ~300 MHz pclk (UEFI MDP_CLK
-    // floor is ~345-460 MHz). Enable dual-LM (DMA4+DMA5 -> LM4+LM5 -> PP4+PP5 -> MERGE_3D_2)
-    // whenever width > 2560 OR pixel_clock_khz > 300000 (e.g. 2560x1440@120/144, 3840x2160@60).
-    const uint8_t dual = (w > 2560u || m->pixel_clock_khz > 300000u) ? 1u : 0u;
+    // Two mixers: DMA2 + DMA3 -> LM4 + LM5 -> PP4 + PP5 -> MERGE_3D_2. A mode that is too fast for them would underrun on every line.
+    const uint32_t mixers = sheng_dp_dpu_mixers(m, mdp_khz);
+    if (!mixers) return 0;
+    const uint8_t dual = mixers == 2u ? 1u : 0u;
     const uint32_t slice_left = dual ? (w / 2u) : w;
     const uint32_t slice_right = dual ? (w - slice_left) : 0u;
 
-    // SM8550 INTF_DP widebus=1 (2 px/clk) timing (verified against Linux dpu_encoder_phys_vid.c
+    // INTF_DP widebus=1 (2 px/clk) timing (verified against Linux dpu_encoder_phys_vid.c
     // drm_mode_to_intf_timing_params + dpu_hw_intf.c dpu_hw_intf_setup_timing_engine):
     // shift front porches into back porches (align active window to bottom-right), then halve H.
     const uint32_t h_bp_raw = (m->h_blank > (uint32_t)m->h_front_porch + m->h_sync_width)
@@ -1266,13 +1486,97 @@ static inline int sheng_dp_dpu_plan_mode(const struct ShengDpTiming *m,
     out->act_vstart_f0 = act_vstart;
     out->act_vend_f0 = act_vend;
     out->pol_ctl = (((uint32_t)m->v_sync_neg & 1u) << 1) | ((uint32_t)m->h_sync_neg & 1u);
-    out->fetch_pipe_active = dual ? ((1u << 4) | (1u << 5)) : (1u << 4);
+    out->fetch_pipe_active = SHENG_DPU_FETCH_DMA2 | (dual ? SHENG_DPU_FETCH_DMA3 : 0u);
     out->merge_3d_active = dual ? (1u << 2) : 0u;
-    out->ctl_flush_start = SHENG_DPU_FLUSH_DMA4 | SHENG_DPU_FLUSH_LM4 |
+    out->ctl_flush_start = SHENG_DPU_FLUSH_DMA2 | SHENG_DPU_FLUSH_LM4 |
                            SHENG_DPU_FLUSH_INTF | SHENG_DPU_FLUSH_PERIPH | SHENG_DPU_FLUSH_CTL |
-                           (dual ? (SHENG_DPU_FLUSH_DMA5 | SHENG_DPU_FLUSH_LM5 | SHENG_DPU_FLUSH_MERGE3D) : 0u);
-    out->ctl_flush_flip  = SHENG_DPU_FLUSH_DMA4 | SHENG_DPU_FLUSH_LM4 | SHENG_DPU_FLUSH_CTL |
-                           (dual ? (SHENG_DPU_FLUSH_DMA5 | SHENG_DPU_FLUSH_LM5) : 0u);
+                           (dual ? (SHENG_DPU_FLUSH_DMA3 | SHENG_DPU_FLUSH_LM5 | SHENG_DPU_FLUSH_MERGE3D) : 0u);
+    out->ctl_flush_flip  = SHENG_DPU_FLUSH_DMA2 | SHENG_DPU_FLUSH_LM4 | SHENG_DPU_FLUSH_CTL |
+                           (dual ? (SHENG_DPU_FLUSH_DMA3 | SHENG_DPU_FLUSH_LM5) : 0u);
+    return 1;
+}
+
+static inline int sheng_dp_ubwc_covers(uint32_t total_bytes, uint32_t pixel_offset,
+                                       uint32_t pixel_pitch, uint32_t flag_pitch,
+                                       uint32_t width, uint32_t height)
+{
+    if (!width || !height) return 0;
+    if (!total_bytes || total_bytes > (64u << 20)) return 0;
+    if (pixel_offset < 4096u || pixel_offset >= total_bytes || (pixel_offset & 4095u) != 0u) return 0;
+    if (!pixel_pitch || pixel_pitch > 0xffffu || (pixel_pitch & 255u) != 0u) return 0;
+    if (!flag_pitch || flag_pitch > 0xffffu || (flag_pitch & 63u) != 0u) return 0;
+    if (width > pixel_pitch / 4u) return 0;
+    if (height > (total_bytes - pixel_offset) / pixel_pitch) return 0;
+    if ((width + 15u) / 16u > flag_pitch) return 0;
+    if ((height + 3u) / 4u > pixel_offset / flag_pitch) return 0;
+    return 1;
+}
+
+static inline uint32_t sheng_dp_ubwc_fetch_config(uint32_t hbb)
+{
+    const uint32_t hbb_enc = (hbb >= 13u && hbb <= 20u) ? (hbb - 13u) : 3u;
+    return SHENG_DPU_FETCH_CFG_RESET | (hbb_enc << 18);
+}
+
+static inline int sheng_dp_compute_sspp_frame(uint32_t sx, uint32_t out_x,
+                                              uint32_t sw, uint32_t sh,
+                                              uint32_t full_w, uint32_t full_h,
+                                              uint32_t iova, uint32_t stride,
+                                              int solid_black,
+                                              const struct ShengDpUbwc *ubwc,
+                                              uint32_t hbb,
+                                              uint32_t linear_fetch_cfg,
+                                              struct ShengDpSsppFrameRegs *out)
+{
+    if (!out || !sw || !sh || !full_w || !full_h) return 0;
+    if (sx > full_w || sw > full_w - sx || sh > full_h) return 0;
+    memset(out, 0, sizeof(*out));
+
+    const uint32_t slice_sz = (sh << 16) | sw;
+    const uint32_t img_sz   = (full_h << 16) | full_w;
+    out->src_size     = slice_sz;
+    out->src_img_size = img_sz;
+    out->src_xy       = sx;
+    out->out_size     = slice_sz;
+    out->out_xy       = out_x;
+    out->pe_req_size  = slice_sz;
+    out->const_color  = 0u;
+
+    if (!solid_black && ubwc && ubwc->active) {
+        if (!iova || !sheng_dp_ubwc_covers(ubwc->total_bytes, ubwc->pixel_offset,
+                                           ubwc->pixel_pitch, ubwc->flag_pitch,
+                                           full_w, full_h)) {
+            return 0;
+        }
+        out->src0_addr        = iova + ubwc->pixel_offset;
+        out->src1_addr        = 0u;
+        out->src2_addr        = iova;
+        out->src3_addr        = 0u;
+        out->ystride0         = ubwc->pixel_pitch;
+        out->ystride1         = ubwc->flag_pitch;
+        out->src_format       = SHENG_DPU_FMT_BGRA8888 | SHENG_DPU_FMT_UBWC_FETCH;
+        out->unpack_pattern   = SHENG_DPU_UNPACK_UBWC_WZYX;
+        out->op_mode          = SHENG_DPU_OP_BWC_EN | SHENG_DPU_OP_PE_OVERRIDE;
+        out->ubwc_static_ctrl = SHENG_DPU_UBWC_STATIC_RGB40;
+        out->fetch_config     = sheng_dp_ubwc_fetch_config(hbb);
+        out->ubwc_active      = 1u;
+        return 1;
+    }
+
+    if (!solid_black && !iova) return 0;    // the pipe would read address 0
+    const uint32_t base_fetch = linear_fetch_cfg ? (linear_fetch_cfg & ~(7u << 18)) : SHENG_DPU_FETCH_CFG_RESET;
+    out->src0_addr        = iova;
+    out->src1_addr        = 0u;
+    out->src2_addr        = 0u;
+    out->src3_addr        = 0u;
+    out->ystride0         = stride;
+    out->ystride1         = 0u;
+    out->src_format       = solid_black ? (SHENG_DPU_FMT_BGRA8888 | SHENG_DPU_FMT_SOLID_FILL) : SHENG_DPU_FMT_BGRA8888;
+    out->unpack_pattern   = SHENG_DPU_UNPACK_BGRA;
+    out->op_mode          = SHENG_DPU_OP_PE_OVERRIDE;
+    out->ubwc_static_ctrl = 0u;
+    out->fetch_config     = base_fetch;
+    out->ubwc_active      = 0u;
     return 1;
 }
 
@@ -1282,17 +1586,19 @@ static inline size_t sheng_dp_format_status(char *out, size_t cap,
     if (!out || cap == 0u || !s) return 0u;
     size_t pos = 0u;
     int n = snprintf(out + pos, cap - pos,
-                     "dp en=%u(lvl=%u) stage=%u alt=%u(%u) active=%u lanes=%u rev=%u hpd=%u pin=%u mux=%u svid=%#x\n",
+                     "dp en=%u(lvl=%u) stage=%u alt=%u(%u) active=%u lanes=%u rev=%u hpd=%u pin=%u mux=%u svid=%#x pan=%u/%u(r%u rx=%u ack=%u op=%#x:%u rc=%#x)\n",
                      s->enabled, s->dp_level, s->stage, s->alt_valid, s->alt_count, s->dp_active,
                      s->dp_active ? (s->four_lane ? 4u : 2u) : 0u,
-                     s->reverse, s->hpd_state, s->pin_assign, s->mux_ctrl, s->svid);
+                     s->reverse, s->hpd_state, s->pin_assign, s->mux_ctrl, s->svid,
+                     s->pan_en_sent, s->pan_en_acked, s->pan_en_retries,
+                     s->pan_rx_count, s->pan_ack_sent, s->pan_last_op, s->pan_last_len, s->pan_last_res);
     if (n < 0) { out[0] = '\0'; return 0u; }
     pos = ((size_t)n < cap - pos) ? pos + (size_t)n : cap - 1u;
 
     if (pos + 1u < cap) {
         n = snprintf(out + pos, cap - pos,
-                     "hw fsa=%u(%#x) ps5169=%u(%#x) dpver=%#x com_aux=%#x gdsc=%#x aux_cbcr=%#x\n",
-                     s->fsa_ok, s->fsa_id, s->ps5169_ok, s->ps5169_id,
+                     "hw fsa=%u(%#x) phy=%u mdp=%u dpver=%#x com_aux=%#x gdsc=%#x aux_cbcr=%#x\n",
+                     s->fsa_ok, s->fsa_id, s->phy_on, s->mdp_khz,
                      s->dp_hw_version, s->usb_com_aux, s->disp_gdsc, s->disp_aux_cbcr);
         if (n > 0) pos = ((size_t)n < cap - pos) ? pos + (size_t)n : cap - 1u;
     }
@@ -1309,19 +1615,20 @@ static inline size_t sheng_dp_format_status(char *out, size_t cap,
 
     if (pos + 1u < cap) {
         n = snprintf(out + pos, cap - pos,
-                     "link trained=%u(cr=%u eq=%u v=%u p=%u) rate=%u lanes=%u map=%#x ready=%u(%#x) tpg=%u m/n=%u/%u mvid=%#x\n",
+                     "link trained=%u(cr=%u eq=%u v=%u p=%u) rate=%u lanes=%u map=%#x ready=%u(%#x) tpg=%u m/n=%u/%u mvid=%#x pll=%#x/%#x/%#x\n",
                      s->trained, s->cr_ok, s->eq_ok, s->train_v, s->train_p,
                      s->link_rate_khz, s->link_lanes, s->lane_map,
                      s->mainlink_ready, s->mainlink_ready_raw, s->tpg_enabled,
-                     s->pixel_m, s->pixel_n, s->mvid);
+                     s->pixel_m, s->pixel_n, s->mvid, s->phy_cready, s->phy_cmn, s->phy_stat);
         if (n > 0) pos = ((size_t)n < cap - pos) ? pos + (size_t)n : cap - 1u;
     }
 
     if (pos + 1u < cap && (s->dpu_active || s->dpu_flips || s->ext_vblanks || s->ext_underruns)) {
         n = snprintf(out + pos, cap - pos,
-                     "dpu active=%u dual=%u flips=%u frames=%u vblanks=%u ur=%u\n",
-                     s->dpu_active, s->dpu_dual, s->dpu_flips, s->dpu_frames,
-                     s->ext_vblanks, s->ext_underruns);
+                     "dpu active=%u dual=%u ubwc=%u flips=%u uflips=%u uerr=%u(%#x) frames=%u vblanks=%u ur=%u\n",
+                     s->dpu_active, s->dpu_dual, s->dpu_ubwc_active,
+                     s->dpu_flips, s->dpu_ubwc_flips, s->dpu_ubwc_errors, s->dpu_ubwc_last_err,
+                     s->dpu_frames, s->ext_vblanks, s->ext_underruns);
         if (n > 0) pos = ((size_t)n < cap - pos) ? pos + (size_t)n : cap - 1u;
     }
 

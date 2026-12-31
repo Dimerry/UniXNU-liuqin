@@ -200,6 +200,16 @@ if [ "$DRY_RUN" = 0 ]; then
       exit 1
     fi
   done
+  # Power parents for what is plugged into the USB port, UniXNU/ArmDTPlatform 3f19fa8 on the core's pin of that submodule.
+  for patch in "$DEVICE"/patches/armdtplatform/*.patch; do
+    [ -f "$patch" ] || continue
+    if git -C "$ROOT/drivers/ArmDTPlatform" apply --check "$patch" >/dev/null 2>&1; then
+      git -C "$ROOT/drivers/ArmDTPlatform" apply "$patch"
+    elif ! git -C "$ROOT/drivers/ArmDTPlatform" apply --reverse --check "$patch" >/dev/null 2>&1; then
+      echo "error: ArmDTPlatform patch does not apply cleanly: $patch" >&2
+      exit 1
+    fi
+  done
   # The kernel's loader, a submodule as well.
   for patch in "$DEVICE"/patches/darwinboot/*.patch; do
     [ -f "$patch" ] || continue

@@ -1,0 +1,103 @@
+At another resolution than the panel's own the compositor hands over frames of another size, which the GPU's turned copy does not take: the
+CPU copies them. It did so without waiting for the GPU that still drew them, and icons kept going back to an older picture (0.4.7,
+2026-12-31). Such a copy now waits until the GPU is done with the surface, 250 ms at the most, without holding up the work loop.
+diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
+--- a/NativeLegacyDisplay.cpp
++++ b/NativeLegacyDisplay.cpp
+@@ -1237,6 +1237,45 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+         }
+         return false;
+     }
++#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
++    // A frame the CPU copies: the compositor hands it over while the GPU still draws it, and a copy made then shows parts of the frame that
++    // was in the surface before. The GPU's own copy (native_legacy_gpu_offer) queues behind the drawing. Here the swap stays pending, as
++    // behind a copy that runs, and a timer asks again. After kCopyMostUs it is copied as it is.
++    enum : uint32_t {kCopyPollUs=500,kCopyMostUs=250000};
++    IOTimerEventSource *copyTimer=nullptr;
++    const void *copyFor=nullptr;OSObject *copySurface=nullptr;   // the swap that waits; compared only
++    uint64_t copySince=0;
++    uint32_t copyWaits=0,copyLate=0;
++    bool copyReady(const void *request,OSObject *surface) {
++        const bool waited=copyFor==request && copySurface==surface;
++        if(!&liuqin_gpu_surface_ready || liuqin_gpu_surface_ready(surface,0)){forgetCopy();return true;}
++        if(!copyTimer) {
++            IOWorkLoop *loop=getWorkLoop();
++            IOTimerEventSource *timer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::copyFired):nullptr;
++            if(timer && loop->addEventSource(timer)!=kIOReturnSuccess)OSSafeReleaseNULL(timer);
++            if(!timer)return true;
++            copyTimer=timer;
++        }
++        if(!waited) {
++            copyFor=request;copySurface=surface;copySince=nowUs();
++            if(!copyWaits++)IOLog("NativeLegacyDisplay: a frame the CPU copies waits for the GPU\n");
++        } else if(nowUs()-copySince>=kCopyMostUs) {
++            if(!copyLate++)IOLog("NativeLegacyDisplay: the GPU is not done with a frame after %u ms: it is copied as it is\n",kCopyMostUs/1000);
++            forgetCopy();return true;
++        }
++        copyTimer->setTimeoutUS(kCopyPollUs);
++        return false;
++    }
++    void copyTick() {
++        if(!copyFor || gpuRequest)return;   // gpuRequest: the swap that waited is gone, and the GPU copies another one
++        transferred=false;kickSwapQueue();
++    }
++    static void copyFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->copyTick();}
++    void forgetCopy() {
++        copyFor=nullptr;copySurface=nullptr;
++        if(copyTimer)copyTimer->cancelTimeout();
++    }
++#endif
+     static void fenceFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->fenceTick(false);}
+     void fenceTick(bool fromIrq=false) {
+         if(!fenceFor && !stagedRequest && !transferred)return;
+@@ -1921,6 +1960,10 @@ public:
+         if(fenceWakeSource){fenceWakeSource->disable();if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(fenceWakeSource);OSSafeReleaseNULL(fenceWakeSource);}
+         if(fenceTimer){fenceTimer->cancelTimeout();if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(fenceTimer);OSSafeReleaseNULL(fenceTimer);}
+         if(latchTimer){latchTimer->cancelTimeout();if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(latchTimer);OSSafeReleaseNULL(latchTimer);}
++#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
++        forgetCopy();
++        if(copyTimer){if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(copyTimer);OSSafeReleaseNULL(copyTimer);}
++#endif
+         vsyncPllAnchor=0;latchCoarseWake=false;periodEst.reset();measuredPeriod=0;lastConfirmedLatchAbs=0;
+         directOn=false;gPanelBlanked=false;
+         if(logicalPM){PMstop();logicalPM=false;}
+@@ -2217,12 +2260,18 @@ public:
+         if(!nativeFull && directOn && fenceTimer && !latchRequest) {
+             if(!gpuWrote(request,nullptr,&pendingE1)) {transferred=true;return;}
+         }
++#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
++        const bool byCPU=!nativeFull || gpuBypass || copyFor==request;   // of another size than the panel, or refused by the GPU
++        if(byCPU && !copyReady(request,surface)) {transferred=true;return;}
++#else
++        const bool byCPU=!nativeFull || gpuBypass;
++#endif
+         if(snapshotPin.deferFallbackKickIfActive())return;
+         if(&sheng_display_standby_wait_awake)sheng_display_standby_wait_awake();
+         directToBoot();
+         noteScanTaken(request,&scanBlank);
+         stat(7);note(7,-1,request);
+-        if(nativeFull && !gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height,half?halfOfferFormat():NGP_BGRX8888)) {
++        if(!byCPU && native_legacy_gpu_offer(this,memory,sourceStride,width,height,half?halfOfferFormat():NGP_BGRX8888)) {
+             // The GPU writes the scanout memory behind the CPU's back: the differential copy's picture of it is stale from now on.
+             native_legacy_swap_stage(1);countFormat(half?7:6);
+             obsPath(half?3:2);
+@@ -2237,6 +2286,9 @@ public:
+             }
+             return;
+         }
++#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
++        if(!byCPU && !copyReady(request,surface)) {transferred=true;return;}   // nobody takes frames for the GPU
++#endif
+         // Surfaces may be write-combined (iPadOS 27 display surfaces are): reading them uncached costs seconds per frame. Read through
+         // a cacheable view, after cleaning and invalidating it so lines from the previous frame are not reused.
+         IOMemoryMap *source=memory->map(kIOMapAnywhere|kIOMapReadOnly|kIOMapCopybackCache);
+@@ -2412,6 +2464,9 @@ public:
+         snapshotPin.cancelPendingWork();
+         fenceFor=nullptr;fenceTarget=0;fenceTarget1=0;fenceSince=0;fenceCaptured=false;fenceSlow=false;traceGpuComplete=false;
+         hasBackendLayout=false;
++#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
++        forgetCopy();
++#endif
+         for(unsigned i=0;i<8;++i){validated[i]=nullptr;validatedAt[i]=0;validatedAtMach[i]=0;traceRequestIds[i]=0;}
+         gpuRequest=nullptr;gpuRetired=false;transferred=false;pendingSwapTime=0;timedKickDeferred=false;
+ #if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS

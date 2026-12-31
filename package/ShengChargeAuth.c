@@ -11,7 +11,8 @@ enum {Owner = 32778, Get = 0x50, Set = 0x51, SetBattery = 0x31};
 /* The firmware's own properties, as liuqin numbers them. */
 enum {VerifyDigest = 1, ConnectorTemperature = 2, Authentic = 3, RealType = 6, VdmBase = 7 /* + a command of the adapter: version 1,
       voltage 2, temperature 3, session seed 4, challenge 5, verified 6, compensation 7 */, PortState = 16, AdapterId = 17,
-      AdapterSvid = 18, PdVerified = 19, Pdo2 = 20, VdmState = 21, Pump1Current = 24, InputSuspend = 37, SlaveAuthentic = 139};
+      AdapterSvid = 18, PdVerified = 19, Pdo2 = 20, VdmState = 21, Pump1Current = 24, InputSuspend = 37,
+      Gauge1Remaining = 120, SlaveAuthentic = 139, Gauge2Remaining = 152 /* these three and all from 119 on: plus moved */};
 enum {ChargeLimit = 10};             /* of the battery's properties: Xiaomi's thermal level, 0 to 15 */
 enum {VdmSeed = 4, VdmChallenge = 5, VdmVerified = 6, VdmCompensation = 7};
 enum {TypePd = 6, TypePps = 8, SinkReady = 31, XiaomiSvid = 0x2717, BothGauges = 3, NoHost = -95 /* the data role was refused */};
@@ -29,7 +30,9 @@ enum {
     LevelStopped = 11, LevelTries = 5,
     PumpRuns = 200,                                      /* mA; 39 is read while it stands still, 450 and more while it runs */
     PumpsLow = 1500, LowMs = 45000, Restarts = 2,        /* both pumps: 1000 to 1350 mA at the lowest current, 2800 as it should be */
-    LowBatteryMv = 4200, LowBatteryCold = 1500, LowBatteryHot = 4200, RestartOverMs = 20000
+    LowBatteryMv = 4200, LowBatteryCold = 1500, LowBatteryHot = 4200, RestartOverMs = 20000,
+    GaugeFullLow = 1000000, GaugeFullHigh = 6000000, GaugeRemainingLow = 10000,     /* uAh; 3985000 and 3927000 on the owner's tablet */
+    NumbersSilent = 6, NumbersTries = 10, NumbersAgainMs = 30000
 };
 /* What ends a fast charge that runs. Without a contract the firmware ends it by itself. Heat, or what might hide it, does so at once. */
 enum {
@@ -115,6 +118,7 @@ static void no_contract(ShengChargeAuth *a, uint64_t now) {
     a->parked = 1; diagnostics(a, a->adapter_result);
 }
 static void failure(ShengChargeAuth *a, int result, uint64_t now) {
+    if (a->state == ChargeNumbers) {a->number_cursor++; return;}        /* not every firmware has them all */
     a->errors++; a->last_result = result;
     if (a->state >= ChargeGaugeCheck && a->state <= ChargeGaugeMark) {
         if (a->tries < 10) {a->retries++; a->state = ChargeGaugeChallenge; a->due_ms = now + 200; return;}
@@ -131,11 +135,32 @@ static void failure(ShengChargeAuth *a, int result, uint64_t now) {
     }
     decided(a, result);
 }
+/* A gauge's charge: what remains of it, what it holds when full, and its health in percent. */
+static int gauge_at(const int32_t *number) {
+    const int32_t remaining = number[0], full = number[1], health = number[2];
+    return full >= GaugeFullLow && full <= GaugeFullHigh && remaining >= GaugeRemainingLow && remaining <= full + full / 8 && health >= 0 && health <= 1000;
+}
+/* Both gauges at the same distance from where the owner's firmware has them, so that what lies between them has moved as much. */
+static int8_t numbers_moved(const int32_t *numbers) {
+    enum {First = Gauge1Remaining - ChargeNumbersFirst, Second = Gauge2Remaining - ChargeNumbersFirst, Most = ChargeNumbersCount - Second - 3};
+    for (int by = 0; by <= Most; ++by)
+        if (gauge_at(numbers + First + by) && gauge_at(numbers + Second + by)) return (int8_t)by;
+    return -1;
+}
+static void numbers_begin(ShengChargeAuth *a, uint64_t now) {
+    a->state = ChargeNumbers; a->numbers_ms = now + NumbersAgainMs; a->number_cursor = a->number_silent = 0; a->number_tries++;
+    for (unsigned i = 0; i < ChargeNumbersCount; ++i) a->numbers[i] = ChargeNumberUnread;
+}
+static uint32_t authentic(const ShengChargeAuth *a) {return a->slave ? SlaveAuthentic + (uint32_t)a->moved : Authentic;}
 static void gauge_done(ShengChargeAuth *a, uint64_t now) {
     a->gauge_verified |= 1u << a->slave; a->marked = 1;
     a->tries = 0;
     a->due_ms = now + 500;
-    if (!a->slave) {a->slave = 1; a->state = ChargeGaugeCheck; return;}
+    if (!a->slave) {
+        a->slave = 1; a->state = ChargeGaugeCheck;
+        if (a->moved < 0) numbers_begin(a, now);
+        return;
+    }
     a->state = ChargeContract; a->contract_step = 0; a->deadline_ms = a->due_ms + ContractWaitMs;
 }
 /* The contract is there and the adapter may be one of Xiaomi's: its challenge. */
@@ -174,7 +199,7 @@ static void contract(ShengChargeAuth *a, uint32_t value, uint64_t now) {
 }
 void sheng_charge_auth_init(ShengChargeAuth *a, const ShengChargeCrypto *crypto, int allow_standard) {
     memset(a, 0, sizeof *a);
-    a->written = a->level = -1; a->allow_standard = (uint8_t)allow_standard;
+    a->written = a->level = a->moved = -1; a->allow_standard = (uint8_t)allow_standard;
     if (crypto) {a->crypto = *crypto; a->enabled = crypto->random && crypto->hmac;}
 }
 void sheng_charge_auth_reconnect(ShengChargeAuth *a, uint64_t now) {
@@ -189,6 +214,7 @@ void sheng_charge_auth_reconnect(ShengChargeAuth *a, uint64_t now) {
     a->running = old.running; a->stop = old.stop; a->cut = old.cut; a->vain = old.vain; a->quiet = old.quiet; a->stops = old.stops;
     a->stop_due_ms = old.stop_due_ms; a->stop_since_ms = old.stop_since_ms; a->dark_until_ms = old.dark_until_ms;
     a->restarts = old.restarts; a->restarts_here = old.restarts_here; a->restart_ms = old.restart_ms;
+    a->moved = old.moved; memcpy(a->numbers, old.numbers, sizeof a->numbers);
     if (old.pending) {
         a->pending = a->cancelled = 1;
         a->opcode = old.opcode; a->property = old.property; a->pending_bytes = old.pending_bytes;
@@ -215,6 +241,8 @@ void sheng_charge_auth_observe(ShengChargeAuth *a, int online, uint64_t now) {
     if (!a->enabled) return;
     if (!a->online) {
         a->online = 1; a->generation++; a->state = a->leaving ? ChargeContract : ChargeGaugeCheck; a->due_ms = now;
+    } else if (a->state == ChargeFailed && a->slave && a->moved < 0 && a->number_tries < NumbersTries && now >= a->numbers_ms) {
+        numbers_begin(a, now); a->due_ms = now;         /* an empty battery has nothing to know its gauges by */
     } else if ((a->state == ChargeDone || a->state == ChargeFailed) && a->parked) {
         a->parked = 0; a->state = ChargeContract; a->contract_step = 0; a->due_ms = a->deadline_ms = now;
     } else if (a->state == ChargeDone || a->state == ChargeFailed) {
@@ -412,14 +440,19 @@ uint32_t sheng_charge_auth_next(ShengChargeAuth *a, uint64_t now, uint8_t out[SH
     if ((a->state == ChargeDone || a->state == ChargeFailed) && a->diagnostic_due) diagnostics(a, a->result);
     switch (a->state) {
     case ChargeGaugeCheck:
-        return scalar(a, out, Get, a->slave ? SlaveAuthentic : Authentic, 0);
+        return scalar(a, out, Get, authentic(a), 0);
     case ChargeGaugeChallenge:
         a->crypto.random(a->challenge, 32); a->tries++;
         request(a, out, Set, VerifyDigest, 52); memcpy(out + 16, a->challenge, 32); out[48] = a->slave; return 52;
     case ChargeGaugeDigest:
         request(a, out, Get, VerifyDigest, 52); out[48] = a->slave; return 52;
     case ChargeGaugeMark:
-        return scalar(a, out, Set, a->slave ? SlaveAuthentic : Authentic, 1);
+        return scalar(a, out, Set, authentic(a), 1);
+    case ChargeNumbers:
+        if (a->number_cursor < ChargeNumbersCount) return scalar(a, out, Get, ChargeNumbersFirst + a->number_cursor, 0);
+        a->moved = numbers_moved(a->numbers);
+        if (a->moved >= 0) a->state = ChargeGaugeCheck; else {a->errors++; decided(a, ChargeNoNumbers);}
+        return sheng_charge_auth_next(a, now, out);
     case ChargeContract: {
         static const uint8_t asked[4] = {RealType, PortState, Pdo2, AdapterSvid};
         return scalar(a, out, Get, asked[a->contract_step], 0);
@@ -483,7 +516,12 @@ int sheng_charge_auth_receive(ShengChargeAuth *a, const uint8_t *data, uint32_t 
     const uint32_t value = get32(data + 16);
     switch (a->state) {
     case ChargeGaugeCheck:
-        if (value == 1) gauge_done(a, now); else a->state = ChargeGaugeChallenge;
+        if (value == 1) gauge_done(a, now);
+        else if (value && a->slave) {a->errors++; a->moved = -1; decided(a, ChargeNoNumbers);}      /* no mark is kept there */
+        else a->state = ChargeGaugeChallenge;
+        break;
+    case ChargeNumbers:
+        a->numbers[a->number_cursor++] = (int32_t)value;
         break;
     case ChargeGaugeChallenge:
         a->state = ChargeGaugeDigest; a->due_ms = now + 1400;
@@ -552,6 +590,7 @@ void sheng_charge_auth_timeout(ShengChargeAuth *a, uint64_t now) {
     if (a->cancelled) {a->cancelled = 0; return;}
     if (a->purpose != ForState) {guarded(a, -60, 0, now); return;}
     if (a->state == ChargeDiagnostics) {a->diagnostic_valid &= ~(1u << a->diagnostic_cursor); a->diagnostic_cursor++; return;}
+    if (a->state == ChargeNumbers && ++a->number_silent >= NumbersSilent) {a->number_cursor = ChargeNumbersCount; return;}
     failure(a, -60, now);
 }
 uint32_t sheng_charge_auth_wait_ms(const ShengChargeAuth *a, uint64_t now) {

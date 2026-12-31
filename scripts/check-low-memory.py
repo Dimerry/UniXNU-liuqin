@@ -16,12 +16,20 @@ RAM = liuqin_variant.ram()
 MAP = liuqin_variant.memory_map_path(ROOT, RAM)
 SOURCES = ('package', 'drivers', 'hal')
 # End-exclusive ranges observed on one 8 GB + 128 GB CSOT tablet.
-LOW_8GB = [
+RAW_LOW_8GB = [
     (0x8bc00000, 0x9ee00000),
     (0xbb000000, 0xc0000000),
     (0xc0000000, 0xe0000000),
     (0xe5700000, 0xe8800000),
     (0xf1400000, 0xf8000000),
+]
+# 0.4.10 keeps 64 MiB at 0xF4000000 for the external display's two buffers.
+LOW_8GB = [
+    (0x8bc00000, 0x9ee00000),
+    (0xbb000000, 0xc0000000),
+    (0xc0000000, 0xe0000000),
+    (0xe5700000, 0xe8800000),
+    (0xf1400000, 0xf4000000),
 ]
 NOT_BUFFERS = {
     ('drivers/ShengUfs/NativeUfs.cpp', 0x9c900000): 'a translation that is only checked, and only with wifi=2',
@@ -44,7 +52,7 @@ def handed_out():
         raw_low_ranges = [(base, base + size) for base, size in free
                           if (base < 0xa1400000 and base + size > 0x85200000) or
                              (base < 0xf8000000 and base + size > 0xbb000000)]
-        if raw_low_ranges != LOW_8GB:
+        if raw_low_ranges != RAW_LOW_8GB:
             sys.exit('unexpected 8 GB low memory descriptors: ' + repr(raw_low_ranges))
     board = liuqin_variant.board_for(ROOT, RAM)
 

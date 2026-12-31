@@ -45,6 +45,12 @@ static inline bool lq_sleep_lid_wakes(bool closed, bool *was_closed)
     return *was_closed;
 }
 
+// The mean current out of the battery between two sums of its gauges, in mA; below zero when it was charged. 0 without a time.
+static inline int32_t lq_sleep_mean_ma(int64_t before_uah, int64_t after_uah, uint64_t ms)
+{
+    return ms ? (int32_t)((before_uah - after_uah) * 3600 / (int64_t)ms) : 0;
+}
+
 // The power key as reported to macOS. Its loginwindow ignores a press shorter than 350 ms, so a short one is held for `hold` ticks.
 // *until: when the reported press may end, 0 without one.
 static inline bool lq_power_key_hold(bool pressed, bool reported, uint64_t now, uint64_t hold, uint64_t *until)

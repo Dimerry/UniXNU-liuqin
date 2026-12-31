@@ -34,6 +34,13 @@
  * challenge, for as long as that contract stands. Xiaomi's system does not go that far; the Linux port of this tablet does. The firmware
  * asks only for what the charger offers. A charger with fixed voltages alone is left to the firmware, which takes 9 V and 2 A.
  *
+ * The numbers of the second gauge are not the same in every firmware. The tablet's own system brings the audio DSP's image with it, and on a
+ * tablet with another version of it than the owner's (issue 28) the second gauge's temperature and current answer three numbers later. Its
+ * mark, written to the old number, went nowhere: the firmware asks for both marks before it lets go of its limit of 2000 mA, so there was
+ * a permission and no fast charge. So the numbers from 120 on are read once after each start of the firmware, and the place of the two
+ * gauges' charge (remaining, full, health, twice, 32 apart) tells by how many all of them have moved. While that is not known, the second
+ * gauge gets no mark, and the charger no permission.
+ *
  * The property numbers are liuqin's: those of sheng (Pad 6S Pro), which this file had before, differ from the fifth on. Sources:
  * Xiaomi's kernel source for this tablet (MiCode, liuqin-t-oss, qti_battery_charger) and yzddmr6/xiaomipad-6pro-mainline, whose
  * docs/FASTCHARGE.md describes the sequence as it works on this hardware. */
@@ -41,8 +48,12 @@
 enum {
     ChargeIdle, ChargeGaugeCheck, ChargeGaugeChallenge, ChargeGaugeDigest, ChargeGaugeMark,
     ChargeContract, ChargeHostRole, ChargeVdmWrite, ChargeVdmState, ChargeVdmDigest,
-    ChargeAdapterId, ChargeCompensation, ChargeVerified, ChargeDiagnostics, ChargeDone, ChargeFailed
+    ChargeAdapterId, ChargeCompensation, ChargeVerified, ChargeDiagnostics, ChargeDone, ChargeFailed,
+    ChargeNumbers                 /* between the first gauge and the second; last, so that the others keep the values the logs have */
 };
+/* The board's properties that are read to find out by how much they have moved. */
+enum {ChargeNumbersFirst = 120, ChargeNumbersCount = 49, ChargeNumberUnread = -0x7fffffff,
+      ChargeNoNumbers = -78 /* the result where the second gauge's mark was not found */};
 enum {
     ChargeAdapterSvid, ChargePdo2, ChargeAdapterIdValue, ChargeApdoMax, ChargePowerMax,
     ChargeFastMode, ChargeQuickType, ChargeRealType, ChargePump1Ok, ChargePump2Ok,
@@ -100,6 +111,10 @@ typedef struct {
     uint64_t low_ms, restart_ms;  /* since when it stays at the lowest current, 0 it does not; the last time it was begun once more */
     uint8_t leaving;              /* switched off: no permission, and no pumps */
     uint8_t marked;               /* the gauges were shown to be Xiaomi's since the firmware started */
+    int8_t moved;                 /* how much higher this firmware numbers its properties from 119 on, -1 not known */
+    uint8_t number_cursor, number_silent, number_tries;
+    uint64_t numbers_ms;          /* not looked for again before */
+    int32_t numbers[ChargeNumbersCount];
 } ShengChargeAuth;
 
 const char *sheng_charge_auth_revision(void);

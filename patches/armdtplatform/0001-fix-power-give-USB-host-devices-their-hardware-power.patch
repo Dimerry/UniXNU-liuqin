@@ -1,0 +1,261 @@
+From 3f19fa878e451963c37ab56f08eb2937d62d0394 Mon Sep 17 00:00:00 2001
+From: huanmeng <73157362+zus12873@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 21:44:35 +0800
+Subject: [PATCH] fix(power): give USB host devices their hardware power parent
+
+XNU's default PMRegisterDevice makes every device a child of the root domain. A USB port gives up its own power request once a device exists and relies on that device, its power child, to keep it on. The request never arrived, so ports slept during enumeration. Walk up to the nearest power-managed provider for devices below an AppleUSBXHCI controller. platform-pm-tree=0 restores the default.
+---
+ ArmDTPlatform.cpp        |  17 +++++
+ ArmDTPowerTree.h         |  30 +++++++++
+ README.md                |   2 +
+ Test/power-tree-host.cpp | 134 +++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 183 insertions(+)
+ create mode 100644 ArmDTPowerTree.h
+ create mode 100644 Test/power-tree-host.cpp
+
+diff --git a/ArmDTPlatform.cpp b/ArmDTPlatform.cpp
+index 317ce20..c4fbe54 100644
+--- a/ArmDTPlatform.cpp
++++ b/ArmDTPlatform.cpp
+@@ -18,6 +18,7 @@
+ #include <libkern/c++/OSData.h>
+ #include <libkern/c++/OSIterator.h>
+ #include <pexpert/pexpert.h>
++#include "ArmDTPowerTree.h"
+ 
+ // Observation counters describe actual published nubs, not started drivers.
+ extern "C" {
+@@ -28,6 +29,8 @@ volatile uint32_t armdt_platform_bus_count = 0;
+ volatile uint32_t armdt_platform_defaults_count = 0;
+ volatile uint32_t armdt_platform_nvram_proxy = 0;
+ volatile uint32_t armdt_platform_device_count = 0;
++// 1 when USB host devices get the power parent the hardware gives them. Drivers may read it instead of holding their devices on.
++volatile uint32_t armdt_platform_pm_tree = 0;
+ }
+ 
+ class ArmDTPlatform : public IODTPlatformExpert {
+@@ -38,6 +41,7 @@ public:
+   const char *excludeList (void) override;
+   long getGMTTimeOfDay (void) override;
+   void setGMTTimeOfDay (long secs) override;
++  void PMRegisterDevice (IOService *nub, IOService *device) override;
+ private:
+   bool hasNVRAMProxy (IOService *provider);
+   bool createDeviceNubs (IOService *provider);
+@@ -134,6 +138,16 @@ ArmDTPlatform::setGMTTimeOfDay (long secs)
+   }
+ }
+ 
++// platform-pm-tree=0 puts every device back below the root domain.
++void
++ArmDTPlatform::PMRegisterDevice (IOService *nub, IOService *device)
++{
++  if (armdt_platform_pm_tree != 0 && device != nullptr && armdt_attach_power_child (nub, device)) {
++    return;
++  }
++  IODTPlatformExpert::PMRegisterDevice (nub, device);
++}
++
+ // Serialized empty name lists: XNU's processTopLevel() treats a null pointer
+ // as "every entry" (remove every child), not as "nothing". An empty list
+ // genuinely selects no entry, so the supplied device tree is preserved.
+@@ -231,6 +245,9 @@ bool ArmDTPlatform::configure (IOService *provider)
+     IOLog ("ArmDTPlatform: /chosen does not supply a usable CHRP NVRAM proxy\n");
+     return false;
+   }
++  unsigned powerTree = 1;
++  PE_parse_boot_argn ("platform-pm-tree", &powerTree, sizeof (powerTree));
++  armdt_platform_pm_tree = powerTree != 0;
+   unsigned platformStage = 0;
+   PE_parse_boot_argn ("platform-stage", &platformStage, sizeof (platformStage));
+   if (platformStage == 1) {
+diff --git a/ArmDTPowerTree.h b/ArmDTPowerTree.h
+new file mode 100644
+index 0000000..3ed0f7a
+--- /dev/null
++++ b/ArmDTPowerTree.h
+@@ -0,0 +1,30 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// The power parent of a device. IOPlatformExpert::PMRegisterDevice makes every device a child of the root domain and leaves anything
++// better to the platform. USB needs better: AppleUSBHostPort holds itself on while it is empty and gives that request up once a device
++// exists, because the device, its power child, then asks for power. With all of them side by side below the root domain the request
++// never reaches the port. It went to sleep right after the first descriptor and every later transfer to the device failed.
++// Host-tested by Test/power-tree-host.cpp.
++#ifndef ARMDT_POWER_TREE_H
++#define ARMDT_POWER_TREE_H
++
++// Makes the device a power child of its nearest provider that takes part in power management, when it belongs to an xHCI controller.
++// Returns false when the caller has to use the root domain: every other device, and one with no such provider.
++template <class Service>
++bool
++armdt_attach_power_child (Service *nub, Service *device)
++{
++  bool usbHost = device->metaCast ("AppleUSBXHCI") != nullptr;
++  for (Service *s = nub; s != nullptr && !usbHost; s = s->getProvider ()) {
++    usbHost = s->metaCast ("AppleUSBXHCI") != nullptr;
++  }
++  if (!usbHost) {
++    return false;
++  }
++  for (Service *s = nub; s != nullptr; s = s->getProvider ()) {
++    if (s->addPowerChild (device) == 0) {           // fails for a service that is not power managed
++      return true;
++    }
++  }
++  return false;
++}
++#endif
+diff --git a/README.md b/README.md
+index 737b9db..52eb779 100644
+--- a/README.md
++++ b/README.md
+@@ -4,4 +4,6 @@ Device-tree platform expert.
+ 
+ used by the sheng port for its device tree.
+ 
++Devices below an `AppleUSBXHCI` controller become power children of their nearest power-managed provider. All others stay below the root domain, as in XNU's default. Boot argument `platform-pm-tree=0` keeps every device below the root domain. `Test/power-tree-host.cpp` tests the choice of parent.
++
+ Build and interface details: [documentation](https://unixnu.com/reference/components). Component sources and dependencies: [catalog](https://unixnu.com/reference/components).
+diff --git a/Test/power-tree-host.cpp b/Test/power-tree-host.cpp
+new file mode 100644
+index 0000000..9eb997b
+--- /dev/null
++++ b/Test/power-tree-host.cpp
+@@ -0,0 +1,134 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// Host tests of ArmDTPowerTree.h: which power parent a device gets, and what that means for a USB port. The port model follows
++// AppleUSBHostPort as observed on hardware: it holds itself on while it is empty and gives that request up once a device exists, because
++// the device below it then asks for power.
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <vector>
++#include "../ArmDTPowerTree.h"
++
++static unsigned checks;
++#define CHECK(v) do {++checks; if (!(v)) {std::fprintf (stderr, "FAIL %d: %s\n", __LINE__, #v); std::exit (1);}} while (0)
++
++struct Service {
++  const char *kind;
++  Service *provider;
++  bool powerManaged;
++  std::vector<Service *> powerChildren;
++  int own = 0;                                      // the state its own driver asks for
++  Service (const char *k, Service *p, bool pm) : kind (k), provider (p), powerManaged (pm) {}
++  Service *getProvider () const {return provider;}
++  const Service *metaCast (const char *name) const {return std::strcmp (kind, name) ? nullptr : this;}
++  int addPowerChild (Service *child)
++  {
++    if (!powerManaged || !child->powerManaged) return -1;
++    powerChildren.push_back (child);
++    return 0;
++  }
++  // IOPM: the highest state its driver or any power child asks for.
++  int state () const
++  {
++    int wanted = own;
++    for (const Service *c : powerChildren) if (c->state () && wanted < 3) wanted = 3;
++    return wanted;
++  }
++};
++
++struct Platform {
++  Service root {"IOPMrootDomain", nullptr, true};
++  void registerDevice (Service *nub, Service *device)
++  {
++    if (!armdt_attach_power_child (nub, device)) root.addPowerChild (device);
++  }
++};
++
++// platform expert > host nub > xHCI > root port > hub device > hub driver (no power management) > hub port > device > class driver
++struct Tree {
++  Platform platform;
++  Service expert {"ArmDTPlatform", nullptr, false};
++  Service nub {"QcomDwc3Nub", &expert, true};
++  Service host {"AppleUSBXHCI", &nub, true};
++  Service rootPort {"AppleUSBHostPort", &host, true};
++  Service hub {"IOUSBHostDevice", &rootPort, true};
++  Service hubDriver {"AppleUSBHub", &hub, false};
++  Service hubPort {"AppleUSBHostPort", &hubDriver, true};
++  Service disk {"IOUSBHostDevice", &hubPort, true};
++  Service storage {"IOUSBMassStorageDriver", &disk, true};
++  Service button {"ButtonDriver", &expert, true};
++  Tree ()
++  {
++    platform.registerDevice (&expert, &nub);
++    platform.registerDevice (&nub, &host);
++    platform.registerDevice (&host, &rootPort);
++    platform.registerDevice (&rootPort, &hub);
++    platform.registerDevice (&hubDriver, &hubPort);
++    platform.registerDevice (&hubPort, &disk);
++    platform.registerDevice (&disk, &storage);
++    platform.registerDevice (&expert, &button);
++  }
++};
++
++static bool has (const Service &parent, const Service &child)
++{
++  for (const Service *c : parent.powerChildren) if (c == &child) return true;
++  return false;
++}
++
++// The failure behind a hub: the disk appears, the port gives up its own request, and nothing else keeps it on.
++static void port_with_a_device_stays_on ()
++{
++  Tree t;
++  t.hubPort.own = 3;                                // empty port, holds itself on
++  CHECK (t.hubPort.state () == 3);
++  t.disk.own = 2;                                   // the device exists and wants to be on
++  t.hubPort.own = 0;                                // the port leaves the decision to it
++  CHECK (t.hubPort.state () == 3);
++  t.hub.own = 2;
++  t.rootPort.own = 0;
++  CHECK (t.rootPort.state () == 3);
++  t.disk.own = 0;                                   // an idle device still lets its port sleep
++  CHECK (t.hubPort.state () == 0);
++}
++
++static void parents_follow_the_hardware ()
++{
++  Tree t;
++  CHECK (has (t.nub, t.host));
++  CHECK (has (t.host, t.rootPort));
++  CHECK (has (t.rootPort, t.hub));
++  CHECK (has (t.hub, t.hubPort));                   // past the hub driver, which is not power managed
++  CHECK (has (t.hubPort, t.disk));
++  CHECK (has (t.disk, t.storage));
++}
++
++static void other_devices_stay_at_the_root ()
++{
++  Tree t;
++  CHECK (has (t.platform.root, t.nub));
++  CHECK (has (t.platform.root, t.button));
++  CHECK (t.platform.root.powerChildren.size () == 2);
++  Service camera {"ShengVirtualUvcController", &t.expert, true}, port {"AppleUSBHostPort", &camera, true};
++  t.platform.registerDevice (&camera, &port);
++  CHECK (has (t.platform.root, port));              // a software controller keeps the flat arrangement
++}
++
++static void missing_links_fall_back ()
++{
++  Platform p;
++  Service host {"AppleUSBXHCI", nullptr, true};
++  p.registerDevice (nullptr, &host);
++  CHECK (has (p.root, host));
++  Service bare {"AppleUSBXHCI", nullptr, false}, port {"AppleUSBHostPort", &bare, true};
++  p.registerDevice (&bare, &port);                  // nothing above takes part in power management
++  CHECK (has (p.root, port));
++}
++
++int main ()
++{
++  port_with_a_device_stays_on ();
++  parents_follow_the_hardware ();
++  other_devices_stay_at_the_root ();
++  missing_links_fall_back ();
++  std::printf ("PASS power tree: %u checks\n", checks);
++}
+-- 
+2.43.0
+

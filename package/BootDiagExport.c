@@ -623,15 +623,17 @@ SYSCTL_PROC(_kern, OID_AUTO, unixnu_fp_calls, CTLTYPE_STRING | CTLFLAG_RD | CTLF
 
 // Read-only live battery, charger and MiPPS auth counters (ShengBattery.cpp); reading never touches hardware or blocks.
 // Read with `sysctl -n kern.unixnu_charger_diag`.
+#include "ShengChargeAuth.h"
 extern volatile int32_t native_battery_stats[16] __attribute__((weak_import));
 extern volatile int32_t native_battery_raw[10] __attribute__((weak_import));
 extern volatile int32_t native_charger_stats[16] __attribute__((weak_import));
-extern volatile int32_t native_charger_auth_stats[44] __attribute__((weak_import));
+extern volatile int32_t native_charger_auth_stats[45] __attribute__((weak_import));
+extern volatile int32_t native_gauge_numbers[ChargeNumbersCount] __attribute__((weak_import));
 extern volatile uint32_t native_usb_stats[54] __attribute__((weak_import));
 extern volatile uint32_t native_ucsi_role_stats[4] __attribute__((weak_import));
 static int unixnu_charger_diag SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
-  char text[1408];
+  char text[1472];
   size_t at = 0;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wformat-nonliteral"
@@ -667,7 +669,7 @@ static int unixnu_charger_diag SYSCTL_HANDLER_ARGS {
     static const char f_pump[] BDE_DC =
       "charger-pumps: ok=%d/%d bus_current=%d/%d bus_voltage=%d battery_voltage=%d\n";
     static const char f_guard[] BDE_DC =
-      "charger-guard: permitted=%d blocked=%x connector=%d adc=%d fed=%d tries=%d battery=%d given=%d stop=%d stopped=%d again=%d level=%d\n";
+      "charger-guard: permitted=%d blocked=%x connector=%d adc=%d fed=%d tries=%d battery=%d given=%d stop=%d stopped=%d again=%d level=%d moved=%d\n";
     const volatile int32_t *a = native_charger_auth_stats;
     int n = snprintf(text + at, sizeof text - at, f_auth,
                      a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13]);
@@ -678,7 +680,7 @@ static int unixnu_charger_diag SYSCTL_HANDLER_ARGS {
     n = snprintf(text + at, sizeof text - at, f_pump,
                  a[22], a[23], a[24], a[25], a[26], a[27]);
     if (n > 0) at += (size_t)n < sizeof text - at ? (size_t)n : sizeof text - at - 1;
-    n = snprintf(text + at, sizeof text - at, f_guard, a[32], a[33], a[34], a[35], a[36], a[37], a[38], a[39], a[40], a[41], a[42], a[43]);
+    n = snprintf(text + at, sizeof text - at, f_guard, a[32], a[33], a[34], a[35], a[36], a[37], a[38], a[39], a[40], a[41], a[42], a[43], a[44]);
     if (n > 0) at += (size_t)n < sizeof text - at ? (size_t)n : sizeof text - at - 1;
   }
   // QcomUcsi.h: the port manager, and what became of the host data role that Xiaomi's chargers are asked for.
@@ -697,6 +699,29 @@ static int unixnu_charger_diag SYSCTL_HANDLER_ARGS {
 static const char d_chg_diag[] BDE_DC = "Read-only battery, charger and MiPPS auth telemetry";
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_charger_diag, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_charger_diag, "A",
             d_chg_diag);
+
+// What the board's properties from 120 on read when the second gauge's mark was looked for (ShengChargeAuth.h), and by how many numbers
+// this firmware has moved it: "moved=3 120:58 121:58 ...", "-" for one that gave no answer.
+static int unixnu_gauge_numbers SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!&native_gauge_numbers || !&native_charger_auth_stats) return ENOTSUP;
+  char text[ChargeNumbersCount * 16 + 16];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wformat-nonliteral"
+  static const char f_moved[] BDE_DC = "moved=%d", f_number[] BDE_DC = " %d:%d", f_unread[] BDE_DC = " %d:-";
+  size_t at = (size_t)snprintf(text, sizeof text, f_moved, native_charger_auth_stats[44]);
+  for (int i = 0; i < ChargeNumbersCount && at < sizeof text; ++i) {
+    const int32_t value = native_gauge_numbers[i];
+    const int n = value == ChargeNumberUnread ? snprintf(text + at, sizeof text - at, f_unread, ChargeNumbersFirst + i)
+                                              : snprintf(text + at, sizeof text - at, f_number, ChargeNumbersFirst + i, value);
+    at += (size_t)n;
+  }
+#pragma clang diagnostic pop
+  return SYSCTL_OUT(req, text, (at < sizeof text ? at : sizeof text - 1) + 1);
+}
+static const char d_gauge_numbers[] BDE_DC = "Where this firmware keeps the fuel gauges";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_gauge_numbers, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_gauge_numbers, "A",
+            d_gauge_numbers);
 
 // The cached CPU sampler is independent of diagnostic export; reading never polls hardware or starts the governor.
 #include "CpuFreqSnapshot.h"
@@ -1016,6 +1041,22 @@ static int unixnu_dp_status SYSCTL_HANDLER_ARGS {
 static const char d_dp_status[] BDE_DC = "USB-C DisplayPort Alt-Mode status, DPCD, link training, and EDID modes (dp=1/2/3)";
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_dp_status, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
             NULL, 0, unixnu_dp_status, "A", d_dp_status);
+
+extern size_t qcom_dwc3_format_diag(char *out, size_t capacity) __attribute__((weak_import));
+static int unixnu_usb_diag SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!&qcom_dwc3_format_diag) return ENOTSUP;
+  const size_t capacity = 4096u;
+  char *text = IOMallocData(capacity);
+  if (!text) return ENOMEM;
+  const size_t length = qcom_dwc3_format_diag(text, capacity);
+  const int error = SYSCTL_OUT(req, text, length);
+  IOFreeData(text, capacity);
+  return error;
+}
+static const char d_usb_diag[] BDE_DC = "The USB-C port's role, the cable, and what the host role enumerated";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_usb_diag, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+            NULL, 0, unixnu_usb_diag, "A", d_usb_diag);
 
 static int unixnu_dp_ctrl SYSCTL_HANDLER_ARGS {
 #pragma unused(arg1, arg2)

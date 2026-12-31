@@ -58,6 +58,7 @@ typedef struct {
     uint8_t keyboard_tries;
     uint32_t keyboard_sets;
     int32_t keyboard_result;
+    uint8_t moved;                /* how much higher this firmware numbers the board's properties from 119 on (ShengChargeAuth.h) */
 } ShengBattmgr;
 
 /* What a power source shows. Temperatures are hundredths of a degree Celsius, as the firmware reports them. The charge comes from the

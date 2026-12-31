@@ -386,7 +386,7 @@ require(all(compiled) and vtable + 16 + len(slots) * 8 not in entries, f'Exact o
 for i, (name, word) in enumerate(compiled):
     require(word >> 63 and word >> 48 & 1 and word >> 49 & 3 == 0 and (word >> 32) & 0xffff == slots[i][1],
             f'Slot {i} ({name}) signed with IA, address diversity and the original diversity {slots[i][1]:#x}')
-family = range(*(int(x, 16) for x in abi['family_text'])) if 'family_text' in abi else range(0xfffffe000a27c000, 0xfffffe000a29a000)
+legacy_family = range(*(int(x, 16) for x in abi['family_text'])) if 'family_text' in abi else range(0xfffffe000a27c000, 0xfffffe000a29a000)
 bindings = {name: int(va, 16) + slide for name, va in abi['bindings'].items()}
 owned, native = [], []
 for i, (name, _) in enumerate(compiled):
@@ -397,32 +397,13 @@ for i, (name, _) in enumerate(compiled):
         require(bindings.get(name, slots[i][0] + slide) == slots[i][0] + slide, 'One original address per name')
         bindings[name] = slots[i][0] + slide
     else:
-        require(i < BASE and slots[i][0] not in family, f'Slot {i} ({name}) is inherited unchanged by the original family')
+        require(i < BASE and slots[i][0] not in legacy_family, f'Slot {i} ({name}) is inherited unchanged by the original family')
         native.append(i)
 require(pure <= set(owned), 'Every original abstract slot is implemented by the owned backend')
 undefined = {n for n, _, k in symbols if k == 1 and 'IOMobileFramebufferLegacy' in n}
 require(undefined <= set(bindings), 'Every original-class import is bound: ' + ', '.join(sorted(undefined - set(bindings))))
 
-asm = OUT / 'original-bindings.S'
-# Absolute symbols get no fixup: a pointer to one is neither signed nor moved. Every original function is therefore reached through
-# an owned stub in kernel text (the vtable signs and moves it like any native code), whose branch lands on the original. Data
-# symbols are reached through GOT entries, which keep their absolute value.
-DATA = {'__ZN25IOMobileFramebufferLegacy10gMetaClassE', '__ZTV25IOMobileFramebufferLegacy'}
-text, addresses = '.text\n.p2align 2\n', ''
-for name, va in sorted(bindings.items()):
-    target = f'{va:#x}'
-    if name in DATA:
-        # Reached through GOT entries: plain pointers that the emitter does not move.
-        addresses += f'.globl {name}\n.set {name}, {va:#x}\n'
-    else:
-        # The absolute target lives in the other object, so the branch stays a relocation the linker resolves.
-        addresses += f'.globl {name}.original\n.set {name}.original, {target}\n'
-        text += f'.globl {name}\n{name}:\n bti c\n b {name}.original\n'
-asm.write_text(text)
-(OUT / 'original-addresses.S').write_text(addresses)
 sdk = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
-run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', asm, '-o', OUT / 'original-bindings.o'])
-run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', OUT / 'original-addresses.S', '-o', OUT / 'original-addresses.o'])
 llvm = Path(run(['brew', '--prefix', 'llvm'], text=True).strip()) / 'bin'
 late = OUT / 'NativeLegacyDisplay.late.o'
 run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeLegacyDisplay.cpp', obj, late])
@@ -586,15 +567,18 @@ extern "C" __attribute__((weak, visibility("hidden"))) bool sm8550_gcc_update32(
 extern "C" __attribute__((weak, visibility("hidden"))) volatile uint32_t sheng_system_sleeping = 0;
 extern "C" __attribute__((weak, visibility("hidden"))) volatile uint32_t native_external_display_active = 0;
 extern "C" __attribute__((weak, visibility("hidden"))) void sheng_display_standby_notify(bool) {}
-extern "C" __attribute__((weak, visibility("hidden"))) void sheng_display_standby_wait_awake(void) {}
+extern "C" __attribute__((weak, visibility("hidden"))) bool sheng_display_standby_wait_awake(void) {return true;}
 extern "C" __attribute__((weak, visibility("hidden"))) void sheng_gpu_note_display_wait(void) {}
 extern "C" __attribute__((weak, visibility("hidden"))) int sheng_dpu_vblank_register(void (*)(void *), void *) {return -1;}
 extern "C" __attribute__((weak, visibility("hidden"))) void sheng_dpu_vblank_arm(bool) {}
 extern "C" __attribute__((weak, visibility("hidden"))) uint64_t sheng_dpu_vblank_last_abs(void) {return 0;}
 extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_ubwc_ready(void) {return false;}
+extern "C" __attribute__((weak, visibility("hidden"))) uint32_t native_dpu_ubwc_hbb(void) {return 0;}
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_query_ubwc_surface(uint64_t, uint32_t *, uint32_t *, uint32_t *, uint32_t *) {return false;}
+extern "C" __attribute__((weak, visibility("hidden"))) volatile uint32_t native_ufs_dpu_smmu[24] = {};
 extern "C" __attribute__((weak, visibility("hidden"))) void native_dpu_set_scanout_slot(unsigned, uint64_t) {}
 extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_retain_ubwc_companion(uint64_t, IOMemoryDescriptor **, uint32_t *, uint32_t *, uint32_t *, uint32_t *) {return false;}
-extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_ubwc_companion_matches(uint64_t, const IOMemoryDescriptor *, bool) {return false;}
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_ubwc_companion_matches(uint64_t, const IOMemoryDescriptor *, bool active) {return !active;}
 extern "C" __attribute__((weak, visibility("hidden"))) void sheng_wait_display_ready(uint32_t) {}
 ''')
 compile_cpp(support, OUT / 'LegacyDisplaySupport27.o')
@@ -824,6 +808,13 @@ for stem in ('CpuFreqProbe', 'MemorySpeed', 'ThermalProbe', 'BacklightProbe', 'D
              'AudioProbe', 'LiuqinKeyboard') + (('LiuqinSleep',) if MACOS else ()):
     compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'))
     board_objects.append(board_dir / (stem + '.o'))
+if MACOS:
+    # DisplayPort through the USB-C connector (boot argument dp) and its picture's vertical sync; nothing runs their static constructors.
+    for stem, extra in (('ShengDp', ('-Oz',)), ('LiuqinExtVblank', ())):
+        compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'), extra)
+        require(all(name != f'__GLOBAL__sub_I_{stem}.cpp' for name, _, _ in object_symbols((board_dir / (stem + '.o')).read_bytes())),
+                f'{stem}.cpp has static constructors that nothing runs')
+        board_objects.append(board_dir / (stem + '.o'))
 BLUETOOTH = Path(os.environ.get('QCA_BLUETOOTH_DIR') or
                  (ROOT / 'drivers/QcaBluetooth' if (ROOT / 'drivers/QcaBluetooth').is_dir() else DEVICE / 'drivers/QcaBluetooth'))
 if (BLUETOOTH / 'include/qbt.h').is_file():
@@ -960,6 +951,7 @@ xhci_methods = {int(k): v for k, v in xhci_abi['methods'].items()}
 xhci_names = ({int(k): v for k, v in xhci_abi['macros'].items()} if 'macros' in xhci_abi else
               {188: 'XHCI_DESIRED_POWER', 315: 'XHCI_READ64', 317: 'XHCI_WRITE64'})
 xhci_header = '// Generated from the reviewed AppleUSBXHCI fixture; opaque private storage only.\n#pragma once\n#include <IOKit/IOService.h>\n'
+xhci_header += 'class IOInterruptEventSource;\nclass IOFilterInterruptEventSource;\n'
 for slot, macro in xhci_names.items():
     xhci_header += f'#define {macro} {xhci_methods[slot]["name"]}\n'
 xhci_header += f'''class AppleUSBXHCI : public IOService {{
@@ -1256,6 +1248,62 @@ if MACOS and (CAM_SRC / 'include/QcomCamPipeline.h').is_file():
                       DEVICE / 'scripts/usb-uvc-26C5035r.json', CAM_SRC / 'kernel/QcomCameraDarwin.cpp',
                       CAM_SRC / 'src/QcomCamHw.c', CAM_SRC / 'src/QcomCamIsp.c']
     print(f'Camera (liuqin SM8475): Front IMX596 + Rear S5KJN1 + Virtual UVC 1.1 ({len(cam_objs)} objects)')
+# macOS: the display on a dock (DisplayPort over the USB-C connector) as a second IOMobileFramebufferLegacy (/arm-io/dispext0, boot
+# argument dp=3), from UniXNU-sheng with its build step.
+if MACOS:
+    # Shares OriginalLegacyFramebufferABI.h and original-bindings.o with NativeLegacyDisplay; verify exact PAC vtable match.
+    ext_obj = OUT / 'ShengExternalDisplay.o'
+    compile_cpp(KITS / 'ShengExternalDisplay.cpp', ext_obj,
+                ('-Oz', '-I', str(OUT), '-I', str(ROOT / 'drivers/GopFramebuffer'), '-I', str(KITS)))
+    ext_raw = ext_obj.read_bytes()
+    ext_found = object_symbols(ext_raw)
+    ext_vt = '__ZTV20ShengExternalDisplay'
+    ext_own = ('__ZN20ShengExternalDisplay', '__ZNK20ShengExternalDisplay')
+    ext_entries = object_vtable(ext_raw, ext_found, ext_vt, len(slots) + 1)
+    require(all(ext_entries[:len(slots)]) and not ext_entries[len(slots)],
+            f'{ext_vt}: exact {len(slots)}-entry IOMobileFramebufferLegacy vtable')
+    ext_owned = []
+    for i, (name, word) in enumerate(ext_entries[:len(slots)]):
+        require(word >> 63 and word >> 48 & 1 and word >> 49 & 3 == 0 and (word >> 32) & 0xffff == slots[i][1],
+                f'{ext_vt} slot {i} ({name}) signed with IA, address diversity and original diversity {slots[i][1]:#x}')
+        if name.startswith(ext_own):
+            ext_owned.append(i)
+        elif '25IOMobileFramebufferLegacy' in name:
+            require(i not in pure, f'{ext_vt}: unresolved abstract target at slot {i}')
+            require(bindings.setdefault(name, slots[i][0] + slide) == slots[i][0] + slide,
+                    f'{ext_vt} slot {i} ({name}) one original address per name')
+        else:
+            require(i < BASE and slots[i][0] not in legacy_family,
+                    f'{ext_vt} slot {i} ({name}) inherited unchanged by original family')
+    require(pure <= set(ext_owned), f'{ext_vt}: every original abstract slot is implemented')
+    ext_undef = {n for n, _, k in ext_found if k == 1 and 'IOMobileFramebufferLegacy' in n}
+    require(ext_undef <= set(bindings),
+            f'{ext_vt}: every original-class import is bound: ' + ', '.join(sorted(ext_undef - set(bindings))))
+    ext_late = OUT / 'ShengExternalDisplay.late.o'
+    run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',
+         '--globalize-symbol=__GLOBAL__sub_I_ShengExternalDisplay.cpp', ext_obj, ext_late])
+    input_objects.append(ext_late)
+    print(f'ExternalDisplay: {len(ext_owned)} owned, {ext_vt} matches all {len(slots)} original diversities')
+# The stubs shared by both subclasses, after both were read: a method one of them overrides and the other inherits is bound too.
+asm = OUT / 'original-bindings.S'
+# Absolute symbols get no fixup: a pointer to one is neither signed nor moved. Every original function is therefore reached through
+# an owned stub in kernel text (the vtable signs and moves it like any native code), whose branch lands on the original. Data
+# symbols are reached through GOT entries, which keep their absolute value.
+DATA = {'__ZN25IOMobileFramebufferLegacy10gMetaClassE', '__ZTV25IOMobileFramebufferLegacy'}
+text, addresses = '.text\n.p2align 2\n', ''
+for name, va in sorted(bindings.items()):
+    target = f'{va:#x}'
+    if name in DATA:
+        # Reached through GOT entries: plain pointers that the emitter does not move.
+        addresses += f'.globl {name}\n.set {name}, {va:#x}\n'
+    else:
+        # The absolute target lives in the other object, so the branch stays a relocation the linker resolves.
+        addresses += f'.globl {name}.original\n.set {name}.original, {target}\n'
+        text += f'.globl {name}\n{name}:\n bti c\n b {name}.original\n'
+asm.write_text(text)
+(OUT / 'original-addresses.S').write_text(addresses)
+run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', asm, '-o', OUT / 'original-bindings.o'])
+run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', OUT / 'original-addresses.S', '-o', OUT / 'original-addresses.o'])
 print(f'Board drivers (liuqin): {len(board_objects)} objects + USB OTG ({len(usb_bindings)} XDCI/XHCI bindings)')
 
 # Archive owned GOP framebuffer + AppleKeyStoreState + Stage 4A input/backlight/cpufreq objects.
@@ -1296,6 +1344,9 @@ sources = [
     KITS / 'LoginFirst.c',
     KITS / 'BatteryProbe.cpp',
     *(KITS / name for name in sorted(set(sum(battery_sources.values(), ())))),
+    KITS / 'ShengBattery.cpp',
+    *[KITS / name for name in ('ShengDp.cpp', 'ShengDp.h', 'ShengDpCore.h', 'ShengQmpDpTables.h', 'LiuqinQmpDpTables.h',
+                               'LiuqinExtVblank.cpp', 'LiuqinExtVblank.h', 'ShengExternalDisplay.cpp') if MACOS],
     KITS / 'LiuqinStatus.cpp',
     KITS / 'LiuqinStatus.h',
     KITS / 'SoftwareAesProbe.cpp', aes_src, aes_src.with_name('OriginalAESABI.h'),
@@ -1330,6 +1381,7 @@ sources = [
     USB / 'QcomDwc3.cpp',
     USB / 'QcomEusb2Phy.h',
     USB / 'QcomUcsi.h',
+    USB / 'PortRole.h',
     usb_abi_path,
     xhci_abi_path,
     csot_fw,

@@ -47,6 +47,14 @@ extern "C" bool qcom_ucsi_polling(void) __attribute__((weak_import));
 extern "C" uint32_t qcom_ucsi_request_data_host(uint8_t *) __attribute__((weak_import));
 extern "C" int qcom_ucsi_data_host(void) __attribute__((weak_import));
 extern "C" void qcom_ucsi_data_host_again(void) __attribute__((weak_import));
+// The port manager's owner for the connector's DisplayPort mode (32780) is on the same channel. Only with the boot argument dp (ShengDp.cpp):
+// without it start answers 0 and nothing is sent.
+extern "C" uint32_t sheng_dp_altmode_start(uint8_t *) __attribute__((weak_import));
+extern "C" uint32_t sheng_dp_altmode_receive(const uint8_t *, uint32_t, uint8_t *) __attribute__((weak_import));
+extern "C" bool sheng_dp_altmode_is_acked(void) __attribute__((weak_import));
+extern "C" void sheng_dp_altmode_note_sent(uint32_t) __attribute__((weak_import));
+extern "C" void sheng_dp_altmode_reset_link(void) __attribute__((weak_import));
+extern "C" bool sheng_dp_is_active(void) __attribute__((weak_import));
 extern "C" bool qcom_ucsi_connection(uint32_t *, uint32_t *) __attribute__((weak_import));
 extern "C" ShengAdspChannel *sheng_adsp_channel(const char *, uint32_t, uint32_t, int, const ShengAdspClient *, void *) __attribute__((weak_import));
 extern "C" int sheng_adsp_send(ShengAdspChannel *, const void *, uint32_t) __attribute__((weak_import));
@@ -69,8 +77,11 @@ extern "C" {volatile int32_t native_charger_stats[16];}
 // [14..31] are read; [32] the permission the firmware holds (1 given, 0 not, -1 not known), [33] what stands against it (ChargeNoSupply...), [34] connector temperature, tenths,
 // [35] result of its last reading (ConnectorTemp.h, -1 none), [36] how many the firmware took, [37] tries at the adapter, [38] battery
 // temperature, hundredths, [39] permissions given, [40] the end of a running fast charge (ChargeStopNone...), [41] how many were seen to
-// end, [42] how often one that stayed at its lowest current was begun once more, [43] the level of the current limit the firmware holds
-extern "C" {volatile int32_t native_charger_auth_stats[44];}
+// end, [42] how often one that stayed at its lowest current was begun once more, [43] the level of the current limit the firmware holds,
+// [44] by how much this firmware's numbers from 119 on have moved (-1 not known)
+extern "C" {volatile int32_t native_charger_auth_stats[45];}
+// What the board's properties from 120 on read when that was found out (ShengChargeAuth.h).
+extern "C" {volatile int32_t native_gauge_numbers[ChargeNumbersCount];}
 // Wireless magnetic pen charger telemetry (XM_PROP_* over PMIC GLINK BOARD_GET 0x50):
 // [0] attached (0/1), [1] charging (0/1), [2] soc (-1 or 1..100), [3] raw_soc, [4] hall3 (0=magnet), [5] hall4 (0=magnet),
 // [6] reverse_chg_mode, [7] reverse_chg_state, [8] change seq, [9] completed poll cycles
@@ -88,6 +99,7 @@ enum {WarmerMode = 10, WarmerHundredths = 1000};
 bool chargeModeValid(int mode) {return (mode >= 0 && mode <= 3) || (mode > WarmerMode && mode <= WarmerMode + 3);}
 int chargers(int mode) {return mode % WarmerMode;}
 int allowedChargers(int mode) {mode = chargers(mode); return mode == 1 ? ChargeAnyPps : mode == 3 ? ChargePpsUntried : ChargeXiaomiOnly;}
+volatile uint32_t gPanAgain;    // the DisplayPort side asks for its registration once more (sheng_battery_pan_reenable)
 volatile int gWatched;   // someone looks at the power figures (sheng_battery_watch)
 constexpr uint32_t kRequestMs = 2000, kRefreshMs = 60000, kSlowEvery = 10, kRing = 16, kMessage = 560;
 constexpr uint32_t kPenAttachedMs = 1000, kPenIdleMs = 2000;
@@ -102,6 +114,7 @@ constexpr uint32_t kPenProps[5] = {
 inline void penPut32(uint8_t *p, uint32_t v) {p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);}
 inline uint32_t penLe32(const uint8_t *p) {return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);}
 constexpr uint64_t kWatchMs = 3000, kFastRefreshMs = 10000;
+constexpr uint32_t kPanFirstMs = 20, kPanRetryMs = 1000, kPanTries = 5, kUcsiAfterPanMs = 100;
 constexpr uint32_t kConnectorMs = 1000, kConversionMs = 20, kConversionPolls = 25;
 constexpr uint64_t kSpmiCore = 0xc400000, kSpmiObs = 0xc440000, kSpmiChannels = 0xc500000, kSpmiCnfg = 0xc42d000;
 uint64_t chargeNowMs() {uint64_t ns; absolutetime_to_nanoseconds(mach_absolute_time(), &ns); return ns / 1000000;}
@@ -150,7 +163,7 @@ class ShengBattery : public IOPMPowerSource {
     int chargeMode = 0;                            // gFastCharge as it was taken over
     int32_t toldPermission = 0, toldAdapter = 0;
     uint32_t toldStops = 0, toldRestarts = 0;
-    bool toldVain = false;
+    bool toldVain = false, toldNumbers = false;
     IOTimerEventSource *connectorTimer = nullptr;
     ct_adc connector = {};
     int connectorResult = -1, connectorOpen = 0;   // connectorOpen: 1 usable, -1 not
@@ -166,6 +179,9 @@ class ShengBattery : public IOPMPowerSource {
     // Diagnosis (boot argument ucsi-delay, seconds): the first UCSI command (PPM_RESET) waits this long after the channel came up, so the
     // charger rows before it show what the port was doing without the reset.
     uint32_t ucsiDelayMs = 0;
+    IOTimerEventSource *panTimer = nullptr;
+    uint32_t panTries = 0;
+    bool dpWanted = false;
     bool ucsiPending = false;
     IOTimerEventSource *penTimer = nullptr;
     uint8_t penCursor = kPenNoCycle;
@@ -358,6 +374,21 @@ class ShengBattery : public IOPMPowerSource {
         if (n) sheng_adsp_send(channel, ucsiOut, n);
         if (qcom_ucsi_polling && qcom_ucsi_polling()) ucsiTimer->setTimeoutMS(20);
     }
+    // Asks the port manager for the DisplayPort notifications until it says yes; it does not answer before its services are up.
+    static void panAction(OSObject *owner, IOTimerEventSource *sender) {
+        ShengBattery *self = OSDynamicCast(ShengBattery, owner);
+        if (!self || !self->wasUp || !self->dpWanted || self->panTries >= kPanTries || (self->panTries && sheng_dp_altmode_is_acked())) return;
+        const uint32_t n = sheng_dp_altmode_start(self->ucsiOut);
+        if (!n || sheng_adsp_send(self->channel, self->ucsiOut, n)) {sender->setTimeoutMS(kPanRetryMs / 2); return;}
+        sheng_dp_altmode_note_sent(self->panTries);
+        if (++self->panTries < kPanTries) sender->setTimeoutMS(kPanRetryMs);
+    }
+    void askForDisplays() {
+        if (!dpWanted) return;
+        sheng_dp_altmode_reset_link();
+        panTries = 0;
+        panTimer->setTimeoutMS(kPanFirstMs);
+    }
     static void ucsiTick(OSObject *owner, IOTimerEventSource *) {
         ShengBattery *self = OSDynamicCast(ShengBattery, owner);
         if (self && self->wasUp && self->ucsiPending) {
@@ -401,7 +432,10 @@ class ShengBattery : public IOPMPowerSource {
             if (auth.state == ChargeHostRole) {
                 if (!auth.host_asked && qcom_ucsi_data_host_again) qcom_ucsi_data_host_again();
                 auth.host_asked = 1;
-                auth.host_ready = qcom_ucsi_data_host ? qcom_ucsi_data_host() : -95;
+                // With a picture on a dock's display the port's data role stays as it is: the swap this handshake asks for would end the
+                // display's connection. The charger is then used without the handshake, as any other.
+                const bool display = dpWanted && sheng_dp_is_active && sheng_dp_is_active();
+                auth.host_ready = display ? -16 : qcom_ucsi_data_host ? qcom_ucsi_data_host() : -95;
                 if (!auth.host_ready && qcom_ucsi_request_data_host) ucsiSend(qcom_ucsi_request_data_host(ucsiOut));
             }
             n = sheng_charge_auth_next(&auth, chargeNowMs(), out);
@@ -538,6 +572,10 @@ class ShengBattery : public IOPMPowerSource {
         if (s.external_known) {
             setExternalConnected(view.external);
             setExternalChargeCapable(s.external);
+            // What is plugged in, whatever it carries. On arm64 powerd takes this one, not ExternalConnected, for whether the percentage
+            // may rise (BatteryTimeRemaining.m, kernelPowerSourcesDidChange): without it the system's stands still while the battery
+            // charges, but for a minute after a wake or powerd's start (#29).
+            flag("AppleRawExternalConnected", s.external);
         }
         if (s.external_known && s.status_known) setIsCharging(view.charging);
         setAtWarnLevel(view.warn);
@@ -619,6 +657,16 @@ class ShengBattery : public IOPMPowerSource {
         __atomic_store_n(&gPermitted, wasUp && !sheng_charge_auth_may_sleep(&auth) ? 1 : 0, __ATOMIC_RELEASE);
         native_charger_auth_stats[40] = auth.stop; native_charger_auth_stats[41] = (int32_t)auth.stops;
         native_charger_auth_stats[42] = (int32_t)auth.restarts; native_charger_auth_stats[43] = auth.level;
+        if (native_charger_auth_stats[44] != auth.moved) {
+            for (unsigned i = 0; i < ChargeNumbersCount; ++i) native_gauge_numbers[i] = auth.numbers[i];
+            native_charger_auth_stats[44] = auth.moved;
+            if (auth.moved > 0) IOLog("liuqin battery: this firmware has the second gauge %d numbers higher\n", auth.moved);
+        }
+        if (auth.result == ChargeNoNumbers && !toldNumbers) {
+            toldNumbers = true;
+            for (unsigned i = 0; i < ChargeNumbersCount; ++i) native_gauge_numbers[i] = auth.numbers[i];
+            IOLog("liuqin battery: the second gauge's mark was not found, no fast charging (kern.unixnu_gauge_numbers)\n");
+        }
         if (auth.stops > toldStops) IOLog("liuqin battery: fast charging ended, against it %x, battery %d, connector %d%s\n",
                                            auth.blocked, auth.battery_hundredths, auth.connector_tenths, auth.cut ? ", input suspended for it" : "");
         if (auth.vain && !toldVain) IOLog("liuqin battery: fast charging goes on at level %d, the input stays suspended\n", auth.level);
@@ -634,6 +682,7 @@ class ShengBattery : public IOPMPowerSource {
         toldPermission = permission; toldAdapter = adapter;
     }
     void handle(int result) {
+        if (!bm.in_flight && auth.moved > 0) bm.moved = (uint8_t)auth.moved;
         if (result == BmCycleDone) {
             publish();
             if ((bm.valid >> BmTemperature) & 1 && bm.value[BmTemperature] >= -4000 && bm.value[BmTemperature] <= 9000)
@@ -672,6 +721,7 @@ class ShengBattery : public IOPMPowerSource {
                 native_battery_stats[0] = self->published ? 4 : 3;
                 uint8_t enable[SHENG_BATTMGR_ENABLE_BYTES];
                 sheng_adsp_send(self->channel, enable, sheng_battmgr_enable_request(enable));
+                self->askForDisplays();     // ahead of the port manager's reset, as altmode-glink.c does
                 if (qcom_ucsi_start && self->ucsiDelayMs) {self->ucsiPending = true; self->ucsiTimer->setTimeoutMS(self->ucsiDelayMs);}
                 else if (qcom_ucsi_start) self->ucsiSend(qcom_ucsi_start(self->ucsiOut));
                 sheng_battmgr_refresh(&self->bm, 1);
@@ -681,7 +731,7 @@ class ShengBattery : public IOPMPowerSource {
                 self->penTimer->setTimeoutMS(kPenIdleMs);
             }
             if (!up && before) {
-                self->request->cancelTimeout(); self->authTimer->cancelTimeout();
+                self->request->cancelTimeout(); self->authTimer->cancelTimeout(); self->panTimer->cancelTimeout();
                 self->penReset();
                 sheng_battmgr_init(&self->bm); self->bm.sdp_limit_ua = self->sdpLimit;
                 sheng_charge_auth_init(&self->auth, self->chargeMode ? &kChargeCrypto : nullptr, allowedChargers(self->chargeMode));
@@ -706,6 +756,7 @@ class ShengBattery : public IOPMPowerSource {
                 self->handle(BmAnswer);
             } else sheng_charge_auth_init(&self->auth, mode ? &kChargeCrypto : nullptr, allowedChargers(mode));
         }
+        if (__atomic_exchange_n(&gPanAgain, 0u, __ATOMIC_ACQ_REL) && self->wasUp) self->askForDisplays();
         const int asleep = __atomic_load_n(&gAsleep, __ATOMIC_ACQUIRE);
         if (self->wasUp && asleep != self->auth.asleep) self->handle(BmAnswer);   // takes it over, and the permission with it
         if (__atomic_exchange_n(&gWatched, 0, __ATOMIC_ACQ_REL) && self->wasUp && chargeNowMs() - self->lastRefreshMs >= kWatchMs) {
@@ -730,6 +781,11 @@ class ShengBattery : public IOPMPowerSource {
                 self->ucsiSend(qcom_ucsi_receive(data, length, self->ucsiOut));
                 self->observeCable();
                 self->pump();
+                continue;
+            }
+            if (self->dpWanted && length >= 4 && (data[0] | data[1] << 8 | data[2] << 16 | (uint32_t)data[3] << 24) == 32780u) {
+                const uint32_t n = sheng_dp_altmode_receive(data, length, self->ucsiOut);
+                if (n) sheng_adsp_send(self->channel, self->ucsiOut, n);
                 continue;
             }
             const uint32_t outcomes = self->auth.outcomes;
@@ -811,6 +867,8 @@ public:
         sdpLimit = bm.sdp_limit_ua;
         uint32_t delay = 0;
         if (PE_parse_boot_argn("ucsi-delay", &delay, sizeof delay)) ucsiDelayMs = delay > 600 ? 600000u : delay * 1000u;
+        dpWanted = sheng_dp_altmode_start && sheng_dp_altmode_receive && sheng_dp_altmode_start(ucsiOut) != 0;
+        if (dpWanted && !ucsiDelayMs) ucsiDelayMs = kUcsiAfterPanMs;
         loop = IOWorkLoop::workLoop();
         ringLock = IOSimpleLockAlloc();
         inbox = IOInterruptEventSource::interruptEventSource(this, &ShengBattery::inboxAction);
@@ -820,12 +878,14 @@ public:
         authTimer = IOTimerEventSource::timerEventSource(this, &ShengBattery::authAction);
         connectorTimer = IOTimerEventSource::timerEventSource(this, &ShengBattery::connectorAction);
         penTimer = IOTimerEventSource::timerEventSource(this, &ShengBattery::penAction);
-        if (!loop || !ringLock || !inbox || !request || !refresh || !ucsiTimer || !authTimer || !connectorTimer || !penTimer ||
+        panTimer = IOTimerEventSource::timerEventSource(this, &ShengBattery::panAction);
+        if (!loop || !ringLock || !inbox || !request || !refresh || !ucsiTimer || !authTimer || !connectorTimer || !penTimer || !panTimer ||
             loop->addEventSource(inbox) != kIOReturnSuccess ||
             loop->addEventSource(request) != kIOReturnSuccess || loop->addEventSource(refresh) != kIOReturnSuccess ||
             loop->addEventSource(ucsiTimer) != kIOReturnSuccess || loop->addEventSource(authTimer) != kIOReturnSuccess ||
             loop->addEventSource(connectorTimer) != kIOReturnSuccess ||
-            loop->addEventSource(penTimer) != kIOReturnSuccess)
+            loop->addEventSource(penTimer) != kIOReturnSuccess ||
+            loop->addEventSource(panTimer) != kIOReturnSuccess)
             return false;
         native_battery_stats[0] = 1;
         const ShengAdspClient client = {&ShengBattery::dspState, &ShengBattery::dspReceive};
@@ -847,6 +907,13 @@ extern "C" void sheng_battery_watch(void) {
     IOInterruptEventSource *inbox = __atomic_load_n(&gKeyboardInbox, __ATOMIC_ACQUIRE);
     if (!inbox || __atomic_exchange_n(&gWatched, 1, __ATOMIC_ACQ_REL)) return;
     inbox->interruptOccurred(nullptr, nullptr, 0);
+}
+
+// kern.unixnu_dp_ctrl=1 without a notification so far: the registration again.
+extern "C" void sheng_battery_pan_reenable(void) {
+    __atomic_store_n(&gPanAgain, 1u, __ATOMIC_RELEASE);
+    IOInterruptEventSource *inbox = __atomic_load_n(&gKeyboardInbox, __ATOMIC_ACQUIRE);
+    if (inbox) inbox->interruptOccurred(nullptr, nullptr, 0);
 }
 
 // kern.fastcharge (BootDiagExport.c): the switch as it stands, or with set a new one, which the work loop takes over. -1 no such value.

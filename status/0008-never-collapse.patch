@@ -1,0 +1,21 @@
+liuqin: the readings stay in the menu bar
+
+macOS 27 puts the items that do not fit into the menu bar behind a button («). The readings are one wide item, so all of them go there
+at once when the bar is full. That is the likely reason for #30, where they were found collapsed after an installation. The item now
+says that it must not be clipped; the items of other apps go behind the button instead. Which readings are shown is as before: all of
+them are on from the start.
+
+diff --git a/src/main.m b/src/main.m
+index eb3426f..9faf14b 100644
+--- a/src/main.m
++++ b/src/main.m
+@@ -261,6 +261,9 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+ 
+ - (void)buildStatusBarAndPopover {
+     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
++    // macOS 27 puts what does not fit into the menu bar behind a button («), and this item goes there whole. Bit 6 of the behavior
++    // is AppKit's own "never clip"; it has no public name. A system that does not know it leaves the item as it was.
++    self.statusItem.behavior |= (NSStatusItemBehavior)(1UL << 6);
+     NSStatusBarButton *btn = self.statusItem.button;
+     btn.title = @"";
+     btn.imagePosition = NSImageOnly;

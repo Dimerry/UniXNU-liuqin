@@ -14,6 +14,12 @@ UCSI reports the cable partner: a host selects device mode and a peripheral sele
 
 In host mode the device stack asks for no power. The xHCI subclass keeps the controller on while its ports are idle.
 
+With `usb=4` the device role is the board's own log port (`package/UsbLog.c`) in place of Apple's device stack. `qcom_dwc3_publish_beside()` adds the host role to it: a peripheral on the cable pauses the log port after one second, and the port has the controller again as soon as the peripheral is gone. `PortRole.h` holds the rules. The role follows UCSI's partner type; a partner that gives power and names neither USB nor an alternate mode is a charger and gets no role. No role swap is sent for a dock. After a host start that failed there is no other until the peripheral was unplugged.
+
+## Event rings
+
+The controller has one interrupt line, that of interrupter 0. Apple's driver uses interrupter 1 and up for transfers and 2 for isochronous ones, so `QcomDwc3Xhci` looks at their rings with a timer on the controller's work loop: every 100 us for 20 ms after a doorbell or an event, otherwise every 4 ms. The method is that of UniXNU/QcomDwc3 6e01157 (huanmeng), as are the core's settings for the host role; the fallback drivers for keyboards and mice are those of yzddmr6/onepluspad-2pro-macos (Leo Zhang).
+
 ## Interfaces
 
 - `qcom_dwc3_bring_up()`, `qcom_dwc3_publish()`: called by the board's USB probe.
@@ -21,6 +27,8 @@ In host mode the device stack asks for no power. The xHCI subclass keeps the con
 - `qcom_ucsi_start()`, `qcom_ucsi_receive()`, `qcom_ucsi_tick()`, `qcom_ucsi_polling()`: UCSI over the charger's GLINK channel.
 - Boot argument `usb`: 1 runs the driver, 2 adds register sampling, 3 also takes the controller off the bus and back once.
 - Boot arguments `usb-host=<s>` and `usb-back=<s>`: force host mode after a delay, then return to the cable's role.
+- `qcom_dwc3_publish_beside()`: the host role beside the board's log port (`usb=4`); boot argument `usb-host-role=0` leaves it out, `usb-host-quirks=<mask>` leaves out core settings (1, 2, 4; 7 without the argument).
+- `kern.unixnu_usb_diag`: the port's role, the connector's status, the host controller's registers and the devices it enumerated.
 - `native_usb_stats`: the `[usb]` rows of the boot log (`log-sys=1`).
 
 ## Coherence
@@ -32,5 +40,5 @@ In host mode the device stack asks for no power. The xHCI subclass keeps the con
 | State | Features |
 | --- | --- |
 | Working | Enumeration as `05ac:12ab` at 10 Gbps on a USB 3 cable and 480 Mbps on a USB 2 cable, re-enumeration, Trust dialog, pairing with a Mac, lockdown sessions and service start |
-| Partial | Host mode: Apple's xHCI stack runs and completes commands; enumerating a peripheral is not verified |
+| Partial | Host mode: Apple's xHCI stack runs and completes commands on the Pad 6S Pro; on liuqin it compiles and its host tests pass (`scripts/check-usb-host.py`), and it has not been on a tablet |
 | Not tested | Sustained transfers, app installation, the reverse cable orientation on USB 3 |

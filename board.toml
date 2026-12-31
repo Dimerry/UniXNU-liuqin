@@ -129,6 +129,8 @@
   "mem-speed=1",
   "smp=1",
   "dpu-scanout=0",
+  # The display on a dock as a second screen (ShengDp.cpp, ShengExternalDisplay.cpp); 0 leaves it out.
+  "dp=3",
   "gpu-power=9",
   "gpu-metal=1",
   "ir3-debug=noaliastex",
@@ -233,9 +235,11 @@
 # GPU's zap shader; from video to the end of the memory that ABL loads this image into, with ADSP and ramoops; the panel's picture; the
 # trusted virtual machines'; the secure world's; the last 128 MiB, where the DSP's audio buffer lies at a fixed place (AudioProbe.cpp,
 # 0xFC000000) and 0xF8000000 once answered with an SError, which the kernel's test of a page does not catch.
+# Before that 64 MiB for the external display: the kernel cannot allocate that much in one piece below 4 GiB, which is all the display
+# reaches, because it does not search the low bank (ShengExternalDisplay.cpp, kExtPlainBase).
 "owned_memory_outside_reserved" = [
   "0x80000000:0x0BC00000", "0x9EE00000:0x1C200000", "0xE0000000:0x00B00000", "0xE5500000:0x00200000", "0xE8800000:0x08C00000",
-  "0xF8000000:0x08000000",
+  "0xF4000000:0x04000000", "0xF8000000:0x08000000",
 ]
 "packed_data_ramdisk" = true
 "persistent_data" = true

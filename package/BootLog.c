@@ -57,7 +57,7 @@ static const char boot_log_swap_stats_format[] __attribute__((section("__DATA_CO
 static const char boot_log_dpu_smmu_format[] __attribute__((section("__DATA_CONST,__const"))) = "[dpu smmu] %x scr0=%x idr0=%x idr1=%x | 1c00 %x %x %x cbar=%x/%x sctlr=%x ttbr0=%x%08x tcr=%x fsr=%x | 1c02 %x %x %x cbar=%x/%x sctlr=%x ttbr0=%x%08x tcr=%x fsr=%x";
 static const char boot_log_dc_fmt_00[] __attribute__((section("__DATA_CONST,__const"))) = "[gpu preempt] %s trig %u done %u skip %u fault %u disjoint %u wptr %u last %uus | loaded %u flight %u cntl %x | check %x %x %x %x %x f%u | dead %u rescues %u | rec0 rptr %x wptr %x err %x info %x | rec1 rptr %x wptr %x err %x info %x | cpsw irq %u last %x | switches logged %u | nudges %u";
 static const char boot_log_dc_fmt_03[] __attribute__((section("__DATA_CONST,__const"))) = "[gpu kick] n=%u fence=%u pending=%uus moved=%x retired after=%uus | pid=%u ibs=%u ring=%u pri=%d KiB=%u | first ib1 %x:%x rem %u ib2 rem %u | at ib1 %x:%x rem %u ib2 rem %u | +500us ib1 %x:%x rem %u ib2 rem %u";
-static const char boot_log_dc_fmt_04[] __attribute__((section("__DATA_CONST,__const"))) = "SHSTG001\ntag=%s\nsequence=%llu\npid=%d\nthread=%llu\nstage=%s\nphysical=%llu\nvirtual=%llu\nabsolute=%llu\nfrequency=%llu\ntimer_ctl=%llx\ntimer_deadline=%llu\ndaif=%llx\npending=%llx\ncaller=%llx\n";
+static const char boot_log_dc_fmt_04[] __attribute__((section("__DATA_CONST,__const"))) = "SHSTG001\ntag=%s\nsequence=%llu\npid=%d\nthread=%llu\nstage=%s\nphysical=%llu\nvirtual=%llu\nabsolute=%llu\nfrequency=%llu\ntimer_ctl=%llx\ntimer_deadline=%llu\ndaif=%llx\npending=%llx\ncaller=%llx\nboot=%llx\n";
 static const char boot_log_dc_fmt_07[] __attribute__((section("__DATA_CONST,__const"))) = "[gpu recovery] hangs %u restarts %u failed %u fence %u status %x replayed %u guilty %u kernel %u | board %u step %u st %x rbbm %x | faults ended %u last fsr %x far %x:%x fsynr %x";
 static const char boot_log_dc_fmt_11[] __attribute__((section("__DATA_CONST,__const"))) = "[bo memory] system %u BOs %u spans, refused %u (last %x), live %u MiB (peak %u) | kernel %u BOs | import spans %u | contiguous %u refused %u | freed after the lock %u";
 static const char boot_log_dc_fmt_13[] __attribute__((section("__DATA_CONST,__const"))) = "[gpu tables] mode %u aperture %x/%x check %x | cp %u cpu %u made %u freed %u live %u peak %u fail %x step %u | pages %u taken %u freed %u refused %u ias %u";
@@ -596,9 +596,10 @@ static char *checkpoint_buffer;
 static uint64_t checkpoint_sequence, checkpoint_role_sequence[2];
 extern int proc_selfpid(void);
 
-void boot_log_checkpoint(const char *stage) {
-  uint32_t enabled = 0;
-  if (!PE_parse_boot_argn("storage-probe", &enabled, sizeof enabled) || enabled != 1 || !&native_ufs_log_write) return;
+// One line on the medium before it returns, for a step that may stop the whole tablet: the ordinary log is up to two seconds behind. The
+// next run has it in kern.unixnu_prev_log, the newest few of them. From a thread only.
+void boot_log_step(const char *stage) {
+  if (!&native_ufs_log_write || boot_log_state != 2 || ml_at_interrupt_context()) return;
   const struct boot_log_header *live = boot_log_live;
   if (!live) {printf("[startup checkpoint] %s: log window pending\n", stage); return;}
   const uint64_t blocks = live->window_blocks;
@@ -629,9 +630,13 @@ void boot_log_checkpoint(const char *stage) {
            tag, (unsigned long long)sequence, pid, (unsigned long long)thread_tid(current_thread()), stage, (unsigned long long)physical, (unsigned long long)virtual_count,
            (unsigned long long)mach_absolute_time(), (unsigned long long)frequency,
            (unsigned long long)control, (unsigned long long)deadline, (unsigned long long)daif,
-           (unsigned long long)pending, (unsigned long long)(uintptr_t)__builtin_return_address(0));
+           (unsigned long long)pending, (unsigned long long)(uintptr_t)__builtin_return_address(0), (unsigned long long)live->boot_id);
   if (native_ufs_log_write(slot, 1, checkpoint) && &native_ufs_log_sync) native_ufs_log_sync();
   IOLockUnlock(checkpoint_lock);
+}
+void boot_log_checkpoint(const char *stage) {
+  uint32_t enabled = 0;
+  if (PE_parse_boot_argn("storage-probe", &enabled, sizeof enabled) && enabled == 1) boot_log_step(stage);
 }
 
 void boot_log_startup_stage(int pid, const char *stage) {
@@ -3484,11 +3489,8 @@ void boot_log_tick(unsigned now) {
   export_lock = IOLockAlloc();
   writer_lock = IOLockAlloc();
   flush_hdr_block = (uint8_t *)IOMallocAligned(LogBlock, LogBlock);
-  uint32_t checkpoint_mode = 0;
-  if (PE_parse_boot_argn("storage-probe", &checkpoint_mode, sizeof checkpoint_mode) && checkpoint_mode == 1) {
-    checkpoint_lock = IOLockAlloc();
-    checkpoint_buffer = IOMallocAligned(LogBlock, LogBlock);
-  }
+  checkpoint_lock = IOLockAlloc();
+  checkpoint_buffer = IOMallocAligned(LogBlock, LogBlock);
 #if defined(NATIVE_BOOT_PROCESS_CAPTURE) && NATIVE_BOOT_PROCESS_CAPTURE
   uint32_t diag = 0;
   // The process stack worker: with diag=1, or on its own with boot-ui-trace=1 (the worker checks that switch).

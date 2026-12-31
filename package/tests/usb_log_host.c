@@ -132,5 +132,18 @@ int main(void) {
     received[received_bytes] = 0;
     assert(strstr(received, "after the error\n"));
     puts("PASS: a controller error does not end the port");
+
+    received_bytes = 0; panic_text[0] = 0;         /* liuqin_usb_log_pause and _resume: a dock had the controller meanwhile */
+    assert(dwc3_stop(dev) == 0 && !(regs[DWC3_DCTL / 4] & DWC3_DCTL_RUN_STOP));
+    message("dock\n");
+    producer = 0;
+    assert(dwc3_init(context, sizeof context, &platform, &identity, dma, dma_bus, sizeof dma) == 0 && dwc3_start(dev) == 0);
+    session.open = 0;
+    run(3);
+    assert(got(""));
+    plug(); terminal(1); run(5);
+    received[received_bytes] = 0;
+    assert(strstr(received, "kept\nafter\n") == received && strstr(received, "after the error\ndock\n"));
+    puts("PASS: the port comes back after the host role, and a terminal gets everything from the start");
     return 0;
 }
