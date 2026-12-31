@@ -103,6 +103,7 @@ aarch64-linux-gnu-strip --strip-debug linux-apfs-rw/apfs.ko
 | `scripts/check-installer.py --core UniXNU --seed pack/0.1.5/seed` | 各种内存、存储和屏幕的检测与拒绝，两种内存的版本放在一个安装包里；分区表（含损坏的和不认识的）、断线续传、文件损坏、每一种大小的数据卷；用内核自己的代码读结果 |
 | `scripts/check-start-stage.py`、`scripts/check-start-menu.py`、`scripts/check-start-touch.py` | 选择页在 QEMU 里用按键和触摸启动三种系统，按键和手指的各种顺序，触摸芯片的模型收到完整固件并报出手指的位置 |
 | `scripts/check-cpu-levels.py`、`scripts/check-gpu-levels.py`、`scripts/check-heat-limit.py` | 处理器、三级缓存、显卡的升降频规则和过热限频。前两个在寄存器和负载的模型上跑真正的调频代码；电压是假设的，省多少电要在平板上量（`scripts/compare-sched.sh`） |
+| `scripts/check-video.py` | 硬件编解码：时钟和内存映射在寄存器模型上运行；QcomIris 自己的全部测试按这颗芯片的设置再跑一遍，包括 2880×1800 的编码。第一次会下载固定版本的源码 |
 | `scripts/check-copy-wait.py` | 内屏上由处理器复制的画面（分辨率和屏幕不同时）：显卡画完才复制，最多等 0.25 秒，不影响显卡自己的复制 |
 | `scripts/check-sheng-dp-host.py`、`scripts/check-sheng-dp-pipe-host.py` | 外接显示器：EDID、时序、链路参数和各处接线；显示控制器的寄存器模型拒绝 SM8475 没有的地址，并确认不碰内屏在用的部分 |
 | `scripts/check-installer-vm.py installer.img …` | 整个 `installer.img` 在一台虚拟平板里：别的内存和屏幕会被拒绝或标成社区适配（`--memory 8 --panel tm` 换一台虚拟平板走完全部步骤）；点触屏安装、中途断电、继续、从选择页进安装程序、联网更新、恢复安卓；`install-single look-single restore-single` 是 0 GB 的单系统。约 8 分钟 |

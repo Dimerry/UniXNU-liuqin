@@ -1,0 +1,42 @@
+# LiuqinVideo
+
+The video processor (VPU 2.0, "iris") of the Xiaomi Pad 6 Pro under macOS: H.264, HEVC and VP9 decoded, H.264 and HEVC encoded
+by the hardware, for every program that uses VideoToolbox. The screen recording of macOS is one of them.
+
+**Not run on the tablet yet.** What there is so far is said under "Checked".
+
+| Part | Where from |
+| --- | --- |
+| The driver itself: the firmware's queues and messages, sessions, buffers, VideoToolbox's paravirtualized codecs over it | UniXNU/QcomIris, pinned in `scripts/liuqin_video_sources.py`; not in this repository |
+| What this chip does otherwise than the SM8550 that QcomIris is written for | `patches/qcom-iris/`, after Qualcomm's own driver for this chip (msm_vidc, platform waipio) |
+| `LiuqinVideo.cpp`: registers, memory for the VPU, interrupt, rails, loading the firmware | after `package/VideoProbe.cpp` of UniXNU-sheng |
+| `LiuqinVideoCc.c`: clocks, power domains, resets | after UniXNU-sm8550-common's `Sm8550VideoCc.c`, with the registers of Linux' `videocc-sm8450.c` for the SM8475 |
+| `LiuqinVideoSmmu.c`: a context bank of the SMMU for the VPU's two streams | after UniXNU-sm8550-common's `Sm8550AppsSmmu.c`, with the mask that this chip's streams have |
+| The firmware, `vpu20_4v.mbn`, signed by Xiaomi for this tablet | fetched by its SHA-256 (`scripts/stage-liuqin-video-firmware.py`); never in this repository |
+
+## What the chip has not
+
+No AV1: the VPU of the Snapdragon 8+ Gen 1 has no decoder for it, so AV1 stays with macOS' software decoder. The driver does not
+offer it. A site that sends AV1 to a program that can take HEVC or VP9 as well decides that by itself.
+
+## Boot arguments
+
+| Argument | What it does |
+| --- | --- |
+| `hw-video=0` | leaves the VPU off; macOS uses its software codecs, as before |
+| `vt-paravirt=0` | the VPU is up but VideoToolbox is not told of it |
+| `vt-hevc=0`, `vt-vp9=0` | leaves out one of the decoders |
+| `log-video=1` | the firmware's messages in the log |
+
+The log's `[video]`, `[video vt]` and `[video media]` rows say how far the start came and what is decoded or encoded.
+
+The firmware is loaded, and the VPU has its clocks, only from the first video on. Between videos its clocks and its own power
+domains go off. The rails it votes for stay up, because the panel hangs on the same ones.
+
+## Checked
+
+`scripts/check-video.py`, on a computer: the clocks and the SMMU against register models, and QcomIris' own tests with this chip's
+settings, including recordings of 2880 x 1800. On the tablet itself Linux decodes H.264 with the same VPU, firmware, clocks and
+memory (yzddmr6/xiaomipad-6pro-mainline); nobody has published a run of its encoder there under anything but Android.
+
+The clock file and everything that links with it is GPL-2.0-only (`LICENSE-GPL-2.0-only`), the rest BSD-2-Clause-Patent (`LICENSE`).

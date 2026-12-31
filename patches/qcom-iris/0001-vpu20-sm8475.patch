@@ -1,0 +1,354 @@
+QcomIris on the VPU 2.0 of SM8450 and SM8475 (firmware vpu20_4v), under QCOM_IRIS_VPU20.
+
+QcomIris is written for the SM8550's VPU 3.0. What this chip's own driver (msm_vidc, platform waipio, core iris2) does otherwise:
+no payload in RESUME, the encoder's reference pictures in separate buffers, no scaling buffer without scaling, the encoder told its
+pipes, a quality mode by picture size and rate and rate control by the timestamps, and no count of the encoder's motion vector
+buffers. The level is chosen by size and rate where the client names none, and AV1, which this VPU cannot decode, is not offered.
+Two lines only let the host tests build on other computers.
+
+diff --git a/kernel/VtHost.cpp b/kernel/VtHost.cpp
+index 62d6a56..4502050 100644
+--- a/kernel/VtHost.cpp
++++ b/kernel/VtHost.cpp
+@@ -474,7 +474,7 @@ struct Session {
+     uint32_t replaySize = 0;
+     bool replayable = false;
+     uint64_t lastInputAt = 0;   // mach_absolute_time of the last dfrm queued
+-    thread_t worker = nullptr;
++    thread_t worker = {};
+     uint32_t pendingFrames = 0;
+     // The frames given and not yet handed over, by ID: at dfin's deadline each gets a Demt with an error, or VideoToolbox would
+     // wait for it forever.
+@@ -1759,6 +1759,22 @@ void setEncoderCtrl(Session *s, uint32_t cid, uint32_t val) {
+     (void)ioctl(s, IocSCtrl, control, sizeof control, sizeof control);
+ }
+ 
++#ifdef QCOM_IRIS_VPU20
++// Without a level from the client: the lowest one from 5.0 on (the driver's own default) that holds this size and rate. A
++// 2880x1800 screen at 60 pictures a second is past level 5.0, and a decoder may refuse a stream that says less than it holds.
++uint32_t encoderLevel(const Session *s) {
++    const uint64_t rate = s->encFrameRate ? s->encFrameRate : 60;
++    if (hevcSession(s)) {   // luma samples a second; V4L2_MPEG_VIDEO_HEVC_LEVEL_5, 5_1, 5_2
++        const uint64_t samples = uint64_t(s->width) * s->height * rate;
++        return samples <= 267386880ULL ? 7u : samples <= 534773760ULL ? 8u : 9u;
++    }
++    // macroblocks a picture and a second; V4L2_MPEG_VIDEO_H264_LEVEL_5_0, 5_1, 5_2
++    const uint64_t blocks = uint64_t((s->width + 15) / 16) * ((s->height + 15) / 16);
++    if (blocks <= 22080 && blocks * rate <= 589824) return 14u;
++    return blocks <= 36864 && blocks * rate <= 983040 ? 15u : 16u;
++}
++#endif
++
+ void applyEncoderControls(Session *s) {
+     if (s->encFrameRate) {
+         uint32_t parm[51] = {};
+@@ -1769,6 +1785,9 @@ void applyEncoderControls(Session *s) {
+     }
+     if (s->encProfile >= 0) setEncoderCtrl(s, hevcSession(s) ? CidHevcProfile : CidH264Profile, uint32_t(s->encProfile));
+     if (s->encLevel >= 0) setEncoderCtrl(s, hevcSession(s) ? CidHevcLevel : CidH264Level, uint32_t(s->encLevel));
++#ifdef QCOM_IRIS_VPU20
++    else setEncoderCtrl(s, hevcSession(s) ? CidHevcLevel : CidH264Level, encoderLevel(s));
++#endif
+     setEncoderCtrl(s, CidBFrames, 0);   // emitEncoded() emits invalid DTS (no frame reordering)
+     if (s->encBitrate) setEncoderCtrl(s, CidBitrate, s->encBitrate);
+     if (s->encGopSize) setEncoderCtrl(s, CidGopSize, s->encGopSize);
+@@ -2774,7 +2793,11 @@ bool vp9Offered() {
+ bool av1Offered() {
+     static int offered = -1;
+     if (offered < 0) {
++#ifdef QCOM_IRIS_VPU20
++        int value = 0;   // this VPU has no AV1 decoder
++#else
+         int value = 1;
++#endif
+         PE_parse_boot_argn("vt-av1", &value, sizeof value);
+         offered = value != 0;
+     }
+diff --git a/src/IrisBuffers.c b/src/IrisBuffers.c
+index 251ef2b..ef65d3d 100644
+--- a/src/IrisBuffers.c
++++ b/src/IrisBuffers.c
+@@ -205,12 +205,35 @@ static void view(struct view *v, const struct qcom_iris_buffer_query *q)
+     v->inst.hfi_layer_count = q->layer_count;
+ }
+ 
++#ifdef QCOM_IRIS_VPU20
++/* The encoder's reference pictures. The pinned formula is one buffer of (references + 3) pictures and 4096 bytes; the driver of
++ * this firmware (msm_vidc_buffer_iris2.c) gives it references + 1 buffers of one picture each. */
++static uint32_t enc_dpb(const struct qcom_iris_buffer_query *q, uint32_t *references)
++{
++    struct view v;
++    struct qcom_iris_buffer_query one = *q;
++    view(&v, q);
++    const uint32_t total = iris_vpu_buf_size(&v.inst, BUF_SCRATCH_2);
++    one.layer_type = one.layer_count = one.ltr_count = one.b_frames = 0;   /* one reference */
++    view(&v, &one);
++    const uint32_t picture = (iris_vpu_buf_size(&v.inst, BUF_SCRATCH_2) - 4096) / 4;
++    *references = picture ? (total - 4096) / picture - 3 : 0;
++    return picture;
++}
++#endif
++
+ uint32_t qcom_iris_buffer_size(const struct qcom_iris_buffer_query *q, enum qcom_iris_buffer type)
+ {
+     struct view v;
+     if (!q || type < QcomIrisBufInput || type >= QcomIrisBufTypeMax) return 0;
+     view(&v, q);
+     if (type == QcomIrisBufInput || type == QcomIrisBufOutput) return (uint32_t)iris_get_buffer_size(&v.inst, (enum iris_buffer_type)type);
++#ifdef QCOM_IRIS_VPU20
++    if (q->encoder && type == QcomIrisBufScratch2) {uint32_t references; return enc_dpb(q, &references);}
++    /* Nothing to scale or turn: the coded picture is the source's, rounded up to whole coding units. */
++    if (q->encoder && type == QcomIrisBufVpss && !q->rotation && q->dst_width - q->crop_width < 32 && q->dst_height - q->crop_height < 32)
++        return 0;
++#endif
+     uint32_t size = iris_vpu_buf_size(&v.inst, (enum iris_buffer_type)type);
+     /* The HEVC decoder's persist buffer of the firmware the device ships (vpu30_4v) also holds 768 bytes of three-dimension
+      * user data for each of its 32 pictures, which the pinned formula leaves out: with the smaller buffer that firmware answers
+@@ -224,6 +247,9 @@ uint32_t qcom_iris_buffer_count(const struct qcom_iris_buffer_query *q, enum qco
+ {
+     struct view v;
+     if (!q || type < QcomIrisBufInput || type >= QcomIrisBufTypeMax) return 0;
++#ifdef QCOM_IRIS_VPU20
++    if (q->encoder && type == QcomIrisBufScratch2) {uint32_t references; enc_dpb(q, &references); return references + 1;}
++#endif
+     view(&v, q);
+     return (uint32_t)iris_vpu_buf_count(&v.inst, (enum iris_buffer_type)type);
+ }
+diff --git a/src/IrisHfi.c b/src/IrisHfi.c
+index 4751d99..b07a8bd 100644
+--- a/src/IrisHfi.c
++++ b/src/IrisHfi.c
+@@ -9,7 +9,13 @@ _Static_assert(sizeof(struct qcom_iris_hfi_buffer) == 64, "iris_hfi_buffer");
+ static void copy_in(volatile uint8_t *to, const uint8_t *from, uint32_t n) {for (uint32_t i = 0; i < n; ++i) to[i] = from[i];}
+ static void copy_out(uint8_t *to, const volatile uint8_t *from, uint32_t n) {for (uint32_t i = 0; i < n; ++i) to[i] = from[i];}
+ static void zero(volatile uint8_t *p, size_t n) {for (size_t i = 0; i < n; ++i) p[i] = 0;}
+-static void barrier(void) {__atomic_thread_fence(__ATOMIC_SEQ_CST); __asm__ volatile("dsb sy" ::: "memory");}
++static void barrier(void)
++{
++    __atomic_thread_fence(__ATOMIC_SEQ_CST);
++#ifdef __aarch64__
++    __asm__ volatile("dsb sy" ::: "memory");   /* the host tests run on other processors too */
++#endif
++}
+ 
+ static volatile struct qcom_iris_queue_table *table(const struct qcom_iris_queues *q)
+ {
+diff --git a/src/IrisSession.c b/src/IrisSession.c
+index 16eb8ce..76dddf1 100644
+--- a/src/IrisSession.c
++++ b/src/IrisSession.c
+@@ -31,6 +31,16 @@ struct cap_def {uint8_t id; int64_t min, max, value; uint32_t hfi_id, flags; uin
+ #ifndef HFI_PROP_DECODE_ORDER_OUTPUT
+ #define HFI_PROP_DECODE_ORDER_OUTPUT 0x0300015b
+ #endif
++/* QCOM_IRIS_VPU20: the VPU 2.0 of SM8450 and SM8475 (firmware vpu20_4v). What its own driver (msm_vidc, platform waipio) does
++ * otherwise than the SM8550's: the properties and buffers below, and a RESUME without a payload. */
++#ifdef QCOM_IRIS_VPU20
++#define HFI_PROP_QUALITY_MODE 0x03000148
++enum {QualityMax = 1, QualityPowerSave = 2};
++enum {MaxMbpfHq = 8160, MaxMbpsHq = 489600};   /* 1920x1088, and that 60 times a second */
++#define TIME_DELTA_RC_DEFAULT 1
++#else
++#define TIME_DELTA_RC_DEFAULT 0
++#endif
+ static const struct cap_def dec_caps[] = {
+     {QcomIrisCapProfileH264, 0, 17, 4, HFI_PROP_PROFILE, OUT | MENU, SetU32Enum},
+     {QcomIrisCapProfileHevc, 0, 2, 0, HFI_PROP_PROFILE, OUT | MENU, SetU32Enum},
+@@ -62,12 +72,15 @@ static const struct cap_def enc_caps[] = {
+     {QcomIrisCapLevelH264, 0, 17, 14, HFI_PROP_LEVEL, OUT | MENU, SetLevel},
+     {QcomIrisCapLevelHevc, 0, 12, 7, HFI_PROP_LEVEL, OUT | MENU, SetLevel},
+     {QcomIrisCapStage, 1, 2, 2, HFI_PROP_STAGE, 0, SetStage},
++#ifdef QCOM_IRIS_VPU20
++    {QcomIrisCapPipe, 0, 0, 0, HFI_PROP_PIPE, 0, SetPipe},
++#endif
+     {QcomIrisCapHeaderMode, 0, 1, 1, HFI_PROP_SEQ_HEADER_MODE, OUT | MENU, SetHeaderModeGen2},
+     {QcomIrisCapPrependSpsPpsToIdr, 0, 1, 0, 0, 0, SetNone},
+     {QcomIrisCapBitrate, 1, BITRATE_MAX, 20000000, HFI_PROP_TOTAL_BITRATE, OUT | IN | DYN, SetBitrateGen2},
+     {QcomIrisCapBitratePeak, 1, BITRATE_MAX, 20000000, HFI_PROP_TOTAL_PEAK_BITRATE, OUT | IN | DYN, SetPeakBitrate},
+     {QcomIrisCapBitrateMode, 0, 1, 0, HFI_PROP_RATE_CONTROL, OUT | MENU, SetBitrateModeGen2},
+-    {QcomIrisCapTimeDeltaBasedRc, 0, 1, 0, HFI_PROP_TIME_DELTA_BASED_RATE_CONTROL, OUT, SetTimeDeltaRc},
++    {QcomIrisCapTimeDeltaBasedRc, 0, 1, TIME_DELTA_RC_DEFAULT, HFI_PROP_TIME_DELTA_BASED_RATE_CONTROL, OUT, SetTimeDeltaRc},
+     {QcomIrisCapFrameSkipMode, 0, 2, 0, 0, OUT | MENU, SetNone},
+     {QcomIrisCapFrameRcEnable, 0, 1, 1, 0, 0, SetNone},
+     {QcomIrisCapGopSize, 0, 0x7fffffff, 2 * 30 - 1, HFI_PROP_MAX_GOP_FRAMES, OUT | IN | DYN, SetU32},
+@@ -377,7 +390,7 @@ void qcom_iris_session_init(struct qcom_iris_session *s, const struct qcom_iris_
+         c->min = defs[i].min; c->max = defs[i].max; c->value = defs[i].value;
+         c->hfi_id = defs[i].hfi_id; c->flags = defs[i].flags; c->setter = defs[i].setter; c->valid = 1;
+     }
+-    if (!encoder) s->caps[QcomIrisCapPipe].min = s->caps[QcomIrisCapPipe].max = s->caps[QcomIrisCapPipe].value = num_vpp_pipe;
++    if (s->caps[QcomIrisCapPipe].valid) s->caps[QcomIrisCapPipe].min = s->caps[QcomIrisCapPipe].max = s->caps[QcomIrisCapPipe].value = num_vpp_pipe;
+     /* iris_vdec_inst_init / iris_venc_inst_init defaults: 1280x720 */
+     s->src_width = s->dst_width = 1280;
+     s->src_height = s->dst_height = 720;
+@@ -478,7 +491,12 @@ static int queue_buffer(struct qcom_iris_session *s, uint32_t type, uint32_t ind
+     b.data_size = data_size;
+     b.flags = flags | HFI_BUF_HOST_FLAGS_CB_NON_SECURE | (release ? HFI_BUF_HOST_FLAG_RELEASE : 0);
+     b.timestamp = timestamp;
+-    if (type == QcomIrisBufComv && !release) {
++#ifdef QCOM_IRIS_VPU20
++    const bool count_comv = !s->encoder;   /* the encoder of this firmware is told of no count */
++#else
++    const bool count_comv = true;
++#endif
++    if (type == QcomIrisBufComv && !release && count_comv) {
+         /* iris_hfi_gen2_set_num_comv */
+         const uint32_t comv = s->fw_min_count ? s->fw_min_count : s->output_min_count;
+         const int r = property_u32(s, HFI_PROP_COMV_BUFFER_COUNT, HFI_PORT_BITSTREAM, HFI_PAYLOAD_U32, comv);
+@@ -723,6 +741,15 @@ static int set_properties(struct qcom_iris_session *s, bool input)
+     const int r = config_params(s, input);
+     if (r) return r;
+     apply_caps(s);
++#ifdef QCOM_IRIS_VPU20
++    if (s->encoder) {
++        /* msm_vidc_decide_quality_mode_iris2: the better motion search up to 1080p60, the faster one above. */
++        const uint32_t mbpf = ((s->src_width + 15) / 16) * ((s->src_height + 15) / 16);
++        const uint32_t rate = s->frame_rate > s->operating_rate ? s->frame_rate : s->operating_rate;
++        const bool best = mbpf <= MaxMbpfHq && (uint64_t)mbpf * rate <= MaxMbpsHq;
++        (void)property_u32(s, HFI_PROP_QUALITY_MODE, HFI_PORT_BITSTREAM, HFI_PAYLOAD_U32_ENUM, best ? QualityMax : QualityPowerSave);
++    }
++#endif
+     return 0;
+ }
+ 
+@@ -792,7 +819,12 @@ static int session_start(struct qcom_iris_session *s, bool input)
+ }
+ static int resume(struct qcom_iris_session *s, bool input, uint32_t what)
+ {
++#ifdef QCOM_IRIS_VPU20
++    (void)what;   /* this firmware refuses the command with one */
++    return command(s, HFI_CMD_RESUME, HFI_HOST_FLAGS_RESPONSE_REQUIRED | HFI_HOST_FLAGS_INTR_REQUIRED, port_of(s, input), HFI_PAYLOAD_NONE, NULL, 0);
++#else
+     return command(s, HFI_CMD_RESUME, HFI_HOST_FLAGS_RESPONSE_REQUIRED | HFI_HOST_FLAGS_INTR_REQUIRED, port_of(s, input), HFI_PAYLOAD_U32, &what, 4);
++#endif
+ }
+ static bool change_sub_state(struct qcom_iris_session *s, uint32_t clear, uint32_t set)
+ {
+diff --git a/tests/session_host.c b/tests/session_host.c
+index 8f4708f..8ec4a28 100644
+--- a/tests/session_host.c
++++ b/tests/session_host.c
+@@ -52,6 +52,11 @@ static void input_done(void *c, struct qcom_iris_session *s, const struct qcom_i
+ static void output_done(void *c, struct qcom_iris_session *s, const struct qcom_iris_frame *f) {(void)c; (void)s; outputs[output_count++] = *f;}
+ static void settings_change(void *c, struct qcom_iris_session *s, const struct qcom_iris_stream_info *i) {(void)c; (void)s; info = *i; changed = true;}
+ static void failed(void *c, struct qcom_iris_session *s, uint32_t e) {(void)c; (void)s; printf("failed %#x\n", e); assert(0);}
++#ifdef QCOM_IRIS_VPU20
++#define RESUME_PAYLOAD(type) 0u   /* this firmware's RESUME carries none */
++#else
++#define RESUME_PAYLOAD(type) (type)
++#endif
+ static const struct qcom_iris_session_ops ops = {NULL, send, allocate, release, wait, signal, input_done, output_done, settings_change, failed};
+ 
+ /* a firmware message of one or more packets */
+@@ -132,7 +137,7 @@ static void decoder(void)
+     const int released_bin = find(out_before, HFI_CMD_BUFFER, HFI_PORT_BITSTREAM);
+     assert(released_bin > stride && (sent[released_bin].buffer.flags & HFI_BUF_HOST_FLAG_RELEASE));
+     const int resume = find(out_before, HFI_CMD_RESUME, HFI_PORT_BITSTREAM);
+-    assert(resume > released_bin && sent[resume].payload0 == HFI_CMD_SETTINGS_CHANGE);
++    assert(resume > released_bin && sent[resume].payload0 == RESUME_PAYLOAD(HFI_CMD_SETTINGS_CHANGE));
+     const int raw_start = find(out_before, HFI_CMD_START, HFI_PORT_RAW);
+     assert(raw_start > resume);
+     unsigned dpb = 0;
+@@ -163,7 +168,7 @@ static void decoder(void)
+     assert(outputs[1].last && !outputs[1].error && (s.sub_state & QcomIrisSubDrainLast));
+     const unsigned resume_before = count;
+     assert(!qcom_iris_decoder_resume(&s) && !s.sub_state);
+-    assert(sent[resume_before].type == HFI_CMD_RESUME && sent[resume_before].payload0 == HFI_CMD_DRAIN &&
++    assert(sent[resume_before].type == HFI_CMD_RESUME && sent[resume_before].payload0 == RESUME_PAYLOAD(HFI_CMD_DRAIN) &&
+            sent[resume_before + 1].type == HFI_CMD_RESUME && sent[resume_before + 1].port == HFI_PORT_RAW);
+ 
+     /* stop the output side, then close: every internal buffer released */
+@@ -213,6 +218,21 @@ static void encoder(void)
+     const int res = find(out_before, HFI_PROP_BITSTREAM_RESOLUTION, HFI_PORT_BITSTREAM);
+     assert(sent[res].payload0 == (1920u << 16 | 1088));   /* aligned to 32 for HEVC */
+     assert(find(out_before, HFI_CMD_START, HFI_PORT_BITSTREAM) > res);
++#ifdef QCOM_IRIS_VPU20
++    /* The VPU 2.0's own: the pipes, the faster motion search only past 1080p60, rate control by the timestamps, no count of motion
++     * vector buffers, a buffer for each reference picture and one more, and none for scaling. */
++    const int pipe = find(before, HFI_PROP_PIPE, HFI_PORT_NONE), quality = find(out_before, 0x03000148, HFI_PORT_BITSTREAM);
++    assert(pipe >= 0 && sent[pipe].payload0 == 4 && quality >= 0 && sent[quality].payload0 == 1);
++    const int delta = find(before, HFI_PROP_TIME_DELTA_BASED_RATE_CONTROL, HFI_PORT_BITSTREAM);
++    assert(delta >= 0 && sent[delta].payload0 == 1 && find(before, HFI_PROP_COMV_BUFFER_COUNT, ~0u) < 0);
++    unsigned pictures = 0;
++    for (unsigned i = before; i < count; ++i) {
++        if (sent[i].type != HFI_CMD_BUFFER) continue;
++        assert(sent[i].buffer.type != HFI_BUFFER_VPSS);
++        if (sent[i].buffer.type == HFI_BUFFER_DPB) assert(sent[i].buffer.index == pictures++ && !(sent[i].buffer.buffer_size & 4095));
++    }
++    assert(pictures == 2);
++#endif
+     /* a dynamic capability while streaming goes out at once */
+     const unsigned dyn = count;
+     assert(!qcom_iris_session_set_cap(&s, QcomIrisCapBitrate, 6000000) && count == dyn + 1 && sent[dyn].payload0 == 6000000);
+diff --git a/tests/vthost_host.cpp b/tests/vthost_host.cpp
+index 0ba87b9..f6acb92 100644
+--- a/tests/vthost_host.cpp
++++ b/tests/vthost_host.cpp
+@@ -239,6 +239,7 @@ struct FwSession {
+     bool sawFilmGrainOpsc = false, sawSuperBlockOpsc = false;
+     uint32_t sawTierVal = 99;
+     uint32_t sawBitrate = 0, sawGop = 0, sawFrameRate = 0, sawProfile = 99;
++    uint32_t sawLevel = 0;
+     uint32_t sawMaxBFrames = 99;
+     uint32_t sawSignalColorInfo = 0, signalColorInfoCount = 0;
+     uint32_t sawStrideScanline = 0;
+@@ -581,6 +582,9 @@ static void fwHandleCmd(const void *message, uint32_t size) {
+         case HFI_PROP_PROFILE:
+             fw.sawProfile = p->payload[0];
+             break;
++        case HFI_PROP_LEVEL:
++            fw.sawLevel = p->payload[0];
++            break;
+         case HFI_PROP_MAX_B_FRAMES:
+             fw.sawMaxBFrames = p->payload[0];
+             break;
+@@ -1357,6 +1361,10 @@ static void testVtEncode(GuestHarness &g, uint32_t codec, uint32_t w, uint32_t h
+         CHECK(fw.sawFrameRate == (60u << 16));
+         CHECK(fw.sawProfile == (isHevc ? 0u : 4u));
+         CHECK(fw.sawMaxBFrames == 0u);
++#ifdef QCOM_IRIS_VPU20
++        /* No level from the client: 5.0, or 5.2 / 5.1 for a 2880x1800 screen 60 times a second. */
++        CHECK(fw.sawLevel == (w > 1920 ? (isHevc ? 8u : 16u) : (isHevc ? 7u : 14u)));
++#endif
+         CHECK(fw.sawSignalColorInfo == 0x34000003u);   /* limited range ('420v') default */
+         IOLockUnlock(&gDeviceLock);
+     }
+@@ -1576,10 +1584,16 @@ int main(void) {
+         CHECK(containsBytes(raw, reinterpret_cast<const uint8_t *>("com.unixnu.videodecoder.iris.avc"), 32));
+         CHECK(containsBytes(raw, reinterpret_cast<const uint8_t *>("com.unixnu.videodecoder.iris.hevc"), 33));
+         CHECK(containsBytes(raw, reinterpret_cast<const uint8_t *>("com.unixnu.videodecoder.iris.vp9"), 32));
+-        CHECK(containsBytes(raw, reinterpret_cast<const uint8_t *>("com.unixnu.videodecoder.iris.av1"), 32));
++#ifdef QCOM_IRIS_VPU20
++        const bool av1 = false;   /* this VPU has no AV1 decoder */
++#else
++        const bool av1 = true;
++#endif
++        CHECK(containsBytes(raw, reinterpret_cast<const uint8_t *>("com.unixnu.videodecoder.iris.av1"), 32) == av1);
+     }
+ 
+     /* 2a. AV1 Decode: 8-bit NV12 (with av1C configOBUs + NOSHOW recycle) + 10-bit P010 (with dup OBU_SEQ_HDR dedup) */
++#ifndef QCOM_IRIS_VPU20
+     {
+         /* av1C: marker=1/ver=1 (0x81), seq_profile=0/level=8 (0x08), tier=0/high_bd=0/12b=0/mono=0/subx=1/suby=1 (0x0c), rsv=0 + OBU_SEQUENCE_HEADER */
+         const std::vector<uint8_t> av1c8 = {0x81, 0x08, 0x0c, 0x00, 0x0a, 0x04, 0x00, 0x00, 0x00, 0x00};
+@@ -1592,6 +1606,7 @@ int main(void) {
+         testVtDecode(g, cc("av01"), 1920, 1080, true, cc("av1C"), av1c10, av1FrameWithSeq, av1FrameNoSeq, true, true);
+         printf("vthost: AV1 decode (8-bit NV12 + 10-bit P010, av1C configOBUs dedup, OPSC, NOSHOW recycle): ok\n");
+     }
++#endif
+ 
+     /* 2b. VP9 Decode: 8-bit NV12 & 10-bit P010 + NOSHOW recycle */
+     {
+@@ -1656,6 +1671,13 @@ int main(void) {
+     testVtEncode(g, cc("hvc1"), 1280, 720, cc("ecfr"));
+     printf("vthost: HEVC encode (encs/+enc/esup/ecop/eset/esta/efrm/EPB hvcC/Eemt/ecfr/einv/-enc): ok\n");
+ 
++#ifdef QCOM_IRIS_VPU20
++    /* A recording of the Xiaomi Pad 6 Pro's screen. */
++    testVtEncode(g, cc("avc1"), 2880, 1800, cc("efin"));
++    testVtEncode(g, cc("hvc1"), 2880, 1800, cc("ecfr"));
++    printf("vthost: 2880x1800 encode, H.264 and HEVC, with their levels: ok\n");
++#endif
++
+     /* 3c. Concurrent decoder + encoder on separate device sinks (device 0 + device 1), no cross-talk or eviction */
+     {
+         g.resetStats();
