@@ -36,6 +36,15 @@ int main(void) {
     for (unsigned i = 1; i < TOUCH_WATCHDOG_REPORTS; ++i) assert(touch_reload_frame(&r, watchdog, 0) == TouchKeep);
     assert(touch_reload_frame(&r, finger, 1) == TouchKeep && touch_reload_frame(&r, watchdog, 0) == TouchKeep);
 
+    // A watchdog that no load helps (144 Hz): rarer and rarer, to a limit, and not as frames without a finger; a finger ends it.
+    r = (struct touch_reload){0};
+    unsigned reports = TOUCH_WATCHDOG_REPORTS;
+    for (unsigned i = 0; i < 12; ++i) {
+        assert(until(&r, watchdog, TouchReloadWatchdog, 1u << 20) == reports);
+        if (i < TOUCH_WATCHDOG_DOUBLINGS) reports *= 2;
+    }
+    assert(touch_reload_frame(&r, finger, 1) == TouchKeep && until(&r, watchdog, TouchReloadWatchdog, 100) == TOUCH_WATCHDOG_REPORTS);
+
     // What start 24 showed: frames without a finger and no end. Every try that does not help makes the next one rarer.
     r = (struct touch_reload){0};
     unsigned wanted = TOUCH_EMPTY_FRAMES;
