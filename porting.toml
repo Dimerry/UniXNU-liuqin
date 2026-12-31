@@ -261,7 +261,7 @@ findings = [
 completion = ["The kernel links with the driver.", "On the tablet: a recording of the whole screen with 50 frames a second or more and VTEncoderXPCService below half a processor; H.264, HEVC and VP9 played by the VPU; nothing of the display, the sound or the sleep changed."]
 limits = ["Not run on the tablet, neither decoder nor encoder. Linux has decoded H.264 on it; its encoder has no published run outside Android.", "No AV1, no 10-bit encoding, no B-frames."]
 next_action = ["Build an image, let the owner start it, and read the [video] rows."]
-evidence = [{ kind = "source", reference = "drivers/LiuqinVideo/README.md", result = "What each part is taken from and what this chip does otherwise." }]
+evidence = [{ kind = "host", reference = "scripts/check-video.py", command = "python3 scripts/check-video.py", revision = "9ce6601ccacf751521f62cc7a72fe022ee967332", result = "Clock and SMMU models and QcomIris' own tests with this chip's settings pass, 2880 x 1800 recordings included. Test image 0.5.1 is built with the driver and the firmware; not run on the tablet." }, { kind = "source", reference = "drivers/LiuqinVideo/README.md", result = "What each part is taken from and what this chip does otherwise." }]
 
 [[area]]
 id = "network"
