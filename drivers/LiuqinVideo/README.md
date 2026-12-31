@@ -5,7 +5,7 @@ by the hardware, for every program that uses VideoToolbox. The screen recording 
 
 **On the tablet (0.5.1) it decodes HEVC, 8-bit and 4K 10-bit. The encoder is off unless asked for:** 0.5.2, the first version that
 gives it pictures, stopped the whole tablet at the login, where a remote desktop program tries the encoder. The cause is not found
-yet; reports/installer-runs.md has the details. `scripts/test-hw-encoder.sh` tries it step by step.
+yet; reports/installer-runs.md has the details. `scripts/hw-encoder-test/run.sh` tries it step by step.
 
 | Part | Where from |
 | --- | --- |
