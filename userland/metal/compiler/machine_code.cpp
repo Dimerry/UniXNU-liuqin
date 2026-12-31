@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include "machine_code.h"
+#include "read_ahead.h"
 
 #include <algorithm>
-#include <map>
 #include <mutex>
-#include <optional>
 #include <utility>
 
 #include "tu_descriptor_set.h"
@@ -38,20 +37,6 @@ const nir_shader_compiler_options *CodeGenerator::options() const { return ir3_g
 
 namespace {
 
-// Whether it is read from the argument record.
-bool isRead(nir_scalar scalar) {
-    return nir_scalar_is_intrinsic(scalar) && nir_scalar_intrinsic_op(scalar) == nir_intrinsic_load_deref &&
-           (nir_intrinsic_access(nir_instr_as_intrinsic(nir_def_instr(scalar.def))) & ACCESS_CAN_SPECULATE);
-}
-
-// Slots of the argument record lead to descriptors that exist whether or not the code that uses them runs.
-bool fromRecord(nir_def *slot) {
-    auto scalar = nir_scalar_resolved(slot, 0);
-    while (nir_scalar_is_alu(scalar) && (nir_scalar_alu_op(scalar) == nir_op_u2u32 || nir_scalar_alu_op(scalar) == nir_op_u2u64 || nir_scalar_alu_op(scalar) == nir_op_iadd))
-        scalar = nir_scalar_chase_alu_src(scalar, 0);
-    return isRead(scalar);
-}
-
 nir_def *descriptor(nir_builder *b, nir_def *slot) {
     return nir_bindless_resource_ir3(b, 32, slot, .desc_set = 0, .access = fromRecord(slot) ? ACCESS_CAN_SPECULATE : gl_access_qualifier(0));
 }
@@ -79,94 +64,6 @@ bool useDescriptors(nir_builder *b, nir_instr *instruction, void *) {
     default: return false;
     }
 }
-
-// A load of a constant buffer that only some fibers do may be done for all of them ahead of the draw only if the memory is there. It is
-// where every way through the function reads as far into the same buffer: Core Animation's colour curves are a line below a value and a
-// power above it, each with parameters of its own, and read them for each pixel otherwise.
-class BufferReach {
-public:
-    static void mark(nir_function_impl *impl) {
-        const Reach always = through(&impl->body).reach;
-        nir_foreach_block(block, impl) nir_foreach_instr(instruction, block) {
-            auto read = readOf(instruction);
-            if (!read || !(nir_intrinsic_access(read->load) & ACCESS_NON_WRITEABLE) || !(nir_intrinsic_access(read->load) & ACCESS_CAN_REORDER)) continue;
-            if (auto it = always.find(read->buffer); it != always.end() && read->end <= it->second)
-                nir_intrinsic_set_access(read->load, gl_access_qualifier(nir_intrinsic_access(read->load) | ACCESS_CAN_SPECULATE));
-        }
-    }
-
-private:
-    using Reach = std::map<const nir_def *, uint64_t>;             // from a buffer's address, the bytes that are read or lie before what is
-    struct Read {
-        nir_intrinsic_instr *load;
-        const nir_def *buffer;
-        uint64_t end;
-    };
-    struct Way {
-        Reach reach;
-        bool ends;                                     // what comes after may not run
-    };
-
-    // The address of a buffer in the argument record, whole or put together from its halves.
-    static bool isBinding(nir_def *address) {
-        auto *pack = nir_def_as_alu_or_null(address);
-        if (!pack || pack->op != nir_op_pack_64_2x32_split) return fromRecord(address);
-        const auto low = nir_scalar_resolved(pack->src[0].src.ssa, pack->src[0].swizzle[0]), high = nir_scalar_resolved(pack->src[1].src.ssa, pack->src[1].swizzle[0]);
-        return low.def == high.def && high.comp == low.comp + 1 && isRead(low);
-    }
-
-    // A load at a known place of a buffer that is bound: its start is in the buffer too, even if nothing reads there.
-    static std::optional<Read> readOf(nir_instr *instruction) {
-        if (instruction->type != nir_instr_type_intrinsic) return {};
-        auto *load = nir_instr_as_intrinsic(instruction);
-        if (load->intrinsic != nir_intrinsic_load_deref) return {};
-        auto *place = nir_src_as_deref(load->src[0]);
-        if (!nir_deref_mode_is(place, nir_var_mem_global)) return {};
-        int64_t offset = 0;
-        for (;;) {
-            if (place->deref_type == nir_deref_type_cast) {
-                auto *from = nir_src_as_deref(place->parent);
-                if (!from) break;
-                place = from;
-                continue;
-            }
-            auto *parent = nir_deref_instr_parent(place);
-            if (!parent) return {};
-            if (place->deref_type == nir_deref_type_struct) offset += glsl_get_struct_field_offset(parent->type, place->strct.index);
-            else if ((place->deref_type == nir_deref_type_array || place->deref_type == nir_deref_type_ptr_as_array) && nir_src_is_const(place->arr.index))
-                offset += nir_src_as_int(place->arr.index) * int64_t(nir_deref_instr_array_stride(place));
-            else return {};
-            if (offset < 0) return {};
-            place = parent;
-        }
-        if (!isBinding(place->parent.ssa)) return {};
-        return Read{load, place->parent.ssa, uint64_t(offset) + load->def.num_components * load->def.bit_size / 8};
-    }
-
-    // What is read whichever way LIST is gone through. Nothing is counted in loops, or after one that may not end.
-    static Way through(exec_list *list) {
-        Way way{};
-        foreach_list_typed(nir_cf_node, node, node, list) {
-            if (node->type == nir_cf_node_block) {
-                nir_foreach_instr(instruction, nir_cf_node_as_block(node)) {
-                    if (instruction->type == nir_instr_type_jump) return way.ends = true, way;
-                    if (auto read = readOf(instruction)) extend(way.reach, read->buffer, read->end);
-                }
-            } else if (node->type == nir_cf_node_if) {
-                auto *choice = nir_cf_node_as_if(node);
-                const Way a = through(&choice->then_list), b = through(&choice->else_list);
-                for (auto &[buffer, end] : a.reach)
-                    if (auto it = b.reach.find(buffer); it != b.reach.end()) extend(way.reach, buffer, std::min(end, it->second));
-                if (a.ends || b.ends) return way.ends = true, way;
-            } else return way.ends = true, way;
-        }
-        return way;
-    }
-    static void extend(Reach &reach, const nir_def *buffer, uint64_t end) {
-        auto &known = reach[buffer];
-        known = std::max(known, end);
-    }
-};
 
 struct Compiled {
     tu_shader *stages[MESA_SHADER_STAGES]{};
@@ -217,7 +114,7 @@ unsigned CodeGenerator::generate(std::vector<nir_shader *> shaders, const shader
         if (which == MESA_SHADER_COMPUTE) orderThreads(s);
         NIR_PASS(_, s, nir_shader_instructions_pass, useDescriptors, nir_metadata_control_flow, nullptr);
         tu_preprocess_nir(&compiler, s, &k);
-        BufferReach::mark(nir_shader_get_entrypoint(s));
+        readAhead(s);
     }
 
     // All waves of a threadgroup that has barriers are on the core at once: with 1024 threads each has 12 registers, with 256 the 48 that code
