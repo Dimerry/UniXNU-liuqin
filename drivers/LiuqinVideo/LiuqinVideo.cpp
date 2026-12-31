@@ -36,6 +36,10 @@ void sheng_fw_close(void *handle);
 int armcpu_spi_attach(uint32_t, bool, void (*)(void *), void *, uint32_t *, uint64_t *) __attribute__((weak_import));
 int armcpu_spi_mask(uint32_t, bool) __attribute__((weak_import));
 extern volatile int native_gpu_addon_stage;
+extern volatile int32_t vt_host_encoder __attribute__((weak_import));             // VtHost.cpp
+extern void (*volatile vt_host_step)(const char *) __attribute__((weak_import));
+void boot_log_step(const char *stage) __attribute__((weak_import));               // on the medium before it returns
+int liuqin_video_encoder(int set, int value);
 /* [0] stage (negative: the step that failed), [1] its error, [2] bank | asid << 8 | output bits << 24, [3] interrupts, [4] thread
  * passes, [5] core state, [6] last system error, [7] recoveries, [8] suspends, [9] resumes, [10] firmware load result, [11] videocc
  * failed step | value << 8, [12] SCM x0 of the last failed call, [13] its x1, [14] RPMh resources found (bit 0 mmcx, 1 mxc, 2 MM1),
@@ -60,6 +64,11 @@ constexpr uint32_t kIntid = 32 + QCOM_IRIS_SPI, kMvs0Hz = 1332000000u, kRscTcs =
 constexpr unsigned kOwnedTcs = 2;                 // shared with USB, the keyboard, the audio and the memory's speed, under the apps SMMU lock
 constexpr uint32_t kLevelNominal = 256;           // RPMH_REGULATOR_LEVEL_NOM
 constexpr uint16_t kSids[2] = {0x2180, 0x2187}, kSidMask = 0x400;
+/* kern.hwencoder: how the encoder runs. On 0.5.2 the whole tablet stopped where the first picture was encoded, so nothing is encoded
+ * unless asked for, and the bits after the first take one part of it away each. */
+enum EncoderBits : int {EncOn = 1, EncKeepBack = 2, EncSlow = 4, EncPowerHeld = 8, EncAll = 15};
+constexpr uint32_t kMvs0SlowHz = 720000000u;
+volatile int encoderBits;
 constexpr unsigned kPollBudget = 20000;
 const char kFirmware[] = "/private/var/ngpu/firmware/qcom/sm8475/liuqin/vpu20_4v.mbn";
 
@@ -268,7 +277,9 @@ bool vote()
 int powerOnController(void *)
 {
     if (!vote()) return -EIO;
-    if (!liuqin_video_cc_configure(&v.ccIo, &v.cc, kMvs0Hz) || !liuqin_video_cc_controller_on(&v.ccIo, &v.cc)) {
+    const uint32_t hz = encoderBits & EncSlow ? kMvs0SlowHz : kMvs0Hz;
+    if (v.cc.configured && !v.cc.controller_on && v.cc.mvs0_hz != hz) v.cc.configured = false;   /* the PLL is off: set again below */
+    if (!liuqin_video_cc_configure(&v.ccIo, &v.cc, hz) || !liuqin_video_cc_controller_on(&v.ccIo, &v.cc)) {
         native_video_stats[11] = (int32_t)(v.cc.failed_step | v.cc.failed_value << 8);
         return -EIO;
     }
@@ -280,7 +291,7 @@ int powerOnHardware(void *)
     native_video_stats[11] = (int32_t)(v.cc.failed_step | v.cc.failed_value << 8);
     return -EIO;
 }
-int setHwmode(void *) {return liuqin_video_cc_hardware_mode(&v.ccIo, &v.cc, true) ? 0 : -EIO;}
+int setHwmode(void *) {return encoderBits & EncPowerHeld || liuqin_video_cc_hardware_mode(&v.ccIo, &v.cc, true) ? 0 : -EIO;}
 void powerOffHardware(void *)
 {
     (void)liuqin_video_cc_hardware_mode(&v.ccIo, &v.cc, false);
@@ -419,6 +430,7 @@ void logText(void *, const char *text)
             native_video_fw_errors = e + 1;
         }
         IOLog("[video] %s\n", text);
+        if (encoderBits && &boot_log_step) boot_log_step(text);
     }
 }
 const struct qcom_iris_core_ops kOps = {nullptr, powerOnController, powerOnHardware, setHwmode, powerOffHardware, powerOffController,
@@ -681,11 +693,28 @@ bool start()
 }
 }  // namespace
 
+/* set: the new bits, false where the driver has no encoder. They count from the next session on, and for the clock and the power from
+ * the next time the VPU is switched on, a moment after its last session. */
+extern "C" int liuqin_video_encoder(int set, int value)
+{
+    if (!&vt_host_encoder || !__atomic_load_n(&v.ready, __ATOMIC_ACQUIRE)) return set ? -1 : 0;
+    if (!set) return encoderBits;
+    if (value < 0 || value > EncAll || (value && !(value & EncOn))) return -1;
+    encoderBits = value;
+    vt_host_encoder = value & (EncOn | EncKeepBack);
+    return value;
+}
+
 extern "C" void qcom_iris_video_publish(void) __attribute__((weak_import));
 extern "C" void liuqin_video_start(void)
 {
     unsigned enabled = 1;   /* hw-video=0 leaves the VPU off and VideoToolbox its own codecs */
     PE_parse_boot_argn("hw-video", &enabled, sizeof enabled);
     if (!enabled) return;
-    if (start() && qcom_iris_video_publish) qcom_iris_video_publish();
+    if (&vt_host_encoder) vt_host_encoder = 0;
+    if (&vt_host_step && &boot_log_step) vt_host_step = boot_log_step;
+    if (!start()) return;
+    int encoder = 0;   /* hw-encoder=1 as kern.hwencoder, from the start on */
+    if (PE_parse_boot_argn("hw-encoder", &encoder, sizeof encoder)) (void)liuqin_video_encoder(1, encoder);
+    if (qcom_iris_video_publish) qcom_iris_video_publish();
 }

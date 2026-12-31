@@ -1165,6 +1165,21 @@ static int unixnu_sched_profile SYSCTL_HANDLER_ARGS {
 static const char d_sched_profile[] BDE_DC = "Rules for the CPU and GPU clocks, until the next restart (0=as up to 0.4.10, 1=for the SM8475, 2=as 1 with core 7 kept for GPU work)";
 SYSCTL_PROC(_kern, OID_AUTO, sched_profile, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_sched_profile, "I", d_sched_profile);
 
+// LiuqinVideo.cpp: kern.hwencoder, typed on the tablet.
+extern int liuqin_video_encoder(int set, int value) __attribute__((weak_import));
+static int unixnu_hwencoder SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&liuqin_video_encoder) return ENOTSUP;
+  int value = liuqin_video_encoder(0, 0);
+  const int error = sysctl_handle_int(oidp, &value, 0, req);
+  if (error || !req->newptr) return error;
+  const int auth = unixnu_require_root(req);
+  if (auth) return auth;
+  return liuqin_video_encoder(1, value) < 0 ? EINVAL : 0;
+}
+static const char d_hwencoder[] BDE_DC = "Video encoder of the chip, until the next restart (0=off, 1=on; for tests 3=pictures copied only, +4=slow clock, +8=power held)";
+SYSCTL_PROC(_kern, OID_AUTO, hwencoder, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_hwencoder, "I", d_hwencoder);
+
 static int unixnu_kb_backlight SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
   if (!&sheng_kb_backlight_level) return ENOTSUP;
