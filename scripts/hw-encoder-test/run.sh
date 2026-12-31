@@ -10,7 +10,7 @@ sysctl -n kern.hwencoder >/dev/null 2>&1 || { echo "This system has no kern.hwen
 encode=$(cd "$(dirname "$0")" && pwd)/hwencode; user=${SUDO_USER:-root}
 [ -x "$encode" ] || { echo "No $encode."; exit 1; }
 list=/var/tmp/hwencode-list.txt
-sysctl -n kern.hwvideo_diag >/dev/null 2>&1 || { echo "This system is older than 0.5.4."; exit 1; }
+sysctl -n kern.hwvideo_diag 2>/dev/null | grep -q "^secure memory" || { echo "This system is older than 0.5.5."; exit 1; }
 [ "${1:-}" = again ] && rm -f "$list"
 if [ -s "$list" ]; then
     cat "$list"

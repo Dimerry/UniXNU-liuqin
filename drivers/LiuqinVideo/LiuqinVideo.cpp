@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /* The video processor of the Xiaomi Pad 6 Pro (SM8475, VPU 2.0) under the QcomIris driver: what mainline's iris_probe and platform code
- * give the iris core. The VPU's translating domain on the apps SMMU (stream IDs 0x2180 and 0x2187, mask 0x400), the HFI queues and SFR,
+ * give the iris core. The VPU's translating domain on the apps SMMU (stream IDs 0x2180 and 0x2187, mask 0x400), a second one with
+ * protected memory for the encoder (0x2184, LiuqinVideoSecure.h), the HFI queues and SFR,
  * the interrupt (SPI 174) as a threaded interrupt, the deferred work (autosuspend and the system error recovery), the clocks and power
  * domains through LiuqinVideoCc, the RPMh votes, and the firmware through the peripheral authentication service (PAS 9) from the Data
  * addon. After package/VideoProbe.cpp of UniXNU-sheng, whose tablet has the SM8550. Boot argument hw-video=0 leaves all of it out, and
@@ -23,6 +24,7 @@ extern "C" {
 #include "QcomRpmh.h"
 #include "QcomScm.h"
 #include "LiuqinVideoSmmu.h"
+#include "LiuqinVideoSecure.h"
 #include "LiuqinVideoCc.h"
 #include "ArmSmmu4KLive.h"
 #include "QcomIrisMmu.h"
@@ -80,6 +82,8 @@ constexpr unsigned kPollBudget = 20000;
 const char kFirmware[] = "/private/var/ngpu/firmware/qcom/sm8475/liuqin/vpu20_4v.mbn";
 
 enum Stage {StMapped = 1, StDomain, StQueues, StInterrupt, StThreads, StReady};
+
+enum SecureStep {SecurePick = 1, SecurePrepare, SecureProgrammed, SecureMap, SecureTables, SecureMemory, SecureRoute, SecureReady};
 
 struct Window {IOMemoryMap *map; volatile uint8_t *va; uint64_t size;};
 bool mapWindow(Window &w, uint64_t base, uint64_t size, IOOptionBits cache = kIOMapInhibitCache)
@@ -176,6 +180,15 @@ struct Video {
     struct qcom_iris_mmu mmu;
     TablePages tables;
     QcomIrisBuffer uc;
+    /* The encoder's secure memory: step 0 not asked for yet, 1 to 7 being set up, 8 ready; result is what stopped it, for good. */
+    struct {
+        IOBufferMemoryDescriptor *memory;
+        struct liuqin_video_smmu_domain domain;
+        struct qcom_iris_mmu mmu;
+        TablePages tables;
+        uint32_t taken;
+        int step, result;
+    } secure;
     bool voted, ready, initSignalled;
     IOSimpleLock *irqLock;
     unsigned irqDepth;
@@ -213,10 +226,10 @@ int kitBarrier(void *) {barrier(); return 0;}
 // All yielding, from the core's ops under v.lock (a mutex) on a kernel thread: each attempt holds the board's SCM lock through its
 // resumes (LiuqinScmLock.c), not across the busy pause.
 struct ScmResult {int64_t x0; uint64_t x1;};
-ScmResult scm(uint32_t svc, uint32_t command, unsigned count, uint64_t a, uint64_t b, uint64_t c, uint64_t d, unsigned rwSecond = 0)
+/* d: the fourth argument, or with more than four the physical address of the fourth and the rest. */
+ScmResult scmCall(uint32_t svc, uint32_t command, uint32_t arginfo, uint64_t a, uint64_t b, uint64_t c, uint64_t d)
 {
     ScmResult result = {-1, 0};
-    const uint32_t arginfo = qcom_scm_args(count, 0, rwSecond ? QCOM_SCM_RW : 0, 0);
     for (unsigned busy = 0; busy < 20; ++busy) {
         uint64_t function = qcom_scm_fn(svc, command), session = 0;
         native_liuqin_scm_lock();
@@ -236,6 +249,10 @@ ScmResult scm(uint32_t svc, uint32_t command, unsigned count, uint64_t a, uint64
     }
     if (result.x0 || result.x1) {native_video_stats[12] = (int32_t)result.x0; native_video_stats[13] = (int32_t)result.x1;}
     return result;
+}
+ScmResult scm(uint32_t svc, uint32_t command, unsigned count, uint64_t a, uint64_t b, uint64_t c, uint64_t d, unsigned rwSecond = 0)
+{
+    return scmCall(svc, command, qcom_scm_args(count, 0, rwSecond ? QCOM_SCM_RW : 0, 0), a, b, c, d);
 }
 bool scmOk(const ScmResult &r) {return r.x0 == 0 && r.x1 == 0;}
 constexpr uint32_t kSvcBoot = 0x01, kBootSetRemoteState = 0x0a, kSvcMp = 0x0c, kMpVideoVar = 0x08;
@@ -428,6 +445,18 @@ uint64_t nowOp(void *) {return nowMs();}
 constexpr unsigned TalkLines = 96;
 char talk[TalkLines][120];
 uint32_t talkLines;
+/* The faults of both translations in one line, before anything longer: a bus error can stop the chip a moment after its message. */
+void noteFaults()
+{
+    char line[112];
+    const size_t one = ((size_t)v.domain.pages + v.domain.bank) << 12, two = ((size_t)v.secure.domain.pages + v.secure.domain.bank) << 12;
+    const bool both = v.secure.step >= SecureProgrammed;
+    snprintf(line, sizeof line, "iris: faults %x %x%08x %x secure %d %x %x%08x %x", rd(v.smmu, one + 0x58), rd(v.smmu, one + 0x64),
+             rd(v.smmu, one + 0x60), rd(v.smmu, one + 0x68), v.secure.step, both ? rd(v.smmu, two + 0x58) : 0,
+             both ? rd(v.smmu, two + 0x64) : 0, both ? rd(v.smmu, two + 0x60) : 0, both ? rd(v.smmu, two + 0x68) : 0);
+    IOLog("[video] %s\n", line);
+    if (&boot_log_step) boot_log_step(line);
+}
 void logText(void *, const char *text)
 {
     if (!strncmp(text, "video-firmware", 14) || !strncmp(text, "vfw", 3)) strlcpy(native_video_text, text, sizeof native_video_text);
@@ -445,6 +474,7 @@ void logText(void *, const char *text)
         if (own && encoderBits && &boot_log_step) boot_log_step(text);
         strlcpy(talk[talkLines % TalkLines], text, sizeof talk[0]);
         talkLines = talkLines + 1;
+        if (own && !strncmp(text, "iris: system error", 18)) noteFaults();
     }
 }
 
@@ -482,6 +512,13 @@ void describe(Text &t)
     const size_t cb = contextBank();
     t.add("translation bank %u control %x fault %x address %x%08x syndrome %x %x\n", v.domain.bank, rd(v.smmu, cb), rd(v.smmu, cb + 0x58),
           rd(v.smmu, cb + 0x64), rd(v.smmu, cb + 0x60), rd(v.smmu, cb + 0x68), rd(v.smmu, cb + 0x6c));
+    t.add("secure memory step %d result %d taken %x", v.secure.step, v.secure.result, v.secure.taken);
+    if (v.secure.step >= SecureProgrammed) {
+        const size_t s = ((size_t)v.secure.domain.pages + v.secure.domain.bank) << 12;
+        t.add("; bank %u control %x fault %x address %x%08x syndrome %x %x", v.secure.domain.bank, rd(v.smmu, s), rd(v.smmu, s + 0x58),
+              rd(v.smmu, s + 0x64), rd(v.smmu, s + 0x60), rd(v.smmu, s + 0x68), rd(v.smmu, s + 0x6c));
+    }
+    t.add("\n");
     if (v.core.sfr) {
         char reason[120];
         const volatile char *from = reinterpret_cast<const volatile char *>(v.core.sfr + 1);
@@ -614,6 +651,94 @@ int mapPrepared(IOMemoryDescriptor *memory, uint64_t first, uint64_t end, uint32
 }
 }  // namespace
 
+namespace {
+/* Hands memory of this system's to new owners. */
+int assign(uint64_t region, uint64_t bytes, const struct liuqin_video_owner *to, unsigned count)
+{
+    IOBufferMemoryDescriptor *page = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
+        (IOOptionBits)kIODirectionInOut | (IOOptionBits)kIOMemoryPhysicallyContiguous, 4096, 0xfffff000u);
+    if (!page) return -ENOMEM;
+    int rc = -ENOMEM;
+    if (page->prepare() == kIOReturnSuccess) {
+        struct liuqin_video_assign call;
+        rc = -EINVAL;
+        if (liuqin_video_assign_fill(static_cast<uint8_t *>(page->getBytesNoCopy()), page->getPhysicalSegment(0, nullptr, kIOMemoryMapperNone),
+                                     region, bytes, to, count, &call)) {
+            cleanToPoc(page->getBytesNoCopy(), LIUQIN_VIDEO_ASSIGN_BYTES);
+            rc = scmOk(scmCall(kSvcMp, LIUQIN_SCM_MP_ASSIGN, LIUQIN_SCM_ASSIGN_ARGINFO, call.a, call.b, call.c, call.more)) ? 0 : -EPERM;
+        }
+        page->complete();
+    }
+    page->release();
+    return rc;
+}
+/* The encoder's domain, at the first encoder session: the second bank translates the region and nothing else, its tables and the region
+ * change hands, and only then the stream is routed to it. What has been given away is never touched or given back, so a step that failed
+ * is not tried again, and there is no encoder until the next start. With the lock held. */
+int secureReady()
+{
+    auto &s = v.secure;
+    if (s.step == SecureReady) return 0;
+    if (s.step) return s.result;
+    if (!s.memory) return s.result = -ENOMEM;
+    const auto step = [&](int which) {
+        s.step = which;
+        char line[40];
+        snprintf(line, sizeof line, "iris: secure memory %d", which);
+        if (&boot_log_step) boot_log_step(line);
+    };
+    AppsSmmuLock guard;
+    if (!guard.ready()) return -EBUSY;
+    const uint32_t output = v.mmu.arena.config.output_bits, first = LIUQIN_VIDEO_SECURE_END - LIUQIN_VIDEO_SECURE_BYTES;
+    const uint16_t sid = LIUQIN_VIDEO_SECURE_SID;
+    const struct liuqin_video_smmu_io io = {nullptr, smmuRead, smmuWrite};
+    step(SecurePick);
+    if ((s.result = liuqin_video_smmu_pick(&io, &sid, 1, kSidMask, &s.domain))) return s.result;
+    step(SecurePrepare);
+    s.tables.limit = UINT64_C(1) << output;
+    s.tables.provider = {&s.tables, TablePages::allocate, TablePages::find, TablePages::overlaps};
+    const struct qcom_iris_mmu_memory memory = {nullptr, hostAllocate, hostRelease};
+    const ArmSmmu4KLiveVisibility visibility = {nullptr, publishTable};
+    if ((s.result = qcom_iris_mmu_prepare(&s.mmu, &memory, &s.tables.provider, &visibility, output))) return s.result;
+    qcom_iris_iova_init(&s.mmu.iova, first, LIUQIN_VIDEO_SECURE_END);
+    const ArmSmmu4KIo kit = {nullptr, (size_t)LIUQIN_VIDEO_SMMU_SIZE, kitRead32, kitRead64, kitWrite32, kitWrite64, kitBarrier};
+    if ((s.result = qcom_iris_mmu_program(&s.mmu, &kit, s.domain.bank, s.domain.asid, kPollBudget))) return s.result;
+    step(SecureProgrammed);
+    const uint64_t region = s.memory->getPhysicalSegment(0, nullptr, kIOMemoryMapperNone);
+    const struct qcom_iris_segment segment = {region, LIUQIN_VIDEO_SECURE_BYTES};
+    uint32_t iova = 0;
+    step(SecureMap);
+    if ((s.result = qcom_iris_mmu_map(&s.mmu, &segment, 1, 4096, &iova))) return s.result;
+    if (iova != first) return s.result = -EIO;
+    step(SecureTables);
+    const struct liuqin_video_owner share[2] = {{LiuqinVmHlos, LiuqinPermRead | LiuqinPermWrite}, {LiuqinVmNonPixel, LiuqinPermRead}};
+    for (size_t i = 0; i < s.tables.count; ++i)
+        if ((s.result = assign(s.tables.pages[i].physical, 4096, share, 2))) return s.result;
+    step(SecureMemory);
+    const struct liuqin_video_owner own = {LiuqinVmNonPixel, LiuqinPermRead | LiuqinPermWrite};
+    if ((s.result = assign(region, LIUQIN_VIDEO_SECURE_BYTES, &own, 1))) return s.result;
+    step(SecureRoute);
+    if ((s.result = liuqin_video_smmu_route(&io, &s.domain))) return s.result;
+    step(SecureReady);
+    return 0;
+}
+/* The region is taken at the start, while one contiguous piece of its size is to be had, and stays this system's until an encoder runs. */
+void secureReserve()
+{
+    IOBufferMemoryDescriptor *memory = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
+        (IOOptionBits)kIODirectionInOut | (IOOptionBits)kIOMemoryPhysicallyContiguous, LIUQIN_VIDEO_SECURE_BYTES,
+        ((UINT64_C(1) << v.mmu.arena.config.output_bits) - 1) & ~UINT64_C(4095));
+    if (!memory) return;
+    IOByteCount length = 0;
+    if (memory->prepare() != kIOReturnSuccess) {memory->release(); return;}
+    const addr64_t at = memory->getPhysicalSegment(0, &length, kIOMemoryMapperNone);
+    if (!at || (at & 4095) || length < LIUQIN_VIDEO_SECURE_BYTES) {memory->complete(); memory->release(); return;}
+    bzero(memory->getBytesNoCopy(), LIUQIN_VIDEO_SECURE_BYTES);
+    cleanToPoc(memory->getBytesNoCopy(), LIUQIN_VIDEO_SECURE_BYTES);
+    v.secure.memory = memory;
+}
+}  // namespace
+
 bool QcomIrisDeviceReady(void) {return __atomic_load_n(&v.ready, __ATOMIC_ACQUIRE);}
 IOLock *QcomIrisDeviceLock(void) {return v.lock;}
 struct qcom_iris_core *QcomIrisDeviceCore(void) {return QcomIrisDeviceReady() ? &v.core : nullptr;}
@@ -683,10 +808,16 @@ bool QcomIrisDeviceWait(struct qcom_iris_session *s, unsigned ms)
     return s->responded;
 }
 void QcomIrisDeviceSignal(struct qcom_iris_session *s) {IOLockWakeup(v.lock, s, false);}
-int QcomIrisDeviceAllocateInternal(uint32_t bytes, uint64_t *device_addr, void **handle)
+int QcomIrisDeviceAllocateInternal(uint32_t type, uint32_t bytes, uint64_t *device_addr, void **handle)
 {
     QcomIrisBuffer *b = IOMallocType(QcomIrisBuffer);
-    const int rc = QcomIrisDeviceAllocate(bytes, b);
+    int rc;
+    if (type == QcomIrisBufArp) {
+        rc = secureReady();
+        const uint32_t iova = rc ? 0 : liuqin_video_secure_take(&v.secure.taken, bytes);
+        if (!rc && !iova) rc = -ENOSPC;
+        *b = {nullptr, iova, 0, bytes, nullptr, nullptr};
+    } else rc = QcomIrisDeviceAllocate(bytes, b);
     if (rc) {IOFreeType(b, QcomIrisBuffer); return rc;}
     *device_addr = b->iova;
     *handle = b;
@@ -696,7 +827,7 @@ void QcomIrisDeviceReleaseInternal(void *handle)
 {
     auto *b = static_cast<QcomIrisBuffer *>(handle);
     if (!b) return;
-    QcomIrisDeviceRelease(b);
+    if (b->memory || !liuqin_video_secure_give(&v.secure.taken, b->iova)) QcomIrisDeviceRelease(b);
     IOFreeType(b, QcomIrisBuffer);
 }
 
@@ -752,6 +883,7 @@ bool start()
         if (rc) {memory->complete(); memory->release(); fail(StQueues, rc); return false;}
         v.uc = {memory, iova, 0, region, memory->getBytesNoCopy(), nullptr};
     }
+    secureReserve();
     uint8_t *base = static_cast<uint8_t *>(v.uc.cpu);
     const struct qcom_iris_queues queues = {base, v.uc.iova};
     qcom_iris_core_setup(&v.core, &kOps, &v.vpuIo, &queues, reinterpret_cast<volatile uint32_t *>(base + QCOM_IRIS_QUEUE_BYTES),
