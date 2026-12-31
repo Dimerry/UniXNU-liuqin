@@ -3,7 +3,9 @@
 The video processor (VPU 2.0, "iris") of the Xiaomi Pad 6 Pro under macOS: H.264, HEVC and VP9 decoded, H.264 and HEVC encoded
 by the hardware, for every program that uses VideoToolbox. The screen recording of macOS is one of them.
 
-**Not run on the tablet yet.** What there is so far is said under "Checked".
+**On the tablet (0.5.1) it decodes HEVC, 8-bit and 4K 10-bit; no frame has been encoded yet.** The screen recorder ended on the
+encoder's list of properties, and frames of other processes were not found. Both are changed since, and not run on the tablet yet;
+reports/installer-runs.md has the details.
 
 | Part | Where from |
 | --- | --- |
