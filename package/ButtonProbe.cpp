@@ -36,6 +36,8 @@ extern "C" volatile uint32_t sheng_system_sleeping;
 // [0] stage (1 mapped, 2 configured, 3 armed, -9 masked after an interrupt storm, other negatives: the step that failed), [1] interrupts, [2] reports, [3] pressed mask,
 // [4] power APID, [5] GPIO APID, [6] interrupts of other APIDs cleared, [7] PDC version, [8] last error, [9] spurious interrupts
 extern "C" {volatile int32_t native_buttons_stats[10];}
+// Incremented once when the power key is held 4 seconds; user space consumes it through kern.unixnu_power_longpress.
+extern "C" volatile uint32_t native_power_longpress_seq = 0;
 // 1 while the magnetic folio cover is closed over the screen (TLMM GPIO 10 active-low on liuqin).
 extern "C" {volatile uint32_t native_keyboard_lid_closed;}
 extern "C" void liuqin_touch_lid_changed(void) __attribute__((weak_import));   // TouchProbe.cpp
@@ -260,9 +262,13 @@ void buttonsThread(void *, wait_result_t) {
     uint64_t powerLongest = 0, powerWait = 0;
     nanoseconds_to_absolutetime(1000ull * NSEC_PER_MSEC, &powerLongest);
     nanoseconds_to_absolutetime(700ull * NSEC_PER_MSEC, &powerWait);
+    uint64_t powerLongHold = 0, powerLongStart = 0;
+    nanoseconds_to_absolutetime(4000ull * NSEC_PER_MSEC, &powerLongHold);
+    bool powerLongFired = false;
 #endif
     for (;;) {
         uint32_t mask = pressed();
+        const uint32_t rawMask = mask;
         bool lidChanged = false;
         if (hallOk) {
             const int sample = (gHallLid.va[1] & 1u) == 0 ? 1 : 0;
@@ -295,6 +301,19 @@ void buttonsThread(void *, wait_result_t) {
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         if (__atomic_exchange_n(&gWakeUserActive, 0, __ATOMIC_ACQ_REL)) {
             if (IOPMrootDomain *root = IOService::getPMRootDomain()) root->requestUserActive(root, "sheng power key");
+        }
+        // Physical power key held for 4 s: let the user-session helper show the 60 s shutdown confirmation.
+        const uint64_t powerNow = mach_absolute_time();
+        if (rawMask & kReportPower) {
+            if (!powerLongStart) powerLongStart = powerNow;
+            else if (!powerLongFired && powerNow - powerLongStart >= powerLongHold) {
+                powerLongFired = true;
+                __atomic_fetch_add(&native_power_longpress_seq, 1u, __ATOMIC_RELEASE);
+                IOLog("liuqin buttons: power key held 4 s\n");
+            }
+        } else {
+            powerLongStart = 0;
+            powerLongFired = false;
         }
 #endif
         int swallow = __atomic_load_n(&gSwallowPower, __ATOMIC_ACQUIRE);

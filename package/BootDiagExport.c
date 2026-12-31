@@ -13,6 +13,7 @@
 #include <sys/kauth.h>
 #include <sys/sysctl.h>
 #include <IOKit/IOLib.h>
+#include <kern/thread.h>
 #include <pexpert/pexpert.h>
 
 #define BDE_DC __attribute__((section("__DATA_CONST,__const")))
@@ -2164,6 +2165,48 @@ static int unixnu_cam_log SYSCTL_HANDLER_ARGS {
 static const char d_cam_log[] BDE_DC = "The current kernel log lines of the camera driver";
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_cam_log, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_cam_log, "A",
             d_cam_log);
+
+// Power key held 4 s (ButtonProbe.cpp) increments this counter; the user-session helper polls it.
+extern volatile uint32_t native_power_longpress_seq __attribute__((weak_import));
+static int unixnu_power_longpress SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&native_power_longpress_seq) return ENOTSUP;
+  int value = (int)__atomic_load_n(&native_power_longpress_seq, __ATOMIC_ACQUIRE);
+  return sysctl_handle_int(oidp, &value, 0, req);
+}
+static const char d_power_longpress[] BDE_DC = "count of 4-second power-key long presses";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_power_longpress, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
+            NULL, 0, unixnu_power_longpress, "I", d_power_longpress);
+
+// Write 1 to request an orderly power-off (the shutdown confirmation action in user space).
+extern int reboot_kernel(int, char *);
+static void power_action_thread(void *arg, wait_result_t wr) {
+  (void)arg; (void)wr;
+  thread_set_thread_name(current_thread(), "shutdown");
+  IOSleep(150);
+  reboot_kernel(0x08 /* RB_HALT */, (char *)"power button confirmation");
+}
+static int unixnu_power_action SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  int value = 0;
+  const int result = sysctl_handle_int(oidp, &value, 0, req);
+  if (result || !req->newptr) return result;
+  if (value != 1) return EINVAL;
+  static uint32_t started = 0;
+  if (!__atomic_exchange_n(&started, 1u, __ATOMIC_ACQ_REL)) {
+    thread_t thread = NULL;
+    if (kernel_thread_start(power_action_thread, NULL, &thread) == KERN_SUCCESS) {
+      thread_deallocate(thread);
+      return 0;
+    }
+    __atomic_store_n(&started, 0u, __ATOMIC_RELEASE);
+    return ENOMEM;
+  }
+  return 0;
+}
+static const char d_power_action[] BDE_DC = "1 requests an orderly power-off";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_power_action, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
+            NULL, 0, unixnu_power_action, "I", d_power_action);
 
 // Debugging aid: the live kernel log ring (most recent bytes last). Read with `sysctl -n kern.unixnu_klog`.
 static int unixnu_klog SYSCTL_HANDLER_ARGS {

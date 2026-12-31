@@ -13,6 +13,7 @@
 #include <dlfcn.h>
 #include <mach/mach_time.h>
 #include <notify.h>
+#include <sys/sysctl.h>
 #include "OskPolicy.h"
 #include "TouchKeys.h"
 
@@ -286,6 +287,12 @@ static void drawSymbol(const char *name, CGFloat size, NSColor *ink, CGFloat x, 
     NSPanel *corner;                        // the lock screen's button
     KeyView *keys;
     BOOL shown, atTop;
+    BOOL powerMonitorReady;
+    int powerEventSeen;
+    NSPanel *powerPanel;
+    NSTextField *powerCountdown;
+    NSTimer *powerCountdownTimer;
+    int powerSecondsLeft;
 
     __weak id focus;  // the controller of the client that has it
     BOOL takesText;   // that client does
@@ -330,6 +337,9 @@ static void drawSymbol(const char *name, CGFloat size, NSColor *ink, CGFloat x, 
     [self listen:@"com.apple.screenIsUnlocked" with:@selector(unlock)];
     [self relabel];
     elsewhere = [NSEvent addBackgroundTouchMonitorWithHandler:^{ [self touchedElsewhere]; }];
+    powerMonitorReady = NO;
+    powerEventSeen = 0;
+    [NSTimer scheduledTimerWithTimeInterval:0.35 target:self selector:@selector(updateState:) userInfo:nil repeats:YES];
     server = [[IMKServer alloc] initWithName:@TOUCH_KEYBOARD_ID "_Connection" bundleIdentifier:@TOUCH_KEYBOARD_ID];
     [self followLockScreen];
     return self;
@@ -339,6 +349,99 @@ static void drawSymbol(const char *name, CGFloat size, NSColor *ink, CGFloat x, 
 - (void)listen:(NSString *)name with:(SEL)selector {
     [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:selector name:name object:nil
                                             suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
+}
+
+static int oskReadSysctl(const char *name, int *value) {
+    size_t len = sizeof *value;
+    return sysctlbyname(name, value, &len, NULL, 0);
+}
+static int oskWriteSysctl(const char *name, int value) {
+    return sysctlbyname(name, NULL, NULL, &value, sizeof value);
+}
+
+- (void)updateState:(NSTimer *)timer {
+    (void)timer;
+    int seq = 0;
+    if (oskReadSysctl("kern.unixnu_power_longpress", &seq) != 0) return;
+    if (!powerMonitorReady) {powerMonitorReady = YES; powerEventSeen = seq; return;}
+    if (seq != powerEventSeen) {powerEventSeen = seq; [self showPowerDialog];}
+}
+
+#pragma mark Shutdown confirmation
+
+- (void)buildPowerPanel {
+    if (powerPanel) return;
+    powerPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 420, 190)
+                                             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskNonactivatingPanel
+                                               backing:NSBackingStoreBuffered defer:NO];
+    powerPanel.title = @"关机确认";
+    powerPanel.level = NSModalPanelWindowLevel;
+    powerPanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                    NSWindowCollectionBehaviorFullScreenAuxiliary |
+                                    NSWindowCollectionBehaviorStationary;
+    powerPanel.hidesOnDeactivate = NO;
+    powerPanel.releasedWhenClosed = NO;
+    powerPanel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    NSView *view = powerPanel.contentView;
+    NSTextField *hint = [NSTextField labelWithString:@"长按电源键 4 秒"];
+    hint.font = [NSFont systemFontOfSize:15 weight:NSFontWeightMedium];
+    hint.alignment = NSTextAlignmentCenter;
+    hint.frame = NSMakeRect(20, 138, 380, 22);
+    [view addSubview:hint];
+    powerCountdown = [NSTextField labelWithString:@"60 秒后自动关机"];
+    powerCountdown.font = [NSFont monospacedDigitSystemFontOfSize:26 weight:NSFontWeightSemibold];
+    powerCountdown.alignment = NSTextAlignmentCenter;
+    powerCountdown.frame = NSMakeRect(20, 82, 380, 36);
+    [view addSubview:powerCountdown];
+    NSButton *shutdown = [NSButton buttonWithTitle:@"立即关机" target:self action:@selector(powerShutdownNow:)];
+    shutdown.frame = NSMakeRect(70, 28, 130, 34);
+    shutdown.bezelStyle = NSBezelStyleRounded;
+    shutdown.keyEquivalent = @"\r";
+    [view addSubview:shutdown];
+    NSButton *cancel = [NSButton buttonWithTitle:@"取消" target:self action:@selector(powerCancel:)];
+    cancel.frame = NSMakeRect(220, 28, 130, 34);
+    cancel.bezelStyle = NSBezelStyleRounded;
+    cancel.keyEquivalent = @"\033";
+    [view addSubview:cancel];
+}
+
+- (void)showPowerDialog {
+    [self buildPowerPanel];
+    powerSecondsLeft = 60;
+    powerCountdown.stringValue = @"60 秒后自动关机";
+    [powerCountdownTimer invalidate];
+    powerCountdownTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(powerCountdownTick:)
+                                                           userInfo:nil repeats:YES];
+    [powerPanel center];
+    [powerPanel orderFrontRegardless];
+    [powerPanel makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+}
+
+- (void)powerCountdownTick:(NSTimer *)timer {
+    (void)timer;
+    if (powerSecondsLeft > 0) --powerSecondsLeft;
+    powerCountdown.stringValue = [NSString stringWithFormat:@"%d 秒后自动关机", powerSecondsLeft];
+    if (powerSecondsLeft <= 0) [self powerPerformShutdown];
+}
+
+- (void)powerShutdownNow:(id)sender {
+    (void)sender;
+    [self powerPerformShutdown];
+}
+
+- (void)powerCancel:(id)sender {
+    (void)sender;
+    [powerCountdownTimer invalidate];
+    powerCountdownTimer = nil;
+    [powerPanel orderOut:nil];
+}
+
+- (void)powerPerformShutdown {
+    [powerCountdownTimer invalidate];
+    powerCountdownTimer = nil;
+    [powerPanel orderOut:nil];
+    oskWriteSysctl("kern.unixnu_power_action", 1);
 }
 
 #pragma mark Keys
