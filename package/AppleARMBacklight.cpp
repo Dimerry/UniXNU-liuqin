@@ -359,6 +359,7 @@ class ShengBacklight : public IOService {
     // After a wake, every 20 ms until the display shows frames again (LidClamshell.h lid_backlight_wake_ready): then the level comes back.
     // On iPadOS 27, CoreBrightness sets brightness-nits=0 on screen lock but does not always send a non-zero nits update on power-button wake
     // even though backboardd resumes rendering frames. Watching shownFrames while level==0 restores lastLitLevel within 50 ms of wake.
+    // macOS is not iPadOS: its lock screen keeps drawing after the display sleeps, so that watch would relight a locked panel.
     static void wakeFired(OSObject *owner, IOTimerEventSource *sender) {
         ShengBacklight *self = static_cast<ShengBacklight *>(owner);   // see impersonate()
         if (!self) return;
@@ -377,6 +378,7 @@ class ShengBacklight : public IOService {
             if (self->published) self->setLevel(self->level);
             return;
         }
+#if !defined(XNU_TARGET_OS_OSX) || !XNU_TARGET_OS_OSX
         if (!self->darkWatch || self->level != 0) {self->darkWatch = false; return;}
         bool counted = false;
         const uint32_t frames = shownFrames(counted);
@@ -399,6 +401,7 @@ class ShengBacklight : public IOService {
             return;
         }
         sender->setTimeoutMS(50);
+#endif
     }
     // Attaching the two lines, retried while the GIC driver is not up yet; the engines keep working by polling meanwhile.
     static void attachFired(OSObject *owner, IOTimerEventSource *sender) {
@@ -458,6 +461,7 @@ class ShengBacklight : public IOService {
         if (value > 0) {
             lastLitLevel = value;
             darkWatch = false;
+#if !defined(XNU_TARGET_OS_OSX) || !XNU_TARGET_OS_OSX
         } else if (published) {
             bool counted = false;
             darkFrames = shownFrames(counted);
@@ -466,6 +470,7 @@ class ShengBacklight : public IOService {
                 darkWatch = true;
                 wake->setTimeoutMS(100);
             }
+#endif
         }
         target = lid_backlight_level(value, lid_backlight_dark(__atomic_load_n(&gLidClosed, __ATOMIC_ACQUIRE) != 0,
                                                               __atomic_load_n(&gSystemAsleep, __ATOMIC_ACQUIRE) != 0));
