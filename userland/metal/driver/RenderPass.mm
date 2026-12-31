@@ -231,12 +231,13 @@ std::string RenderPass::describe(const VkRect2D &area, std::span<PassPart *const
     return text + pictures;
 }
 
-// What passes have in common that take about as long as each other, drawn the same way. Their pictures are others in every frame.
+// What passes have in common that take about as long as each other, drawn the same way. Their pictures are others in every frame, and while
+// a window grows so is their size: areas count as one up to a quarter more.
 uint64_t RenderPass::kindOf(const VkRect2D &area, std::span<PassPart *const> parts) const {
     uint64_t kind = 0xcbf29ce484222325;
     const auto add = [&](uint64_t value) { kind = (kind ^ value) * 0x100000001b3, kind ^= kind >> 32; };
-    add(uint64_t(_width) << 32 | _height);
-    add(std::bit_width(uint64_t(area.extent.width) * area.extent.height));
+    const uint64_t texels = uint64_t(area.extent.width) * area.extent.height;
+    add(uint64_t(std::bit_width(texels)) << 2 | (texels << 2 >> std::max(std::bit_width(texels) - 1, 0) & 3));
     add(_samples);
     uint32_t draws = 0;
     for (const PassPart *part : parts) {

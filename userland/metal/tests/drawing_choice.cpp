@@ -45,6 +45,16 @@ void aChangeIsNoticed() {
     expect("tiles, once they are faster", draw(choice, 1, 1000, 800, 200) >= 995);
 }
 
+void aPanelThatOpenedIsTriedAgain() {
+    DrawingChoice choice;
+    draw(choice, 1, 40, 100, 900);                     // while it opens
+    draw(choice, 1, 300, 800, 300);
+    expect("tiles soon after", draw(choice, 1, 100, 800, 300) >= 97);
+    draw(choice, 2, 250, 800, 2000);                   // as slow at both tries, then tiles are fast
+    draw(choice, 2, 2100, 800, 300);
+    expect("one fast try leads to the next", draw(choice, 2, 100, 800, 300) >= 97);
+}
+
 void unmeasuredPassesStayInMemory() {
     DrawingChoice choice;
     for (int i = 0; i < 6; i++) choice.next(1);
@@ -52,11 +62,15 @@ void unmeasuredPassesStayInMemory() {
     choice.add(2, DrawingChoice::Tiles, 1);            // of a kind it has not seen
 }
 
-void kindsAreLimited() {
+void oldKindsMakeRoom() {
     DrawingChoice choice;
-    for (uint64_t key = 0; key < 512; key++) choice.next(key);
-    const DrawingChoice::Chosen chosen = choice.next(512);
-    expect("one more is drawn in memory", chosen.way == DrawingChoice::Memory && !chosen.measure);
+    draw(choice, 9999, 20, 800, 200);
+    for (uint64_t key = 0; key < 5000; key++) {        // a window that grows for long, over one that stays
+        draw(choice, key, 1, 100, 100);
+        draw(choice, 9999, 1, 800, 200);
+    }
+    expect("the one in use is still known", draw(choice, 9999, 100, 800, 200) >= 97);
+    expect("a new one is tried both ways", draw(choice, 10000, 6, 800, 200) == 3);
 }
 
 }  // namespace
@@ -65,7 +79,8 @@ int main() {
     theFasterWayIsKept();
     aSmallGainIsNone();
     aChangeIsNoticed();
+    aPanelThatOpenedIsTriedAgain();
     unmeasuredPassesStayInMemory();
-    kindsAreLimited();
+    oldKindsMakeRoom();
     return failures != 0;
 }
