@@ -22,7 +22,7 @@ Left out: Mesa 0024, which lets a job of another hardware ring in between two di
 |---|---|---|
 | Chip | Adreno 830, `0x44050001` | Adreno 730, `0x07030002`; Mesa has its hardware's differences |
 | How a frame gets to the panel | The display controller reads the compositor's surface, compressed | The panel shows one place in memory, on its side. A thread in WindowServer (`backend/screen.cc`) takes each frame from the display driver, waits for the job that draws it, and turns it with a compute shader (`turn()` in `backend/builtin_shaders.cc`) |
-| Compressed surfaces | The compositor's | None (`SurfacePixels.h`): the CPU copies a frame when the GPU cannot, and reads plain rows |
+| Compressed surfaces | The compositor's and the layers of programs | The layers of programs. The compositor's frames are plain rows (`SurfacePixels.h`): the CPU copies a frame when the GPU cannot, and reads those |
 | Indirect command buffers of draws | Packets that the third level of command buffers runs | The Adreno 730 has two levels. Its CP firmware (`a730_sqe.fw`, read with Mesa's disassembler) takes a call from the second for the level of draw states, which these draws need. The packets are an entry of the pass's own stream (Mesa 0027), and the registers in `shader_abi.h` are those of this GPU |
 | The time when a command buffer ends | After `CP_BARRIER` | After the wait alone, as Turnip does it before the 8xx: the CP of the 730 does not know that packet and stands still at it. The backend's test refuses the packets that this CP refuses |
 | Build | Linux, their own toolchain | A Mac with Xcode, `scripts/build-turnip-metal.py` |

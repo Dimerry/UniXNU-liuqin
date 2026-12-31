@@ -14,11 +14,13 @@ __attribute__((visibility("default")))
 
 namespace {
 
-// Core Animation asks its settings and not the device whether to compress the surfaces it makes. The CPU reads plain rows, and so does
-// whoever turns the compositor's frames for the panel (SurfacePixels.h).
-void keepSurfacesPlain() {
+// Core Animation asks its settings and not the device whether to compress the surfaces it makes. Whoever turns the compositor's frames for the
+// panel reads plain rows (SurfacePixels.h), so WindowServer makes none that are compressed. The layers of programs are only read by the GPU.
+// Until 0.5.14 every program was told not to, and the setting stayed in its preferences: it is taken out again.
+void chooseCompression() {
+    const bool shows = !strcmp(getprogname(), "WindowServer");
     CFPreferencesSetAppValue(CFSTR("CAEnableFramebufferCompression"), kCFBooleanFalse, kCFPreferencesCurrentApplication);
-    CFPreferencesSetAppValue(CFSTR("CAEnableIOSurfaceCompression"), kCFBooleanFalse, kCFPreferencesCurrentApplication);
+    CFPreferencesSetAppValue(CFSTR("CAEnableIOSurfaceCompression"), shows ? kCFBooleanFalse : nullptr, kCFPreferencesCurrentApplication);
 }
 
 // While Core Animation compiles the shader a layer needs, it draws with a general one that serves all layers. Apple's libraries have that one
@@ -43,7 +45,7 @@ void drawWithSpecialShaders() {
     static NSMutableArray *shells = [NSMutableArray array];
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        keepSurfacesPlain();
+        chooseCompression();
         drawWithSpecialShaders();
         device = [[AdrenoDevice alloc] initWithAccelerator:port];
         if (!device) os_log_error(OS_LOG_DEFAULT, "Adreno Metal: no device in %{public}s", getprogname());
