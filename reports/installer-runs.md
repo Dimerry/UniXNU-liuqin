@@ -512,6 +512,7 @@
 
 ## 0.5.15（2027-01-01）：程序的图层用高通的压缩格式（还没上平板）
 
+- 测试镜像 sha256 `9d8db44c929bda7659403a7b0a172cecafe7e9bae40072a517a3ca17178c2e02`，104714240 字节，只有 12 GB 的部分；代码 c5620eb。
 - 以前所有画面都不压缩，因为把画面转 90 度送到屏幕的代码只认没压缩的。现在只有 WindowServer 自己的画面保持不压缩，各个程序的图层只由显卡读写，允许 Core Animation 按压缩格式（UBWC）分配（`userland/metal/SurfacePixels.h`、`Plugin.mm`）。
 - 依据：上游驱动 yzddmr6/TurnipMetal 的 issue 23 说 Adreno 830 上没压缩的图层采样慢约 3 倍；Adreno 730 上能快多少没有量过。
 - 是否真的用上：内核日志里程序名后面会有一行 `reads or draws compressed surfaces`。
