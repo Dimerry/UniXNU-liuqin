@@ -49,3 +49,4 @@ liuqin-macos-outside-probe.patch
 liuqin-macos-necp-signing-identifier.patch
 liuqin-macos-boot-screen.patch
 liuqin-cpu-topology.patch
+liuqin-background-spill.patch
