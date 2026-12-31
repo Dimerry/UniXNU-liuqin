@@ -213,6 +213,7 @@ Pipeline *_Nullable findVariant(PipelineVariants<Pipeline *> &variants, uint64_t
     if (!(self = [super initWithDevice:device pipelineStateDescriptor:descriptor])) return nil;
     _device = device;
     _descriptor = [descriptor copy];
+    strlcpy(_fragmentName, descriptor.fragmentFunction.name.UTF8String ?: "none", sizeof _fragmentName);
     NSString *problem = linkProblem(descriptor.vertexLinkedFunctions) ?: linkProblem(descriptor.fragmentLinkedFunctions);
     if (!problem) problem = stageProblem(vertex->_output, vertexKey(descriptor, fragment));
     if (!problem && fragment) {

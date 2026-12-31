@@ -39,6 +39,8 @@ struct PassPart {
     std::vector<Query> queries;
     bool draws;
     VkRect2D drawn;                                    // the scissors of every draw together
+    uint32_t drawCount;
+    const char *_Nullable name;                        // of the last draw's fragment function, while its pipeline is kept
     uint8_t usedColors;                                // the colour attachments that a draw may have written or read
     bool commandsMatter() const { return draws || !queries.empty(); }
 };
@@ -73,6 +75,7 @@ private:
     NSString *_Nullable problemWithResolves() const;
     void leaveOutUnused(uint8_t usedColors);
     VkRect2D inWholeBlocks(VkRect2D area, const adreno::Device *gpu) const;
+    std::string describe(const VkRect2D &area, std::span<PassPart *const> parts) const;     // for PassLog.h
     bool onlyLoads();                                  // drawing nothing in this pass changes nothing
 
     Attachment _color[8] = {}, _depth = {}, _stencil = {};

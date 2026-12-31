@@ -70,6 +70,7 @@ static State *make(io_service_t accelerator) {
         .maxBufferBytes = std::min(info.max_bo_bytes, uint64_t(1) << 32),   // shaders add 32-bit offsets
         .linearTextureAlignment = 64,                  // fdl6_layout_image, explicit_layout
         .cachedMemory = bool(info.flags & GpuInfoCached),
+        .logsPasses = bool(info.flags & GpuInfoLogsPasses),
     };
     return d;
 }
@@ -83,6 +84,13 @@ void note(const char *text) {
     GpuNote line = {};
     strlcpy(line.text, text, sizeof(line.text));
     kernel::call(GpuMethodNote, line);
+}
+
+void setDrawing(Drawing drawing) {
+    const uint64_t both = TU_DEBUG_SYSMEM | TU_DEBUG_GMEM;
+    const uint64_t wanted = drawing == Drawing::Memory ? TU_DEBUG_SYSMEM : drawing == Drawing::Tiles ? TU_DEBUG_GMEM : 0;
+    const uint64_t now = tu_env.debug.load();
+    if ((now & both) != wanted) tu_env.debug.store((now & ~both) | wanted);
 }
 
 uint64_t hostTime(const Device *, uint64_t timestamp) {

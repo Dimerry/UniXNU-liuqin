@@ -208,6 +208,25 @@ VkRect2D RenderPass::inWholeBlocks(VkRect2D area, const adreno::Device *gpu) con
              std::min(_height, (bottom + block.height - 1) / block.height * block.height) - y}};
 }
 
+std::string RenderPass::describe(const VkRect2D &area, std::span<PassPart *const> parts) const {
+    uint32_t draws = 0;
+    const char *name = nullptr;
+    for (const PassPart *part : parts) {
+        draws += part->drawCount;
+        name = part->name ?: name;
+    }
+    char text[256];
+    int length = snprintf(text, sizeof text, "%ux%u of %ux%u, %u samples, %u draws, %s", area.extent.width, area.extent.height, _width, _height,
+                          _samples, draws, name ?: "none");
+    for (uint32_t i = 0; i < _colors && length < int(sizeof text); i++) {
+        const Attachment &one = _color[i];
+        if (!one.texture) continue;
+        length += snprintf(text + length, sizeof text - length, "; format %lu%s load %lu store %lu", one.texture->_shape.pixelFormat,
+                           one.texture.isMemoryless ? " memoryless" : one.texture->_memory->_surface ? " surface" : "", one.load, one.store);
+    }
+    return text;
+}
+
 void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) {
     if (recording.failure()) return;
     if (NSString *problem = problemWithResolves()) return recording.fail([@"render pass: " stringByAppendingString:problem]);
@@ -270,10 +289,17 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
             .pDepthAttachment = _depth.texture ? &depth : nullptr,
             .pStencilAttachment = _stencil.texture ? &stencil : nullptr,
         };
+        Slice ticks = {};
+        if (recording.logsPasses() && (ticks = recording.upkeep.allocate(2 * sizeof(uint64_t))).contents)
+            adreno::writeTimestamp(commands, ticks.address, true);
         vkCmdBeginRendering(commands, &rendering);
         for (PassPart *part : parts)
             if (part->commandsMatter()) vkCmdExecuteCommands(commands, 1, &part->commands);
         vkCmdEndRendering(commands);
+        if (ticks.contents) {
+            adreno::writeTimestamp(commands, ticks.address + sizeof(uint64_t), true);
+            recording.timed(describe(rendering.renderArea, parts), ticks);
+        }
         targets.writeBack(recording);
         for (PassPart *part : parts) part->copies.writeBack(recording);
     }

@@ -260,6 +260,8 @@ bool Draws::prepare(const Topology &topology) {
     }
     _part.drawn = join(_part.drawn, _scissor);
     _part.draws = true;
+    _part.drawCount++;
+    _part.name = _pipeline->_fragmentName;
     return true;
 }
 
