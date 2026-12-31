@@ -1,0 +1,61 @@
+SM8475's CPU numbers in the scheduler. sheng-edge-prime-cpu and sheng-cpu-sched-ccidx name the
+SM8550's cores: cpu3-4 are its A715 and cpu5-6 its A710. On the SM8475 cpu0-3 are A510, cpu4-6 are
+three equal A710 in one clock domain and cpu7 is the X2, so "cpu3 or cpu4" meant cpu4 alone: real-time
+threads and WindowServer went to that one core while cpu5 and cpu6 idled beside it, and Low Power
+Mode's choice left cpu4 out. The A710 are now treated alike; only the X2 is told apart.
+
+diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
+index 167c93b..9caaa8e 100644
+--- a/osfmk/kern/sched_prim.c
++++ b/osfmk/kern/sched_prim.c
+@@ -473,20 +473,9 @@ sched_pick_idle_cpu(processor_set_t pset, uint64_t map, int last_chosen, bool us
+ 				return sheng_edge_prime_cpu;
+ 			}
+ 		} else if ((map & ~prime_bit) != 0) {
+-			/* Keep idle Prime X3 clear for active GPU render (or FG/critical when idle) when Gold is idle;
+-			 * steer WindowServer (role == 2) onto A715 (cpu3-4) ahead of A710 (cpu5). */
++			/* liuqin: keep the X2 clear while one of the A710 cores is idle. The three of them (cpu4-6)
++			 * are the same core in one clock domain, so none of them is a better place than another. */
+ 			map &= ~prime_bit;
+-			if (role == 2u) {
+-				const uint64_t a715_map = map & ((1ULL << 3) | (1ULL << 4));
+-				if (a715_map != 0) {
+-					map = a715_map;
+-				}
+-			} else if (low_power) {
+-				const uint64_t a710_map = map & ((1ULL << 5) | (1ULL << 6));
+-				if (a710_map != 0) {
+-					map = a710_map;
+-				}
+-			}
+ 		}
+ 	}
+ #else
+@@ -5711,11 +5700,8 @@ choose_processor(
+ 			if (cpri < lowest_priority
+ #if __AMP__
+ 			    || (pset_has_prime && cpri == lowest_priority && lp_processor != PROCESSOR_NULL &&
+-			        ((thread_prime_role == 0u &&
+-			          lp_processor->cpu_id == sheng_edge_prime_cpu && cpuid != sheng_edge_prime_cpu) ||
+-			         (prime_reserved && thread_prime_role == 2u &&
+-			          (cpuid == 3 || cpuid == 4) &&
+-			          lp_processor->cpu_id != 3 && lp_processor->cpu_id != 4)))
++			        thread_prime_role == 0u &&
++			        lp_processor->cpu_id == sheng_edge_prime_cpu && cpuid != sheng_edge_prime_cpu)
+ #endif
+ 			    ) {
+ 				lowest_priority = cpri;
+diff --git a/osfmk/kern/sched_rt.c b/osfmk/kern/sched_rt.c
+index 7449695..1372d73 100644
+--- a/osfmk/kern/sched_rt.c
++++ b/osfmk/kern/sched_rt.c
+@@ -1085,9 +1085,6 @@ sheng_rt_pick_p_cpu(cpumap_t map)
+ 	if (bit_test(map, 7)) {
+ 		return 7;
+ 	}
+-	if ((map & 0x18ULL) != 0) {
+-		return lsb_first(map & 0x18ULL);
+-	}
+ 	return lsb_first(map);
+ }
+ #endif /* __AMP__ */

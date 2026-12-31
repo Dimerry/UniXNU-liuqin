@@ -1362,6 +1362,7 @@ sources = [
     hid_abi_path,
     hid_probe,
     KITS / 'CpuFreqProbe.cpp',
+    KITS / 'CpuLevelPolicy.h',
     KITS / 'MemorySpeed.cpp',
     KITS / 'MemoryVote.h',
     KITS / 'BacklightProbe.cpp',

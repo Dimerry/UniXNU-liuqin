@@ -723,7 +723,7 @@ static const char d_gauge_numbers[] BDE_DC = "Where this firmware keeps the fuel
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_gauge_numbers, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_gauge_numbers, "A",
             d_gauge_numbers);
 
-// The cached CPU sampler is independent of diagnostic export; reading never polls hardware or starts the governor.
+// CpuFreqProbe.cpp: the governor's state, its levels and their voltages.
 #include "CpuFreqSnapshot.h"
 extern size_t sheng_cpufreq_snapshot_text(char *, size_t) __attribute__((weak_import));
 static int unixnu_cpufreq SYSCTL_HANDLER_ARGS {
@@ -734,9 +734,21 @@ static int unixnu_cpufreq SYSCTL_HANDLER_ARGS {
   return SYSCTL_OUT(req, text, length);
 }
 static const char d_cpufreq[] __attribute__((unused, section("__DATA_CONST,__const"))) =
-    "Cached EPSS domain state and CPU governor sample (kHz, per mille, nanoseconds)";
+    "CPU clusters and L3: votes, load, levels in MHz with their millivolts";
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_cpufreq, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_cpufreq, "A",
             d_cpufreq);
+
+// kern.unixnu_gpufreq (PongAdrenoPlatform.cpp): the GPU's level and how long it stood at each since the start.
+extern size_t liuqin_gpu_levels_text(char *, size_t) __attribute__((weak_import));
+static int unixnu_gpufreq SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!liuqin_gpu_levels_text) return ENOTSUP;
+  char text[768];
+  const size_t length = liuqin_gpu_levels_text(text, sizeof text);
+  return SYSCTL_OUT(req, text, length);
+}
+static const char d_gpufreq[] BDE_DC = "GPU: level, load and the seconds at each level";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_gpufreq, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_gpufreq, "A", d_gpufreq);
 
 // Raw LUT rows are returned from the lock-protected cache; this read path never touches EPSS.
 extern size_t sheng_cpufreq_lut_snapshot_copy(void *, size_t) __attribute__((weak_import));
@@ -1137,6 +1149,21 @@ static int unixnu_fast_charge SYSCTL_HANDLER_ARGS {
 static const char d_fast_charge[] BDE_DC = "Fast charging, until the next restart (0=off, 1=on as at the start, 2=Xiaomi's chargers only, 3=PPS without Xiaomi's handshake; 11 to 13 the same with the battery counted 10 degrees warmer)";
 SYSCTL_PROC(_kern, OID_AUTO, fastcharge, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_fast_charge, "I",
             d_fast_charge);
+
+// CpuFreqProbe.cpp: kern.sched_profile, typed on the tablet.
+extern int liuqin_sched_profile(int set, int value) __attribute__((weak_import));
+static int unixnu_sched_profile SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&liuqin_sched_profile) return ENOTSUP;
+  int value = liuqin_sched_profile(0, 0);
+  const int error = sysctl_handle_int(oidp, &value, 0, req);
+  if (error || !req->newptr) return error;
+  const int auth = unixnu_require_root(req);
+  if (auth) return auth;
+  return liuqin_sched_profile(1, value) < 0 ? EINVAL : 0;
+}
+static const char d_sched_profile[] BDE_DC = "Rules for the CPU and GPU clocks, until the next restart (0=as up to 0.4.10, 1=for the SM8475, 2=as 1 with core 7 kept for GPU work)";
+SYSCTL_PROC(_kern, OID_AUTO, sched_profile, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_sched_profile, "I", d_sched_profile);
 
 static int unixnu_kb_backlight SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
