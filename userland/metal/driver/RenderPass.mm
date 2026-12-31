@@ -320,6 +320,8 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
             timed.measured = chosen.measure;
             drawing = chosen.way == DrawingChoice::Tiles ? adreno::Drawing::Tiles : adreno::Drawing::Memory;
         }
+        for (PassPart *part : parts) std::ranges::move(part->timedDraws, std::back_inserter(timed.draws));
+        if (!timed.draws.empty()) drawing = adreno::Drawing::Memory, timed.measured = false;       // each tile would write the times again
         adreno::setDrawing(*drawing);
         Slice ticks = {};
         if ((recording.logsPasses() || timed.measured) && (ticks = recording.upkeep.allocate(2 * sizeof(uint64_t))).contents)
@@ -331,7 +333,7 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
         if (ticks.contents) {
             adreno::writeTimestamp(commands, ticks.address + sizeof(uint64_t), true);
             timed.ticks = static_cast<const uint64_t *>(ticks.contents);
-            if (recording.logsPasses()) timed.what = (*drawing == adreno::Drawing::Tiles ? "tiles, " : "") + describe(rendering.renderArea, parts);
+            if (recording.logsPasses()) timed.what = (*drawing == adreno::Drawing::Tiles ? PassLog::inTiles : "") + describe(rendering.renderArea, parts);
             recording.timed(std::move(timed));
         }
         targets.writeBack(recording);

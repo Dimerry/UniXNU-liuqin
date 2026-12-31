@@ -41,7 +41,7 @@ python3 scripts/build-turnip-metal.py WORK
 
 Each kind of pass of the compositor is drawn the way that took less of the GPU's time, straight into memory or in tile memory: `driver/DrawingChoice.h` tries both a few times and now and then again. Mesa patch 0030 lets the driver ask for one of them.
 
-With `gpu-passes=1` in the boot arguments the driver also measures the compositor (`driver/PassLog.mm`): every half minute WindowServer logs what its passes and compute jobs took, as `Adreno passes: …`. With `gpu-passes=2`, after the first 30 seconds it draws ten seconds as Turnip wants, ten straight into memory and ten in tile memory, in turn, so the desktop is uneven. It ends after forty minutes. Each line also names the large textures its pass reads, their size, pixel format and layout (`rows`, `tiled`, `compressed`, `copied`). Read it with `log show --info --predicate 'eventMessage CONTAINS "Adreno passes"'`.
+With `gpu-passes=1` in the boot arguments the driver also measures the compositor (`driver/PassLog.mm`): every half minute WindowServer logs what its passes and compute jobs took, as `Adreno passes: …`, and for the slowest of them what each shader took: the draws of one encoder in 23 are timed one by one. With `gpu-passes=2`, after the first 30 seconds it draws ten seconds as Turnip wants, ten straight into memory and ten in tile memory, in turn, so the desktop is uneven. It ends after forty minutes. Each line also names the large textures its pass reads, their size, pixel format and layout (`rows`, `tiled`, `compressed`, `copied`). Read it with `log show --info --predicate 'eventMessage CONTAINS "Adreno passes"'`.
 
 ## Tests
 
