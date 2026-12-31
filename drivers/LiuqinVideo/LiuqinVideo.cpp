@@ -40,6 +40,11 @@ extern volatile int32_t vt_host_encoder __attribute__((weak_import));           
 extern void (*volatile vt_host_step)(const char *) __attribute__((weak_import));
 void boot_log_step(const char *stage) __attribute__((weak_import));               // on the medium before it returns
 int liuqin_video_encoder(int set, int value);
+size_t liuqin_video_diag(char *out, size_t capacity);
+extern char vt_host_trace[][112] __attribute__((weak_import));
+extern volatile uint32_t vt_host_trace_count __attribute__((weak_import));
+extern const uint32_t vt_host_trace_lines __attribute__((weak_import));
+extern volatile uint32_t iris_media_stats[14] __attribute__((weak_import));
 /* [0] stage (negative: the step that failed), [1] its error, [2] bank | asid << 8 | output bits << 24, [3] interrupts, [4] thread
  * passes, [5] core state, [6] last system error, [7] recoveries, [8] suspends, [9] resumes, [10] firmware load result, [11] videocc
  * failed step | value << 8, [12] SCM x0 of the last failed call, [13] its x1, [14] RPMh resources found (bit 0 mmcx, 1 mxc, 2 MM1),
@@ -66,9 +71,11 @@ constexpr uint32_t kLevelNominal = 256;           // RPMH_REGULATOR_LEVEL_NOM
 constexpr uint16_t kSids[2] = {0x2180, 0x2187}, kSidMask = 0x400;
 /* kern.hwencoder: how the encoder runs. On 0.5.2 the whole tablet stopped where the first picture was encoded, so nothing is encoded
  * unless asked for, and the bits after the first take one part of it away each. */
-enum EncoderBits : int {EncOn = 1, EncKeepBack = 2, EncSlow = 4, EncPowerHeld = 8, EncAll = 15};
+enum EncoderBits : int {EncOn = 1, EncKeepBack = 2, EncSlow = 4, EncPowerHeld = 8,
+    EncTalk = 16 /* the firmware's messages in kern.hwvideo_diag */, EncOneStage = 32, EncOnePipe = 64, EncAll = 127};
 constexpr uint32_t kMvs0SlowHz = 720000000u;
 volatile int encoderBits;
+uint32_t bootDebug;   /* log-video=1 */
 constexpr unsigned kPollBudget = 20000;
 const char kFirmware[] = "/private/var/ngpu/firmware/qcom/sm8475/liuqin/vpu20_4v.mbn";
 
@@ -417,6 +424,10 @@ void scheduleWork(uint64_t *slot, unsigned ms)
 void scheduleRecovery(void *, unsigned ms) {scheduleWork(&v.recoveryAt, ms);}
 void scheduleSuspend(void *, unsigned ms) {scheduleWork(&v.suspendAt, ms);}
 uint64_t nowOp(void *) {return nowMs();}
+/* The newest messages of the firmware and the driver, for kern.hwvideo_diag; all under v.lock. */
+constexpr unsigned TalkLines = 96;
+char talk[TalkLines][120];
+uint32_t talkLines;
 void logText(void *, const char *text)
 {
     if (!strncmp(text, "video-firmware", 14) || !strncmp(text, "vfw", 3)) strlcpy(native_video_text, text, sizeof native_video_text);
@@ -429,13 +440,89 @@ void logText(void *, const char *text)
             strlcpy(native_video_fw_error[e < 2 ? e : 2 + (e & 3)], text, sizeof native_video_fw_error[0]);
             native_video_fw_errors = e + 1;
         }
-        IOLog("[video] %s\n", text);
-        if (encoderBits && &boot_log_step) boot_log_step(text);
+        const bool own = !strncmp(text, "iris:", 5);   /* the driver's line, not one of the firmware's many */
+        if (own || !(encoderBits & EncTalk)) IOLog("[video] %s\n", text);
+        if (own && encoderBits && &boot_log_step) boot_log_step(text);
+        strlcpy(talk[talkLines % TalkLines], text, sizeof talk[0]);
+        talkLines = talkLines + 1;
     }
+}
+
+/* What a stuck video processor looks like, written while it is: the registers it can be asked for without waiting on its own clocks, the
+ * faults of its translation, then who said what last. */
+struct Text {
+    char *out; size_t capacity, at;
+    void add(const char *format, ...) __attribute__((format(printf, 2, 3)))
+    {
+        if (at + 1 >= capacity) return;
+        va_list arguments;
+        va_start(arguments, format);
+        const int n = vsnprintf(out + at, capacity - at, format, arguments);
+        va_end(arguments);
+        if (n > 0) at = at + (size_t)n < capacity ? at + (size_t)n : capacity - 1;
+    }
+};
+size_t contextBank() {return ((size_t)v.domain.pages + v.domain.bank) << 12;}
+void describe(Text &t)
+{
+    const struct qcom_iris_core &c = v.core;
+    t.add("core state %d powered %d suspended %d usage %u skips %u error %x recoveries %u interrupts %d\n", (int)c.state, c.powered,
+          c.suspended, c.usage, c.skips, c.last_error, c.recoveries, native_video_stats[3]);
+    if (c.powered) {
+        const uint32_t power = rd(v.vpu, 0xb0080);
+        t.add("status %x init %x interrupt %x power %x cpu %x clock %x\n", rd(v.vpu, 0xa004c), rd(v.vpu, 0xa0048), rd(v.vpu, 0xb000c), power,
+              rd(v.vpu, 0xc0010), rd(v.vpu, 0xb0088));
+        /* the pipes' own registers answer only with the pipes on, which the firmware switches unless their power is held */
+        if (power & 2 && encoderBits & EncPowerHeld) {
+            t.add("pipes %x %x %x %x\n", rd(v.vpu, 0x70), rd(v.vpu, 0x74), rd(v.vpu, 0x78), rd(v.vpu, 0x7c));
+            t.add("bus error valid %x log %x %x %x %x %x %x %x %x\n", rd(v.vpu, 0x11210), rd(v.vpu, 0x11220), rd(v.vpu, 0x11224), rd(v.vpu, 0x11228),
+                  rd(v.vpu, 0x1122c), rd(v.vpu, 0x11230), rd(v.vpu, 0x11234), rd(v.vpu, 0x11238), rd(v.vpu, 0x1123c));
+        }
+    }
+    const size_t cb = contextBank();
+    t.add("translation bank %u control %x fault %x address %x%08x syndrome %x %x\n", v.domain.bank, rd(v.smmu, cb), rd(v.smmu, cb + 0x58),
+          rd(v.smmu, cb + 0x64), rd(v.smmu, cb + 0x60), rd(v.smmu, cb + 0x68), rd(v.smmu, cb + 0x6c));
+    if (v.core.sfr) {
+        char reason[120];
+        const volatile char *from = reinterpret_cast<const volatile char *>(v.core.sfr + 1);
+        unsigned n = 0;
+        for (; n < sizeof reason - 1 && from[n]; ++n) reason[n] = from[n] >= ' ' && from[n] <= '~' ? from[n] : ' ';
+        reason[n] = 0;
+        if (n) t.add("reason: %s\n", reason);
+    }
+    for (size_t i = 0, runs = 0; v.mmu.ranges && i < v.mmu.count && runs < 48; ++runs) {   /* neighbours as one */
+        const uint64_t first = v.mmu.ranges[i].iova;
+        uint64_t end = first;
+        for (; i < v.mmu.count && v.mmu.ranges[i].iova == end; ++i) end += v.mmu.ranges[i].bytes;
+        t.add("mapped %llx to %llx\n", (unsigned long long)first, (unsigned long long)end);
+    }
+    const unsigned moves = sizeof c.moves / sizeof c.moves[0], trail = sizeof c.trail / sizeof c.trail[0];
+    for (unsigned i = c.trail_at > trail ? c.trail_at - trail : 0; i < c.trail_at; ++i)
+        t.add("%s %x %08x %x\n", c.trail[i % trail].received ? "from" : "to  ", c.trail[i % trail].session_id, c.trail[i % trail].type, c.trail[i % trail].flags);
+    for (unsigned i = c.moves_at > moves ? c.moves_at - moves : 0; i < c.moves_at; ++i) {
+        const auto &m = c.moves[i % moves];
+        t.add("%s buffer type %u index %u at %x size %x data %x flags %x\n", m.received ? "back" : "give", m.type, m.index, m.address, m.size, m.data_size, m.flags);
+    }
+    for (uint32_t i = talkLines > TalkLines ? talkLines - TalkLines : 0; i < talkLines; ++i) {
+        const char *line = talk[i % TalkLines];
+        const size_t n = strnlen(line, sizeof talk[0]);
+        t.add("says %s%s", line, n && line[n - 1] == '\n' ? "" : "\n");
+    }
+}
+/* The state just before a stuck processor was reset, kept for kern.hwvideo_diag. */
+constexpr size_t kStuckText = 14000;
+char *stuckText;
+void stuck(void *)
+{
+    if (!stuckText) stuckText = static_cast<char *>(IOMallocData(kStuckText));
+    if (!stuckText) return;
+    Text t = {stuckText, kStuckText, 0};
+    stuckText[0] = 0;
+    describe(t);
 }
 const struct qcom_iris_core_ops kOps = {nullptr, powerOnController, powerOnHardware, setHwmode, powerOffHardware, powerOffController,
     loadFirmware, unloadFirmware, setRemoteState, enableIrq, disableIrq, waitInit, signalInit, scheduleRecovery, scheduleSuspend, nowOp,
-    logText};
+    logText, stuck};
 
 void note()
 {
@@ -671,7 +758,7 @@ bool start()
                          v.uc.iova + (uint32_t)QCOM_IRIS_QUEUE_BYTES, 4);
     {   /* log-video=1: the firmware writes its error, fatal and high messages to the debug queue ([video fw] rows). */
         uint32_t logging = 0;
-        if (PE_parse_boot_argn("log-video", &logging, sizeof logging) && logging) v.core.debug_level = 1 | 2 | 8;
+        if (PE_parse_boot_argn("log-video", &logging, sizeof logging) && logging) v.core.debug_level = bootDebug = 1 | 2 | 8;
     }
     native_video_stats[0] = StQueues;
 
@@ -700,9 +787,47 @@ extern "C" int liuqin_video_encoder(int set, int value)
     if (!&vt_host_encoder || !__atomic_load_n(&v.ready, __ATOMIC_ACQUIRE)) return set ? -1 : 0;
     if (!set) return encoderBits;
     if (value < 0 || value > EncAll || (value && !(value & EncOn))) return -1;
+    IOLockLock(v.lock);
     encoderBits = value;
     vt_host_encoder = value & (EncOn | EncKeepBack);
+    v.core.encoder_stage = value & EncOneStage ? 1 : 0;
+    v.core.encoder_pipes = value & EncOnePipe ? 1 : 0;
+    qcom_iris_core_debug(&v.core, value & EncTalk ? 1 | 2 | 4 | 8 | 16 : bootDebug);   /* errors, fatal, speed, high, medium */
+    if (value) wr(v.smmu, contextBank() + 0x58, UINT32_MAX);   /* the faults before this do not count */
+    IOLockUnlock(v.lock);
     return value;
+}
+
+/* kern.hwvideo_diag. Reading it takes what the firmware wrote meanwhile and changes nothing else. */
+extern "C" size_t liuqin_video_diag(char *out, size_t capacity)
+{
+    Text t = {out, capacity, 0};
+    if (!capacity) return 0;
+    out[0] = 0;
+    t.add("stage %d error %d encoder %d firmware %s\n", native_video_stats[0], native_video_stats[1], encoderBits, native_video_text);
+    t.add("refused memory %d: %d pages step %d result %d; load %d clock %x\n", native_video_alloc[0], native_video_alloc[1], native_video_alloc[2],
+          native_video_alloc[3], native_video_stats[10], native_video_stats[11]);
+    if (iris_media_stats) {
+        t.add("sessions");
+        for (unsigned i = 0; i < 14; ++i) t.add(" %x", iris_media_stats[i]);
+        t.add("\n");
+    }
+    if (&vt_host_trace_count && &vt_host_trace_lines) {
+        const uint32_t n = vt_host_trace_count, lines = vt_host_trace_lines;
+        for (uint32_t i = n > lines ? n - lines : 0; i < n; ++i) {
+            const char *line = vt_host_trace[i % lines];
+            const size_t length = strnlen(line, sizeof vt_host_trace[0]);
+            t.add("host %.110s%s", line, length && line[length - 1] == '\n' ? "" : "\n");
+        }
+    }
+    if (!__atomic_load_n(&v.ready, __ATOMIC_ACQUIRE)) return t.at + 1;
+    IOLockLock(v.lock);
+    qcom_iris_core_flush(&v.core);
+    if (stuckText && stuckText[0]) t.add("==== before the last reset of a stuck processor\n%s", stuckText);
+    t.add("==== now\n");
+    describe(t);
+    IOLockUnlock(v.lock);
+    return t.at + 1;
 }
 
 extern "C" void qcom_iris_video_publish(void) __attribute__((weak_import));
