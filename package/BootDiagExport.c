@@ -909,8 +909,24 @@ static int unixnu_hwencoder SYSCTL_HANDLER_ARGS {
   if (auth) return auth;
   return liuqin_video_encoder(1, value) < 0 ? EINVAL : 0;
 }
-static const char d_hwencoder[] BDE_DC = "Video encoder of the chip, until the next restart (0=off, 1=on; for tests 3=pictures copied only, +4=slow clock, +8=power held)";
+static const char d_hwencoder[] BDE_DC = "Video encoder of the chip, until the next restart (0=off, 1=on; for tests 3=pictures copied only, +4=slow clock, +8=power held, +16=firmware messages, +32=one stage, +64=one pipe)";
 SYSCTL_PROC(_kern, OID_AUTO, hwencoder, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_hwencoder, "I", d_hwencoder);
+
+// LiuqinVideo.cpp: kern.hwvideo_diag, the video processor's state as text; it changes nothing and names no file.
+extern size_t liuqin_video_diag(char *out, size_t capacity) __attribute__((weak_import));
+static int unixnu_hwvideo_diag SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!&liuqin_video_diag) return ENOTSUP;
+  const size_t capacity = 32768u;
+  char *text = IOMallocData(capacity);
+  if (!text) return ENOMEM;
+  const size_t length = liuqin_video_diag(text, capacity);
+  const int error = SYSCTL_OUT(req, text, length);
+  IOFreeData(text, capacity);
+  return error;
+}
+static const char d_hwvideo_diag[] BDE_DC = "State of the video processor: its firmware's messages, faults, the last commands and buffers";
+SYSCTL_PROC(_kern, OID_AUTO, hwvideo_diag, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_hwvideo_diag, "A", d_hwvideo_diag);
 
 static int unixnu_kb_backlight SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)

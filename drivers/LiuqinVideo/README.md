@@ -26,12 +26,14 @@ offer it. A site that sends AV1 to a program that can take HEVC or VP9 as well d
 | Argument | What it does |
 | --- | --- |
 | `hw-video=0` | leaves the VPU off; macOS uses its software codecs, as before |
-| `hw-encoder=1` | the encoder is offered from the start on; `sudo sysctl kern.hwencoder=1` does the same until the next restart. 3 copies the pictures without encoding them, +4 is a slow clock, +8 holds the power of the encoding core |
+| `hw-encoder=1` | the encoder is offered from the start on; `sudo sysctl kern.hwencoder=1` does the same until the next restart. 3 copies the pictures without encoding them, +4 is a slow clock, +8 holds the power of the encoding core, +16 asks the firmware for its messages, +32 is one stage, +64 one pipe |
 | `vt-paravirt=0` | the VPU is up but VideoToolbox is not told of it |
 | `vt-hevc=0`, `vt-vp9=0` | leaves out one of the decoders |
 | `log-video=1` | the firmware's messages in the log |
 
 The log's `[video]`, `[video vt]` and `[video media]` rows say how far the start came and what is decoded or encoded.
+`sysctl -n kern.hwvideo_diag` says it at any time without root: the firmware's messages, translation faults, the last commands and
+buffers, and the state before the last reset. A firmware that stays busy for six seconds with no session is reset.
 
 The firmware is loaded, and the VPU has its clocks, only from the first video on. Between videos its clocks and its own power
 domains go off. The rails it votes for stay up, because the panel hangs on the same ones.
