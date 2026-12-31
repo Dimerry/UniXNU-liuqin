@@ -39,6 +39,8 @@ python3 scripts/build-turnip-metal.py WORK
 
 `LIUQIN_TURNIP_METAL=WORK/TurnipMetal.bundle` in the environment of `scripts/package.sh` puts the result into the image, in `/Library/GPUBundles` beside the `m2v` plug-in. The kernel names the one macOS loads.
 
+With `gpu-passes=1` in the boot arguments the driver also measures the compositor (`driver/PassLog.mm`): every half minute WindowServer logs what its passes and compute jobs took, as `Adreno passes: …`. After the first 30 seconds it draws ten seconds as Turnip wants, ten straight into memory and ten in tile memory, in turn, so the desktop is uneven for ten minutes. Then it ends. Read it with `log show --info --predicate 'eventMessage CONTAINS "Adreno passes"'`.
+
 ## Tests
 
 - `scripts/check-metal-driver.py`: waits between encoders, the end of command buffers, events, pipeline variants, the conformance program's own parts.
