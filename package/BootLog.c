@@ -420,7 +420,7 @@ extern volatile uint32_t vt_host_sessions __attribute__((weak_import)), vt_host_
     vt_host_frames_out __attribute__((weak_import)), vt_host_frames_dropped __attribute__((weak_import)),
     vt_host_errors __attribute__((weak_import)), vt_host_error_stage __attribute__((weak_import));
 extern volatile int32_t vt_host_error_value __attribute__((weak_import));
-extern char vt_host_trace[][112] __attribute__((weak_import));
+extern char vt_host_trace[64][112] __attribute__((weak_import));
 extern const uint32_t vt_host_trace_lines __attribute__((weak_import));
 extern volatile uint32_t vt_host_trace_count __attribute__((weak_import));
 extern volatile uint32_t iris_media_stats[14] __attribute__((weak_import));
@@ -1533,7 +1533,7 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
     }
     // [video vt log]: the host's last lines (VtHost.cpp, trace: 64, or 8 where its tables are on the heap), oldest first.
     if (&vt_host_trace_count && vt_host_trace_count) {
-      const uint32_t n = vt_host_trace_count, lines = &vt_host_trace_lines ? vt_host_trace_lines : 64;
+      const uint32_t n = vt_host_trace_count, lines = &vt_host_trace_lines && vt_host_trace_lines ? vt_host_trace_lines : 64;
       for (uint32_t i = n > lines ? n - lines : 0; i < n; ++i) {
         snprintf(row, sizeof row, "[video vt log] %u %.110s", i, vt_host_trace[i % lines]);
         for (char *c = row; *c; ++c) if (*c == '\n') *c = ' ';
