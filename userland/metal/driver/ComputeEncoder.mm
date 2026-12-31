@@ -13,6 +13,7 @@
     MTLDispatchType _type;
     Copies _copies;                                    // up to date
     std::unique_ptr<Dispatches> _dispatches;
+    Slice _ticks;                                      // for PassLog.h
 }
 
 - (instancetype)initWithCommandBuffer:(AdrenoCommandBuffer *)commandBuffer dispatchType:(MTLDispatchType)type {
@@ -21,11 +22,17 @@
     _type = type;
     _dispatches = std::make_unique<Dispatches>(*_recording, _copies, type == MTLDispatchTypeSerial);
     _recording->hazards.beginEncoder();
+    if (_recording->logsPasses() && (_ticks = _recording->upkeep.allocate(2 * sizeof(uint64_t))).contents)
+        adreno::writeTimestamp(_recording->commands(), _ticks.address, true);
     return self;
 }
 
 - (void)endEncoding {
     _copies.writeBack(*_recording);
+    if (_ticks.contents) {
+        adreno::writeTimestamp(_recording->commands(), _ticks.address + sizeof(uint64_t), true);
+        _recording->timed("compute", _ticks);
+    }
     [super endEncoding];
 }
 

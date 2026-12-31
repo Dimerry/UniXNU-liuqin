@@ -9,7 +9,14 @@ NSError *commandBufferError(MTLCommandBufferError code, NSString *text) {
     return [NSError errorWithDomain:MTLCommandBufferErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: text}];
 }
 
-Recording::Recording(AdrenoDevice *device) : device(device) { upkeep.begin(device); }
+Recording::Recording(AdrenoDevice *device) : device(device) {
+    upkeep.begin(device);
+    static bool logged = false;
+    _logsPasses = PassLog::on(device->_gpu);
+    if (_logsPasses) adreno::setDrawing(_drawing = PassLog::drawing());
+    else if (logged) adreno::setDrawing(adreno::Drawing::Own);          // it has ended
+    logged = _logsPasses;
+}
 
 VkCommandBuffer Recording::commands() {
     if (_segments.empty() || !_segments.back().signals.empty()) _segments.emplace_back();
@@ -96,6 +103,7 @@ Recording::Times Recording::finish(bool ran) {
     if (ran && !_failure && _times.contents) {
         Times ticks;
         memcpy(&ticks, _times.contents, sizeof ticks);
+        if (_logsPasses) PassLog::add(ticks.start, ticks.end, _passes, _drawing);
         times = {adreno::hostTime(device->_gpu, ticks.start), adreno::hostTime(device->_gpu, ticks.end)};
     }
     // A client may keep the command buffer long after; what it used is free from here on.
@@ -104,6 +112,7 @@ Recording::Times Recording::finish(bool ran) {
     hazards.clear();
     _segments.clear();
     _updatedFences.clear();
+    _passes.clear();
     _residencySets.clear();
     _times = {};
     return times;
