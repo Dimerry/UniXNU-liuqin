@@ -1,23 +1,33 @@
 The built-in panel's refresh rates in System Settings. The display had one mode, whose rate was the boot argument vsync, and the panel's own
-rate was not known. The board now says which rates the panel can be driven at (package/LiuqinPanelRate.cpp: 60 Hz, and the rate it measured on
-the hardware); each is a timing element of its own, and the refresh tick and the published refresh interval follow the one macOS chooses.
+rate was not known. The board now says which rates the panel can be driven at (package/LiuqinPanelRate.cpp: 60 Hz, the rate it measured on
+the hardware, and 144 Hz when it can change the panel to that); each is a timing element of its own, and the refresh tick and the published refresh interval follow the one macOS chooses.
 diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
 --- a/NativeLegacyDisplay.cpp
 +++ b/NativeLegacyDisplay.cpp
-@@ -406,7 +406,12 @@ extern "C" {volatile uint64_t native_legacy_swap_timeouts;}
+@@ -406,7 +406,14 @@
  extern "C" void native_legacy_vsync_notify(void *display,uint64_t timestamp,uint64_t continuousTime,uint64_t interval);
+ // The panel's refresh rate in Hz for the tick and the refresh properties below (0: none, the render server's own 1/60 s). By default
+ // boot-arg vsync; a platform may answer otherwise (its display device's mode).
 +// The rates the panel may be driven at, ascending, from the board (LiuqinPanelRate.cpp), and the one macOS has chosen among them (0: none yet).
 +extern "C" unsigned liuqin_panel_rates(unsigned *rates,unsigned most) __attribute__((weak_import));
 +static unsigned gRates[4],gRateCount;   // set once, before the display is published
 +static volatile unsigned gRateHz;
- // The panel's refresh rate in Hz for the tick and the refresh properties below (0: none, the render server's own 1/60 s). By default
- // boot-arg vsync; a platform may answer otherwise (its display device's mode).
++// The change of the panel's own rate; answers with the rate to make pictures at.
++extern "C" unsigned liuqin_panel_set(unsigned hz) __attribute__((weak_import));
  extern "C" __attribute__((weak)) unsigned native_legacy_refresh_hz(void) {
 +    if(gRateHz)return gRateHz;
      unsigned hz=0;PE_parse_boot_argn("vsync",&hz,sizeof(hz));return hz;
  }
  // The unchanged original setDisplayRefreshProperties: publishes IOMFBDisplayRefresh from slot 301 (getRefreshAttributes below).
-@@ -1672,6 +1677,14 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+@@ -485,6 +492,7 @@
+ extern "C" volatile uint64_t native_legacy_latchup_broken=0;
+ extern "C" IOReturn native_legacy_relbuf_notify(void *display,uint32_t swapID,uint64_t time1,uint64_t time2);
+ class NativeLegacyDisplay;
++static NativeLegacyDisplay *gRateDisplay;   // the panel's, once macOS has set its mode
+ static NativeLegacyDisplay *gDirectDisplay=nullptr;
+ static IOLock *gSnapshotLock=nullptr;
+ extern "C" void native_legacy_direct_snapshot(void);
+@@ -1672,6 +1680,14 @@
              static_cast<NativeLegacyDisplay *>(owner)->armVsync();return kIOReturnSuccess;
          },this);
      }
@@ -32,7 +42,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
      void stopVsync() {
          if(gopHwVblank && &sheng_dpu_vblank_arm)sheng_dpu_vblank_arm(false);
          if(latchTimer)latchTimer->cancelTimeout();
-@@ -2061,7 +2074,7 @@ public:
+@@ -2061,7 +2077,7 @@
          // Nothing in the family publishes IOMFBDisplayRefresh (its platform subclass does), and without it the render server keeps its own
          // 1/60 s heartbeat (int-210: refresh=0). Publish it before any client can find the display, only when vsync asks for more.
          unsigned hz=native_legacy_refresh_hz();
@@ -41,7 +51,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          IOService::registerService(options);native_legacy_registration_observed(this);
      }
      bool isMainDisplay() override {return primary;}
-@@ -2079,7 +2092,7 @@ public:
+@@ -2079,7 +2095,7 @@
      bool getRefreshAttributes(uint64_t *words,bool fixed) override {
          if(!IOMobileFramebufferLegacy::getRefreshAttributes(words,fixed) || !words)return false;
          unsigned hz=native_legacy_refresh_hz();
@@ -50,7 +60,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          unsigned locked=0;PE_parse_boot_argn("vsync-fixed",&locked,sizeof(locked));
          const uint64_t interval=(1ull<<32)/hz;
          uint64_t machTime=0;nanoseconds_to_absolutetime(interval*1000000000ull>>32,&machTime);
-@@ -2783,30 +2796,54 @@ public:
+@@ -2783,30 +2799,54 @@
      // tick (vsync=, 60 by default). What is derived: the blanking, from the CVT reduced-blanking rule for that size (a GOP display
      // has no timing generator), and the pixel clock from it. The color element is 8-bit RGB SDR with sRGB chromaticities. The
      // physical size comes only from the provider's dot pitch; without one it is left out, as no panel size is known here.
@@ -115,7 +125,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
              if(!putString(product,"ManufacturerID","UNX") || !putNumber(product,"ProductID",0) || !putNumber(product,"SerialNumber",0) ||
                 !putString(product,"ProductName","UniXNU Display"))break;
              if(!putPoint(chromaticity,"Red",41943,21627) || !putPoint(chromaticity,"Green",19661,39322) ||
-@@ -2833,7 +2870,7 @@ public:
+@@ -2833,7 +2873,7 @@
          } while(false);
          OSSafeReleaseNULL(attributes);OSSafeReleaseNULL(product);OSSafeReleaseNULL(chromaticity);OSSafeReleaseNULL(white);
          OSSafeReleaseNULL(transport);OSSafeReleaseNULL(source);OSSafeReleaseNULL(scaling);OSSafeReleaseNULL(colors);
@@ -124,7 +134,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          return done;
      }
      // The display's container identifier, as macOS ties a touch screen to its display: WindowServer (WSHIDDisplayEventListener) takes
-@@ -2880,7 +2917,7 @@ public:
+@@ -2880,7 +2920,7 @@
          memcpy(edid+25,srgb,10);
          for(unsigned i=38;i<54;++i)edid[i]=0x01;   // no standard timings
          // Detailed timing: the derived reduced-blanking timing of publishDisplayAttributes (blanking 160 x 23, sync 32 x 6, front 48 x 3).
@@ -133,15 +143,20 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          const uint32_t hBlank=160,vBlank=23,hFront=48,hSync=32,vFront=3,vSync=6;
          uint64_t clock=(uint64_t)(width+hBlank)*(height+vBlank)*hz/10000;if(clock>0xffff)clock=0xffff;
          uint8_t *d=edid+54;
-@@ -2947,8 +2984,21 @@ public:
+@@ -2947,8 +2987,26 @@
      // Real Apple Silicon Macs report 0 (no color remap); a non-zero value makes QuartzCore's IOMFBDisplay::copy_surface()
      // disable Metal GPU cloning and require an AppleM2Scaler device, freezing the built-in screen when mirroring.
      uint32_t colorRemapMode=0;
-+    // The rate macOS chose: the tick and the published refresh interval follow it. The panel's own timing stays as it is, so at 60 of 120 Hz
-+    // each picture is shown twice. The tick's fields change on the work loop that fires it.
++    // The rate macOS chose: the board changes the panel's own rate where it can, and the tick and the published refresh interval follow. At 60
++    // Hz the panel keeps 120 and shows each picture twice. The tick's fields change on the work loop that fires it.
 +    void setRate(unsigned hz) {
-+        if(gRateCount<2 || hz==gRateHz)return;
++        if(gRateCount<2)return;
++        gRateDisplay=this;
++        followRate(&liuqin_panel_set?liuqin_panel_set(hz):hz);
++    }
++    void followRate(unsigned hz) {
 +        const unsigned before=gRateHz;
++        if(hz==before)return;
 +        gRateHz=hz;
 +        if(IOWorkLoop *loop=getWorkLoop())loop->runAction([](OSObject *owner,void *,void *,void *,void *)->IOReturn {
 +            static_cast<NativeLegacyDisplay *>(owner)->retimeVsync(gRateHz);return kIOReturnSuccess;
@@ -156,3 +171,12 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          uint32_t width=0,height=0;getDisplayDimensions(&width,&height);
          setProperty("DisplayWidth",width,32);setProperty("DisplayHeight",height,32);setProperty("DPTimingModeId",timingID,32);
          return kIOReturnSuccess;
+@@ -2980,6 +3038,8 @@
+ #undef LEAF
+ };
+ OSDefineMetaClassAndStructors(NativeLegacyDisplay,IOMobileFramebufferLegacy)
++// The board gave the panel another rate by itself (144 Hz did not last).
++extern "C" void native_legacy_panel_follow(unsigned hz) {if(gRateDisplay)gRateDisplay->followRate(hz);}
+ extern "C" IOReturn native_legacy_relbuf_notify(void *display,uint32_t swapID,uint64_t time1,uint64_t time2) {
+     if(!display || !swapID)return kIOReturnBadArgument;
+ #if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS

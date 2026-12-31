@@ -37,15 +37,79 @@ static inline uint32_t lq_panel_rate_of_timing(uint32_t line, uint32_t frame)
     return 0u;
 }
 
-/* What macOS is offered: 60 Hz, and the rate at which the panel really runs when that is higher. More pictures than the panel shows are
- * not offered. Both by the clock when it was read; by the timing alone when the line counter stood still. Ascending; returns how many. */
-static inline unsigned lq_panel_offer(uint32_t measured_mhz, uint32_t line, uint32_t frame, unsigned rates[LQ_PANEL_MOST_RATES])
+/* What macOS is offered: 60 Hz, the rate at which the panel really runs when that is higher, and 144 Hz when the panel runs at 120 Hz and
+ * can be switched. More pictures than the panel shows are not offered. Both by the clock when it was read; by the timing alone when the line counter stood still. Ascending; returns how many. */
+static inline unsigned lq_panel_offer(uint32_t measured_mhz, uint32_t line, uint32_t frame, unsigned can_144,
+                                      unsigned rates[LQ_PANEL_MOST_RATES])
 {
     const uint32_t real = measured_mhz ? lq_panel_rate(measured_mhz) : lq_panel_rate_of_timing(line, frame);
     unsigned count = 0;
     rates[count++] = 60u;
     if (real > 60u) rates[count++] = real;
+    if (real == 120u && can_144) rates[count++] = 144u;
     return count;
+}
+
+/* ---- The panel at 144 Hz ----
+ * The vendor's driver changes the front porch in the display controller's two interfaces and in the two DSI controllers, all taken over at
+ * the next frame, and nothing at the link. It also sends the panel its "pen" setting for the new rate, which 30, 48 and 90 Hz share and 60
+ * and 120 Hz share: the panel follows the timing by itself, and that setting is not sent here. From 120 Hz only the line gets shorter. */
+#define LQ_PANEL_LINE_120 448u
+#define LQ_PANEL_LINE_144 374u
+#define LQ_PANEL_LINES 3122u
+
+/* The interface's registers that count in clocks: line and sync pulse; frame; vertical sync; first and last clock of the picture, twice;
+ * where the fetch for the next picture begins. */
+#define LQ_PANEL_INTF_REGS 8u
+static const uint16_t lq_panel_intf_offset[LQ_PANEL_INTF_REGS] = {0x008, 0x00c, 0x014, 0x01c, 0x024, 0x02c, 0x034, 0x170};
+
+/* The values for 144 Hz from those of 120 Hz. Returns 0, or 1 + the index of the register that is not what the vendor's formulas give. */
+static inline unsigned lq_panel_intf_144(const uint32_t in[LQ_PANEL_INTF_REGS], uint32_t out[LQ_PANEL_INTF_REGS])
+{
+    unsigned i;
+    if (in[0] >> 16 != LQ_PANEL_LINE_120 || (in[0] & 0xffffu) > 40u) return 1;
+    out[0] = LQ_PANEL_LINE_144 << 16 | (in[0] & 0xffffu);
+    if (in[1] != LQ_PANEL_LINE_120 * LQ_PANEL_LINES) return 2;
+    for (i = 1; i < LQ_PANEL_INTF_REGS; ++i) {
+        const uint32_t last = i == 4u || i == 6u;   /* the last clock of a line: one before the next */
+        const uint32_t clocks = in[i] + last, more = i == 7u;   /* the fetch begins at a line's second clock */
+        if (!in[i] && i >= 5u) {out[i] = 0; continue;}   /* not in use */
+        if (!in[i] || clocks % LQ_PANEL_LINE_120 != more || clocks / LQ_PANEL_LINE_120 > LQ_PANEL_LINES) return 1u + i;
+        out[i] = clocks / LQ_PANEL_LINE_120 * LQ_PANEL_LINE_144 + more - last;
+    }
+    return 0;
+}
+
+/* DSI_VIDEO_MODE_TOTAL for 144 Hz, 0 when the present one is not that of 120 Hz. */
+static inline uint32_t lq_panel_dsi_144(uint32_t total)
+{
+    return total == ((LQ_PANEL_LINES - 1u) << 16 | (LQ_PANEL_LINE_120 - 1u)) ? (LQ_PANEL_LINES - 1u) << 16 | (LQ_PANEL_LINE_144 - 1u) : 0u;
+}
+
+/* The display controller's clock. Each half of the picture goes through it at a pixel a clock: 900 a line, 3122 lines, 143.74 times a second,
+ * and 5 % as the vendor reckons. It may run at 500 MHz at most, at the supply's nominal level. The clock is PLL0 by a divider in halves;
+ * the PLL is left alone. Returns the RCG's configuration for 144 Hz, the present one when it is fast enough, 0 when there is none. */
+#define LQ_PANEL_MDP_KHZ 424500u
+#define LQ_PANEL_MDP_MOST_KHZ 500100u
+static inline uint32_t lq_panel_mdp_khz(uint32_t pll_khz, uint32_t cfg)
+{
+    const uint32_t div = cfg & 31u;
+    return pll_khz * 2u / (div ? div + 1u : 2u);
+}
+static inline uint32_t lq_panel_pll_khz(uint32_t l, uint32_t alpha)
+{
+    return (uint32_t)((19200ull * (((uint64_t)(l & 0xffffu) << 16) | (alpha & 0xffffu))) >> 16);
+}
+static inline uint32_t lq_panel_mdp_144(uint32_t pll_khz, uint32_t cfg)
+{
+    uint32_t div;
+    if (((cfg >> 8) & 7u) != 1u || pll_khz > 2000000u) return 0;
+    if (lq_panel_mdp_khz(pll_khz, cfg) >= LQ_PANEL_MDP_KHZ) return cfg;
+    for (div = 31u; div; --div) {
+        const uint32_t khz = lq_panel_mdp_khz(pll_khz, div);
+        if (khz >= LQ_PANEL_MDP_KHZ) return khz <= LQ_PANEL_MDP_MOST_KHZ ? (cfg & ~31u) | div : 0u;
+    }
+    return 0;
 }
 
 /* The frame's time from looks at the interface's counters: the shortest time between two wraps. A look has the time before and after its reading.
