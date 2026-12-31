@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Host checks of userland/metal's parts that need neither Metal nor a GPU: which waits go between encoders, when command buffers end, who hears
-of an event, the variants of a pipeline, and how the conformance program (tests/conformance) judges and runs its cases. With clang++ the shaders
+of an event, the variants of a pipeline, how a pass is drawn, and how the conformance program (tests/conformance) judges and runs its cases. With clang++ the shaders
 of that program are checked, too. The backend's own test is userland/metal/tests/backend/run.py, which builds Mesa."""
 import os
 import shutil
@@ -17,6 +17,7 @@ PROGRAMS = {
     'notifications': ['notifications.cpp'],
     'pipeline variants': ['pipeline_variants.cpp'],
     'coded variants': ['coded_variants.cpp'],
+    'drawing choice': ['drawing_choice.cpp'],
     'conformance, expectations': ['conformance/host/test_expect.cpp'],
     'conformance, runner': ['conformance/host/test_runner.cpp', 'conformance/Runner.cpp'],
 }

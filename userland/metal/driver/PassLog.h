@@ -3,8 +3,10 @@
 // unified log ("Adreno passes") for the passes that take the most, every half minute. With gpu-passes=2 it also draws ten seconds as Turnip
 // wants, ten straight into memory and ten in tile memory, so that the same desktop shows which is faster. It ends by itself after forty minutes.
 #pragma once
+#import "DrawingChoice.h"
 #import "Upkeep.h"
 
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -13,9 +15,12 @@ struct PassLog {
     struct Pass {
         std::string what;
         const uint64_t *ticks;                         // its start and its end, once the GPU is done
+        uint64_t kind;                                 // for DrawingChoice.h, as is the next
+        DrawingChoice::Way way;
+        bool measured;
     };
     static bool on(const adreno::Device *gpu);
-    static adreno::Drawing drawing(const adreno::Device *gpu);   // how passes are drawn now
+    static std::optional<adreno::Drawing> drawing(const adreno::Device *gpu);      // how all passes are drawn now; null: each as is best
     // The command buffer's own ticks, and its passes'.
-    static void add(uint64_t start, uint64_t end, std::span<const Pass> passes, adreno::Drawing drawing);
+    static void add(uint64_t start, uint64_t end, std::span<const Pass> passes, std::optional<adreno::Drawing> drawing);
 };

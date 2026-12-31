@@ -11,7 +11,7 @@ namespace {
 
 constexpr uint64_t second = 24000000;                  // of mach_absolute_time
 constexpr uint64_t windowTicks = 10 * second, reportTicks = 30 * second, startTicks = 30 * second, allTicks = 2400 * second;
-constexpr const char *names[] = {"own choice", "memory", "tiles"};
+constexpr const char *names[] = {"own choice", "memory", "tiles", "as is best"};
 constexpr size_t shown = 8;
 
 struct Sum {
@@ -23,13 +23,13 @@ struct Sums {
     std::map<std::string, Sum> passes;
 };
 std::mutex mutex;
-Sums sums[3];
+Sums sums[4];
 uint64_t began, reported;
 
 double ms(uint64_t ticks) { return double(ticks) * 1000 / adreno::timestampsPerSecond; }
 
 void report() {
-    for (size_t i = 0; i < 3; i++) {
+    for (size_t i = 0; i < std::size(sums); i++) {
         const Sum &all = sums[i].buffers;
         if (!all.count) continue;
         os_log(OS_LOG_DEFAULT, "Adreno passes: %{public}s: %llu command buffers, %.2f ms each, longest %.1f", names[i], all.count,
@@ -52,8 +52,8 @@ bool PassLog::on(const adreno::Device *gpu) {
     return mach_absolute_time() - first < startTicks + allTicks;
 }
 
-adreno::Drawing PassLog::drawing(const adreno::Device *gpu) {
-    if (!gpu->limits.triesDrawing) return adreno::Drawing::Memory;
+std::optional<adreno::Drawing> PassLog::drawing(const adreno::Device *gpu) {
+    if (!gpu->limits.triesDrawing) return std::nullopt;
     const uint64_t now = mach_absolute_time();
     std::lock_guard lock(mutex);
     if (!began) began = now;
@@ -61,10 +61,10 @@ adreno::Drawing PassLog::drawing(const adreno::Device *gpu) {
     return adreno::Drawing((now - began - startTicks) / windowTicks % 3);
 }
 
-void PassLog::add(uint64_t start, uint64_t end, std::span<const Pass> passes, adreno::Drawing drawing) {
+void PassLog::add(uint64_t start, uint64_t end, std::span<const Pass> passes, std::optional<adreno::Drawing> drawing) {
     const uint64_t now = mach_absolute_time();
     std::lock_guard lock(mutex);
-    Sums &to = sums[size_t(drawing)];
+    Sums &to = sums[drawing ? size_t(*drawing) : 3];
     if (end > start) to.buffers.add(end - start);
     for (const Pass &pass : passes)
         if (pass.ticks[1] > pass.ticks[0] && to.passes.size() < 500) to.passes[pass.what].add(pass.ticks[1] - pass.ticks[0]);

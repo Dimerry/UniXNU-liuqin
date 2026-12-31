@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 02:30:00 +0900
+Subject: [PATCH] tu: Let the caller ask how a render pass is drawn
+
+TU_DEBUG says it for the whole process. A compositor measures both ways for
+each of its passes, on several threads at once, and asks for the faster one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 12 ++++++++++++
+ src/freedreno/vulkan/tu_cmd_buffer.h  | 10 ++++++++++
+ 2 files changed, 22 insertions(+)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -1497,6 +1497,8 @@
+    return false;
+ }
+ 
++thread_local enum tu_asked_render_mode tu_asked_render_mode = TU_ASKED_NOTHING;
++
+ static bool
+ use_sysmem_rendering(struct tu_cmd_buffer *cmd,
+                      tu_autotune::rp_ctx_t *rp_ctx,
+@@ -1507,6 +1509,11 @@
+       return true;
+    }
+ 
++   if (tu_asked_render_mode == TU_ASKED_SYSMEM) {
++      cmd->state.rp.force_render_mode_reason = "asked for SYSMEM";
++      return true;
++   }
++
+    /* can't fit attachments into gmem */
+    if (!cmd->state.tiling->possible) {
+       cmd->state.rp.force_render_mode_reason = "Can't fit attachments into gmem";
+@@ -1565,6 +1572,11 @@
+ 
+    if (TU_DEBUG(GMEM)) {
+       cmd->state.rp.force_render_mode_reason = "TU_DEBUG(GMEM)";
++      return false;
++   }
++
++   if (tu_asked_render_mode == TU_ASKED_GMEM) {
++      cmd->state.rp.force_render_mode_reason = "asked for GMEM";
+       return false;
+    }
+ 
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -311,6 +311,16 @@
+    enum a6xx_tess_spacing spacing;
+ };
+ 
++/* What whoever records on this thread asks for the render passes that it ends
++ * from here on. A pass that GMEM cannot hold goes to SYSMEM all the same.
++ */
++enum tu_asked_render_mode {
++   TU_ASKED_NOTHING,
++   TU_ASKED_SYSMEM,
++   TU_ASKED_GMEM,
++};
++extern thread_local enum tu_asked_render_mode tu_asked_render_mode;
++
+ /* This should be for state that is set inside a renderpass and used at
+  * renderpass end time, e.g. to decide whether to use sysmem. This needs
+  * special handling for secondary cmdbufs and suspending/resuming render

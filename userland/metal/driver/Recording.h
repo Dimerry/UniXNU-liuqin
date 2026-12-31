@@ -39,8 +39,10 @@ public:
     void waitForFence(AdrenoFence *fence, Units before);
 
     void close();                                      // before it is submitted
-    void timed(std::string what, const Slice &ticks) { _passes.push_back({std::move(what), static_cast<const uint64_t *>(ticks.contents)}); }
+    void timed(PassLog::Pass pass) { _passes.push_back(std::move(pass)); }
     bool logsPasses() const { return _logsPasses; }
+    // How the passes are drawn: null when it is found out for each kind of pass, as in the compositor.
+    std::optional<adreno::Drawing> drawing() const { return _drawing; }
     const std::vector<Segment> &segments() const { return _segments; }
     const std::vector<AdrenoResidencySet *> &residencySets() const { return _residencySets; }
 
@@ -60,9 +62,11 @@ private:
     Slice _times = {};                                 // the GPU's, when it starts and when it is done
     std::vector<PassLog::Pass> _passes;                // see PassLog.h
     bool _logsPasses = false;
-    adreno::Drawing _drawing = adreno::Drawing::Own;
+    std::optional<adreno::Drawing> _drawing = adreno::Drawing::Own;
     os_unfair_lock _lock = OS_UNFAIR_LOCK_INIT;
 };
+
+DrawingChoice &drawingChoice();                        // of the process
 
 NSError *commandBufferError(MTLCommandBufferError code, NSString *text);
 
