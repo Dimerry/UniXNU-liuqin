@@ -71,8 +71,10 @@ private:
     // The address of a buffer in the argument record, whole or put together from its halves.
     static bool isBinding(nir_def *address) {
         auto *pack = nir_def_as_alu_or_null(address);
-        if (!pack || pack->op != nir_op_pack_64_2x32_split) return isRead(nir_scalar_resolved(address, 0));
-        const auto low = nir_scalar_resolved(pack->src[0].src.ssa, pack->src[0].swizzle[0]), high = nir_scalar_resolved(pack->src[1].src.ssa, pack->src[1].swizzle[0]);
+        const bool split = pack && pack->op == nir_op_pack_64_2x32_split;
+        if (!split && !(pack && pack->op == nir_op_pack_64_2x32)) return isRead(nir_scalar_resolved(address, 0));
+        const auto half = [&](unsigned n) { return split ? nir_scalar_resolved(pack->src[n].src.ssa, pack->src[n].swizzle[0]) : nir_scalar_resolved(pack->src[0].src.ssa, pack->src[0].swizzle[n]); };
+        const auto low = half(0), high = half(1);
         return low.def == high.def && high.comp == low.comp + 1 && isRead(low);
     }
 
