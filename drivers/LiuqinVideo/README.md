@@ -3,9 +3,9 @@
 The video processor (VPU 2.0, "iris") of the Xiaomi Pad 6 Pro under macOS: H.264, HEVC and VP9 decoded, H.264 and HEVC encoded
 by the hardware, for every program that uses VideoToolbox. The screen recording of macOS is one of them.
 
-**On the tablet (0.5.1) it decodes HEVC, 8-bit and 4K 10-bit; no frame has been encoded yet.** The screen recorder ended on the
-encoder's list of properties, and frames of other processes were not found. Both are changed since, and not run on the tablet yet;
-reports/installer-runs.md has the details.
+**On the tablet (0.5.1) it decodes HEVC, 8-bit and 4K 10-bit. The encoder is off unless asked for:** 0.5.2, the first version that
+gives it pictures, stopped the whole tablet at the login, where a remote desktop program tries the encoder. The cause is not found
+yet; reports/installer-runs.md has the details. `scripts/test-hw-encoder.sh` tries it step by step.
 
 | Part | Where from |
 | --- | --- |
@@ -26,6 +26,7 @@ offer it. A site that sends AV1 to a program that can take HEVC or VP9 as well d
 | Argument | What it does |
 | --- | --- |
 | `hw-video=0` | leaves the VPU off; macOS uses its software codecs, as before |
+| `hw-encoder=1` | the encoder is offered from the start on; `sudo sysctl kern.hwencoder=1` does the same until the next restart. 3 copies the pictures without encoding them, +4 is a slow clock, +8 holds the power of the encoding core |
 | `vt-paravirt=0` | the VPU is up but VideoToolbox is not told of it |
 | `vt-hevc=0`, `vt-vp9=0` | leaves out one of the decoders |
 | `log-video=1` | the firmware's messages in the log |
