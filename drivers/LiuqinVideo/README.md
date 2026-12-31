@@ -8,7 +8,9 @@ gives it pictures, stopped the whole tablet at the login, where a remote desktop
 first picture of a test, after a bus error of the VPU. The encoder's ARP buffer needs protected memory behind a stream of its own
 (`LiuqinVideoSecure.h`). With it 0.5.5 encodes H.264 and HEVC on the tablet, 2880 x 1800 at about 200 pictures a second in a test;
 a screen recording with it was made too, but lost its key pictures: one had more bytes than the queue to the program (256 KiB). 0.5.6
-waits for room in that queue; not yet tried on the tablet. reports/installer-runs.md has the
+waits for room in that queue: a recording lost none of 1612 pictures in 44 s, then broke off beside a playing web video, whose
+message had overwritten a picture's surface number. Web pages' one-frame previews also crashed the decoder's firmware, by ports
+stopped right after a resume. 0.5.9 has a fix for both; not yet tried on the tablet. reports/installer-runs.md has the
 details, `scripts/hw-encoder-test/run.sh` tries it.
 
 | Part | Where from |
