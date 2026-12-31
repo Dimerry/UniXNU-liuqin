@@ -48,3 +48,4 @@ liuqin-macos-host-vm-stats-revision.patch
 liuqin-macos-outside-probe.patch
 liuqin-macos-necp-signing-identifier.patch
 liuqin-macos-boot-screen.patch
+liuqin-cpu-topology.patch

@@ -61,6 +61,10 @@ volatile uint32_t native_thermal_lmh[3][8];
 volatile int32_t native_thermal_limit[3][8];
 // Idle time of a CPU since boot in mach units (the kernel helper the governor uses).
 uint64_t sheng_cpu_idle_mach(int cpu) __attribute__((weak_import));
+// The scheduler keeps threads of default priority and below off core 7 while this is set (patches/xnu-12377).
+extern volatile uint32_t sheng_sched_low_power __attribute__((weak_import));
+// CpuFreqProbe.cpp: which rules are in use (kern.sched_profile), 0 for those of 0.4.10.
+extern volatile int32_t liuqin_sched_rules __attribute__((weak_import));
 void sheng_thermal_probe(void);
 void sheng_thermal_sample(void);
 unsigned sheng_thermal_row(unsigned index, char *row, unsigned size);
@@ -198,6 +202,7 @@ void heatThread(void *, wait_result_t) {
             saver = !saver;
             IOLog("liuqin heat: Low Power Mode %s\n", saver ? "on" : "off");
         }
+        if (&sheng_sched_low_power) sheng_sched_low_power = saver && &liuqin_sched_rules && liuqin_sched_rules != 0;
         bool now = false;
         int32_t mc[4];
         for (unsigned i = 0; i < 4; ++i) mc[i] = native_thermal_now[group[i]];

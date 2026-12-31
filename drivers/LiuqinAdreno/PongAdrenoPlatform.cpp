@@ -33,6 +33,10 @@ extern volatile uint32_t native_hid_input_events[8] __attribute__((weak_import))
 extern volatile uint32_t native_keyboard_input_count __attribute__((weak_import)); // LiuqinKeyboard.cpp
 extern volatile uint32_t native_heat_limit_pm[4] __attribute__((weak_import)); // ThermalProbe.cpp
 extern volatile int32_t native_backlight_stats[16] __attribute__((weak_import));
+extern volatile int32_t liuqin_sched_rules __attribute__((weak_import)); // CpuFreqProbe.cpp: kern.sched_profile
+extern volatile uint32_t liuqin_gpu_jobs __attribute__((weak_import)); // and the jobs the GPU got so far
+uint32_t liuqin_gpu_asleep; // gpu_dcvs_loop waits for the next job (liuqin_gpu_work)
+size_t liuqin_gpu_levels_text(char *, size_t);
 }
 
 namespace {
@@ -657,6 +661,20 @@ static uint32_t user_inputs()
            ((&native_keyboard_input_count != nullptr) ? native_keyboard_input_count : 0);
 }
 
+// By level: ms spent there and ms busy there, since the loop began.
+static volatile uint64_t level_ns[PongAdrenoPowerLevelCount + 1], level_busy_ns[PongAdrenoPowerLevelCount + 1];
+static volatile uint32_t rests, rest_wakes; // times it went to LQ_GPU_REST_LEVEL, and times a job ended that
+
+// Until the GPU gets a job, LQ_GPU_REST_LOOK_MS at most.
+static void rest_until_work(uint32_t jobs)
+{
+    __atomic_store_n(&liuqin_gpu_asleep, 1u, __ATOMIC_SEQ_CST);
+    assert_wait_timeout(event_t(&liuqin_gpu_asleep), THREAD_UNINT, LQ_GPU_REST_LOOK_MS, NSEC_PER_MSEC);
+    if (__atomic_load_n(&liuqin_gpu_jobs, __ATOMIC_SEQ_CST) != jobs) thread_wakeup(event_t(&liuqin_gpu_asleep)); // it came before the wait
+    thread_block(THREAD_CONTINUE_NULL);
+    __atomic_store_n(&liuqin_gpu_asleep, 0u, __ATOMIC_SEQ_CST);
+}
+
 static void gpu_dcvs_loop(void *, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "liuqin-gpu-dcvs");
@@ -692,10 +710,17 @@ static void gpu_dcvs_loop(void *, wait_result_t)
     uint64_t idle_since = last_t, touch_end = 0, wake_end = 0;
     uint64_t win_busy = 0, win_ns = 0, win_mhz = 0;
     uint32_t touches = user_inputs();
-    bool idle = false;
+    bool idle = false, resting = false;
+    const bool can_rest = &liuqin_sched_rules && &liuqin_gpu_jobs;
+    uint32_t jobs = can_rest ? liuqin_gpu_jobs : 0;
 
     for (;;) {
-        IOSleep(16);
+        const int rules = can_rest ? liuqin_sched_rules : 0;
+        const uint32_t jobs_before = jobs;
+        if (resting && rules) rest_until_work(jobs);
+        else IOSleep(16);
+        if (can_rest) jobs = liuqin_gpu_jobs;
+        const bool work_came = resting && jobs != jobs_before;
         const uint64_t busy = gmu_busy_ticks();
         const uint64_t t = mach_absolute_time();
         uint64_t ns = 0;
@@ -709,15 +734,19 @@ static void gpu_dcvs_loop(void *, wait_result_t)
         win_busy += busy_ns;
         win_ns += ns;
         win_mhz += ns * mhz[cur];
+        level_ns[cur] = level_ns[cur] + ns;
+        level_busy_ns[cur] = level_busy_ns[cur] + busy_ns;
 
         const bool screen_off = (&native_backlight_stats != nullptr) &&
                                 (native_backlight_stats[0] >= 3) &&
                                 (native_backlight_stats[2] == 0);
         const uint32_t cur_mhz = mhz[cur];
-        const bool active = (busy_ns * 100ull >= ns) ||
+        const bool active = work_came || (busy_ns * 100ull >= ns) ||
                             (rd(windows[PongGpuCore], 0x2018u) != rd(windows[PongGpuCore], 0x201cu));
 
         unsigned want = cur;
+        const bool rested_before = resting;
+        resting = false;
         if (screen_off) {
             // Drop to absolute lowest OPP (220 MHz, bus 5) immediately while display is off.
             want = 1;
@@ -725,10 +754,10 @@ static void gpu_dcvs_loop(void *, wait_result_t)
             load = {};
         } else {
             bool rested = false;
+            uint64_t quiet = 0;
+            if (!active) absolutetime_to_nanoseconds(t - idle_since, &quiet);
             want = lq_gpu_level_next(&load, mhz, PongAdrenoPowerLevelCount, floor, cur, busy_ns, ns);
             if (!active) {
-                uint64_t quiet = 0;
-                absolutetime_to_nanoseconds(t - idle_since, &quiet);
                 if (quiet >= 80000000ull) {
                     want = floor;
                     rested = true;
@@ -747,11 +776,17 @@ static void gpu_dcvs_loop(void *, wait_result_t)
                 touch_end = t + boost_abs;
             }
             uint64_t least = 0;
-            if (t < touch_end) least = LQ_GPU_INPUT_MHZ;
+            if (t < touch_end && lq_gpu_input_counts(rules, active, quiet)) least = LQ_GPU_INPUT_MHZ;
             else if (t < wake_end) least = cur_mhz * 2u > 580u ? cur_mhz * 2u : 580u;
             const unsigned least_level = lq_gpu_level_for(mhz, PongAdrenoPowerLevelCount, least);
             if (want < least_level) want = least_level;
             if (want < floor) want = floor;
+            if (lq_gpu_rests(rules, active, quiet) && LQ_GPU_REST_LEVEL < floor) {
+                want = LQ_GPU_REST_LEVEL;
+                resting = true;
+                if (!rested_before) rests = rests + 1;
+            }
+            if (work_came) rest_wakes = rest_wakes + 1;
             const unsigned top = &native_heat_limit_pm ? heat_limit_top(mhz, 1, PongAdrenoPowerLevelCount, native_heat_limit_pm[3])
                                                        : PongAdrenoPowerLevelCount;
             if (want > top) want = top;
@@ -776,6 +811,26 @@ static void gpu_dcvs_loop(void *, wait_result_t)
             win_mhz = 0;
         }
     }
+}
+
+// kern.unixnu_gpufreq (BootDiagExport.c). Returns the length with the closing zero.
+extern "C" size_t liuqin_gpu_levels_text(char *out, size_t cap)
+{
+    if (!cap) return 0;
+    size_t n = 0;
+    out[0] = 0;
+#define put(...) do {if (n < cap) {const int m = snprintf(out + n, cap - n, __VA_ARGS__); if (m > 0) n += size_t(m);}} while (0)
+    put("gpu: mhz=%u mean-2s=%u busy-2s=%u%% changes=%u refused=%u limit=%u rests=%u woken-by-job=%u\n", native_liuqin_gpu_stats[4],
+        native_gpu_dcvs[5], native_gpu_dcvs[4], native_gpu_dcvs[2], native_gpu_dcvs[3],
+        &native_heat_limit_pm ? native_heat_limit_pm[3] : 1000u, rests, rest_wakes);
+    put("gpu MHz:ms/busy-ms");
+    for (unsigned l = 1; l <= PongAdrenoPowerLevelCount; ++l)
+        put(" %u:%llu/%llu", PongAdrenoPowerLevels[PongAdrenoPowerLevelCount - l].hz / 1000000u, level_ns[l] / 1000000ull,
+            level_busy_ns[l] / 1000000ull);
+    put("\n");
+#undef put
+    if (n >= cap) n = cap - 1;
+    return n + 1;
 }
 
 static void start_gpu_dcvs()
