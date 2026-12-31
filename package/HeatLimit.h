@@ -21,6 +21,9 @@ enum {
     HEAT_LEAST = 400,        /* below that a clock saves little and everything waits */
     HEAT_STEP = 50,
     HEAT_REST_LOOKS = 4,     /* looks in a row below, before one step up */
+    HEAT_YIELD_MC = 82000,   /* the GPU's sensor: cores 0 to 6 give way before the GPU has to (heat_limit_yield) */
+    HEAT_GPU_HARD_MC = 93000, /* the GPU's own limit goes below HEAT_GPU_KEEP only from here on */
+    HEAT_GPU_KEEP = 650,     /* 580 MHz */
 };
 
 struct heat_limit { uint32_t pm, cool; };
@@ -70,6 +73,25 @@ static inline uint32_t heat_limit_allowed(unsigned part, uint32_t pm)
 static inline uint32_t heat_limit_saver(unsigned part)
 {
     return part == 0 ? HEAT_FULL : part == 1 ? 650 : part == 2 ? 600 : 450;
+}
+
+/* Who gives way first, with kern.sched_profile 1 and 2. After a start the programs in the background fill all eight cores for two minutes. On
+ * 0.5.18 they heated the GPU's sensor to 90 degrees; the GPU, held at 85, went down to 364 MHz, though it was not what made the heat: 19 s
+ * after the cores had less to do it was at 73 degrees and had all its clock again. So one more limit follows the GPU's sensor from 82
+ * degrees on, and holds only the cores that do the background's work, down to where their voltage is low. The processor's own sensors do not
+ * count: they jump past 90 at every burst.
+ * What that limit PM leaves to a part. Core 7 and the GPU draw the screen: they do not give way here. */
+static inline uint32_t heat_limit_yield(unsigned part, uint32_t pm)
+{
+    const uint32_t least = part == 0 ? 800 : part == 1 ? 600 : (uint32_t)HEAT_FULL;
+    return pm > least ? pm : least;
+}
+
+/* What the GPU may use by its limit PM at 85 degrees and another, HARD, at 93. */
+static inline uint32_t heat_limit_gpu(uint32_t pm, uint32_t hard)
+{
+    const uint32_t keep = hard < HEAT_GPU_KEEP ? hard : (uint32_t)HEAT_GPU_KEEP;
+    return pm > keep ? pm : keep;
 }
 
 #endif /* LIUQIN_HEAT_LIMIT_H */
