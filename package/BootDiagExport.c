@@ -1398,6 +1398,8 @@ extern volatile uint32_t native_gpu_llcc[16] __attribute__((weak_import));
 extern volatile uint32_t sheng_edge_cross_type_steals[2] __attribute__((weak_import));
 extern volatile uint32_t sheng_edge_idle_beside_excess[2] __attribute__((weak_import));
 extern volatile uint32_t sheng_edge_bg_spills __attribute__((weak_import));
+extern volatile uint32_t sheng_edge_df_spills __attribute__((weak_import));
+extern volatile uint32_t sheng_edge_idle_beside_queued[2][8] __attribute__((weak_import));
 extern volatile int32_t sheng_sleep_stats[8] __attribute__((weak_import));
 extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
 extern unsigned sheng_thermal_row(unsigned index, char *row, unsigned size) __attribute__((weak_import));
@@ -1562,10 +1564,16 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
     DD_PUT(f_ifpc, ip[0], ip[1], ip[2], ip[3], ip[4], ip[5], ip[6], ip[7], ip[8], ip[9], ip[10], ip[11]);
   }
   if (&sheng_edge_cross_type_steals && &sheng_edge_idle_beside_excess) {
-    static const char f_edge[] BL_DC_STR = "[edge] steals E=%u P=%u idle_beside_excess E=%u P=%u background_to_P=%u\n";
+    static const char f_edge[] BL_DC_STR = "[edge] steals E=%u P=%u idle_beside_excess E=%u P=%u background_to_P=%u default_to_E=%u\n";
     DD_PUT(f_edge, sheng_edge_cross_type_steals[0], sheng_edge_cross_type_steals[1],
            sheng_edge_idle_beside_excess[0], sheng_edge_idle_beside_excess[1],
-           &sheng_edge_bg_spills ? sheng_edge_bg_spills : 0);
+           &sheng_edge_bg_spills ? sheng_edge_bg_spills : 0, &sheng_edge_df_spills ? sheng_edge_df_spills : 0);
+    // What waited on P each time an E core went idle: fixed priority, FG, IN, default, utility, background, none of them, E's own.
+    if (&sheng_edge_idle_beside_queued) {
+      static const char f_edge_q[] BL_DC_STR = "[edge idle E] fp=%u fg=%u in=%u df=%u ut=%u bg=%u none=%u own=%u\n";
+      const volatile uint32_t *q = sheng_edge_idle_beside_queued[0];
+      DD_PUT(f_edge_q, q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);
+    }
   }
   if (&sheng_thermal_row) {
     char trow[256];
