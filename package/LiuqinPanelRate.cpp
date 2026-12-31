@@ -6,8 +6,8 @@
 // change has the value the vendor's formulas give for 120 Hz (LiuqinPanelRate.h); boot argument panel-144=0 leaves it out.
 //
 // Software cannot see a dark panel. So the display goes back to 120 Hz, for good until macOS chooses again, when the measured rate is not
-// 144 Hz, when the display controller runs dry, and when the display is turned off within half a minute after the change: somebody who
-// sees nothing presses the power key.
+// 144 Hz, when the display controller runs dry, when the touch controller stops, and when the display is turned off within half a minute
+// after the change: somebody who sees nothing presses the power key.
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
 #include <kern/clock.h>
@@ -18,6 +18,7 @@
 #include "AppsSmmuLock.h"
 #include "LiuqinPanelRate.h"
 #include "QcomRpmh.h"
+#include "ShengDpCore.h"
 
 extern "C" {
 unsigned liuqin_panel_rates(unsigned *rates, unsigned most);
@@ -26,17 +27,23 @@ unsigned liuqin_panel_set(unsigned hz);
 unsigned native_legacy_refresh_hz(void);
 void native_legacy_panel_follow(unsigned hz) __attribute__((weak_import));
 extern volatile uint32_t native_legacy_panel_off;
+extern volatile uint32_t native_touch_wake_diag[6] __attribute__((weak_import));    // [2]: how often the touch firmware's watchdog ran out
+boolean_t pmap_valid_page(ppnum_t page);
+extern volatile uint32_t native_ufs_dpu_smmu[24] __attribute__((weak_import)), native_ufs_dpu_state __attribute__((weak_import));
 }
 
 namespace {
 constexpr uint64_t kDispCc = 0x0af00000, kIntf1 = 0x0ae36000, kIntf2 = 0x0ae37000, kDsi0 = 0x0ae94000, kDsi1 = 0x0ae96000,
-                   kTop = 0x0ae01000, kCtl0 = 0x0ae16000, kRsc = 0x17a20000, kCmdDb = 0x80860000;
+                   kTop = 0x0ae01000, kCtl0 = 0x0ae16000, kRsc = 0x17a20000, kCmdDb = 0x80860000,
+                   kPage = 0xf5fff000;   // the end of the external display's first buffer, which no picture reaches (ShengExternalDisplay.cpp)
 constexpr uint32_t kGdsc = 0x9000, kAhb = 0x80a4, kMdpClock = 0x800c, kMdpRcg = 0x80ec;     // dispcc-sm8450.c
 constexpr uint32_t kHsync = 0x08, kVsyncPeriod = 0x0c, kCountOn = 0xa8, kFrame = 0xac, kLine = 0xb0;       // sde_hw_intf.c
 constexpr uint32_t kDisplayH = 0x3c;
 constexpr uint32_t kStatus = 0x14, kClear = 0x18, kDry = 1u << 26 | 1u << 28;               // both interfaces' underrun, dpu_hw_interrupts.c
 constexpr uint32_t kFlush = 0x18, kIntfActive = 0xf4, kIntfFlush = 0x110, kBoth = 1u << 1 | 1u << 2;    // dpu_hw_ctl.c, interfaces 1 and 2
-constexpr uint32_t kDsiActiveH = 0x24, kDsiTotal = 0x2c, kDsiFlush = 0x1e4, kDsiDouble = 0x1e8;  // dsi_ctrl_reg.h
+constexpr uint32_t kDsiActiveH = 0x24, kDsiTotal = 0x2c, kDsiFlush = 0x1e4, kDsiDouble = 0x1e8,
+                   kDsiControl = 0x04, kDsiStatus = 0x08, kDsiDma = 0x3c, kDsiDmaAt = 0x48, kDsiDmaBytes = 0x4c, kDsiDmaFifo = 0x50,
+                   kDsiTrigger = 0x84, kDsiGo = 0x90, kDsiWhen = 0x100, kDsiInt = 0x110;     // dsi_ctrl_reg.h, dsi_ctrl_hw_2_2.c
 constexpr uint32_t kCmdDbSize = 0x20000, kRscTcs = 0xd00, kLevelNominal = 256;
 constexpr unsigned kOwnedTcs = 2;       // shared with the video processor, USB, the keyboard and the audio, under the apps SMMU lock
 constexpr unsigned kTrialMs = 30000;
@@ -96,7 +103,8 @@ uint32_t frameNs(const Window &intf) {
         const uint32_t line = intf.at(kLine), frame = intf.at(kFrame);
         const uint64_t now = nowNs();
         lq_panel_look(&watch, line, frame, before, now);
-        if (now - began > kWatchUs * 1000ull) return watch.best_ns;
+        // A busy processor may leave this thread few looks: then it goes on until there is a measurement, for a second at the most.
+        if (now - began > (watch.best_ns ? kWatchUs : 1000000u) * 1000ull) return watch.best_ns;
         IODelay(5);
     }
 }
@@ -114,6 +122,7 @@ bool gCan;                      // both are known
 volatile bool gRuns;            // the panel has the fast timing
 bool gRefused;                  // 144 Hz failed; macOS may ask for it again after it had another rate
 bool gVoted;
+uint32_t gTouch;                // the touch watchdog's count at the change
 volatile uint32_t gBusy, gWatched;
 uint64_t gSince;
 char gWhy[96] = "not looked at yet";
@@ -194,6 +203,55 @@ bool divide(const Window &cc, uint32_t cfg) {
     return false;
 }
 
+uint32_t touchStops() {return &native_touch_wake_diag ? native_touch_wake_diag[2] : 0;}
+
+// The panel's setting for a rate, over both links at once, in low power below the picture, as the vendor's driver sends it. The controllers
+// fetch it from memory by themselves: from a page that board.toml keeps back from the kernel, where the display may read.
+bool tell(const Panel &p, bool fast) {
+    if (!&native_ufs_dpu_smmu || !sheng_dp_smmu_untranslated(native_ufs_dpu_smmu) || (&native_ufs_dpu_state && native_ufs_dpu_state >> 31)) return false;
+    if (pmap_valid_page(ppnum_t(kPage >> PAGE_SHIFT)) || !pmap_valid_page(ppnum_t((0xf4000000u - PAGE_SIZE) >> PAGE_SHIFT))) return false;
+    const Window page(kPage);
+    if (!page.map) return false;
+    for (const auto &d : p.dsi) if ((d.at(kDsiControl) & 7u) != 7u || (d.at(kDsiStatus) & 2u)) return false;   // video and commands on, idle
+    uint32_t words[LQ_PANEL_SETTING_WORDS];
+    lq_panel_setting(fast, words);
+    for (unsigned i = 0; i < LQ_PANEL_SETTING_WORDS; ++i) page.at(4 * i) = words[i];
+    uint32_t dma[2], when[2], trigger[2];
+    for (unsigned k = 0; k < 2; ++k) {
+        const Window &d = p.dsi[k];
+        dma[k] = d.at(kDsiDma);
+        when[k] = d.at(kDsiWhen);
+        trigger[k] = d.at(kDsiTrigger);
+        d.at(kDsiTrigger) = (trigger[k] & ~7u) | 4u;                // begins when software says so
+        const uint32_t v = d.at(0x28);                              // the picture's last line, where the front porch begins
+        d.at(kDsiWhen) = 1u << 28 | ((v >> 16) + 1u);
+        d.at(kDsiDma) = (dma[k] & ~(1u << 24 | 1u << 29 | 1u << 30)) | 1u << 31 | 1u << 28 | 1u << 26 | (k ? 0u : 1u << 30);
+        d.at(kDsiDmaFifo) = d.at(kDsiDmaFifo) | 1u << 20 | 1u << 16;
+        d.at(kDsiDmaAt) = uint32_t(kPage);
+        d.at(kDsiDmaBytes) = sizeof words;
+        d.at(kDsiInt) = (d.at(kDsiInt) & 0x02020202u) | 1u;         // forget the last one's end; the masks stay
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+    IODelay(1);
+    p.dsi[1].at(kDsiGo) = 1;
+    p.dsi[0].at(kDsiGo) = 1;                                        // the master goes last, and both begin
+    __asm__ volatile("dsb sy" ::: "memory");
+    bool done = false;
+    for (unsigned i = 0; !done && i < 50; ++i) {
+        IOSleep(1);
+        done = (p.dsi[0].at(kDsiInt) & 1u) && !((p.dsi[0].at(kDsiStatus) | p.dsi[1].at(kDsiStatus)) & 2u);
+    }
+    IOLog("liuqin panel: setting for %u Hz %s, interrupts %#x %#x, status %#x %#x\n", fast ? 144u : 120u, done ? "sent" : "not sent",
+          p.dsi[0].at(kDsiInt), p.dsi[1].at(kDsiInt), p.dsi[0].at(kDsiStatus), p.dsi[1].at(kDsiStatus));
+    if (done) for (unsigned k = 0; k < 2; ++k) {
+        p.dsi[k].at(kDsiInt) = (p.dsi[k].at(kDsiInt) & 0x02020202u) | 1u;
+        p.dsi[k].at(kDsiDma) = dma[k];
+        p.dsi[k].at(kDsiWhen) = when[k];
+        p.dsi[k].at(kDsiTrigger) = trigger[k];
+    }
+    return done;
+}
+
 // Both links and both interfaces get the timing, and take it over together at the next frame. Written in the first half of a picture, where
 // more than a millisecond is left before that, and without interrupts in between.
 bool write(const Panel &p, const Timing &t) {
@@ -235,6 +293,7 @@ bool ranDry(const Panel &p) {
 void home(const Window &cc, const Panel &p, const char *why) {
     const bool back = write(p, gHome) && lq_panel_rate(lq_panel_millihertz(frameNs(p.intf[0]))) == 120u;
     if (back) divide(cc, gHomeMdp);
+    (void)tell(p, false);
     gRuns = false;
     gRefused = true;
     snprintf(gWhy, sizeof gWhy, "%s, %s", why, back ? "back at 120" : "120 did not come back");
@@ -261,6 +320,7 @@ void watch(void *, wait_result_t) {
             if (!p.ok()) continue;
             dry = ranDry(p) ? dry + 1 : 0;
             if (dry >= 3) {home(cc, p, "144 ran dry"); fell = true;}
+            else if (touchStops() - gTouch >= 2) {home(cc, p, "touch stopped at 144"); fell = true;}
             else if (trial && native_legacy_panel_off) {home(cc, p, "turned off within 30 s of 144"); fell = true;}
         }
         if (!gRuns) {__atomic_store_n(&gWatched, 0u, __ATOMIC_RELEASE); break;}
@@ -292,8 +352,16 @@ extern "C" unsigned liuqin_panel_set(unsigned hz) {
         snprintf(gWhy, sizeof gWhy, "no: the display clock did not change");
         return 120;
     }
+    gTouch = touchStops();
+    if (!tell(p, true)) {
+        divide(cc, gHomeMdp);
+        gRefused = true;
+        snprintf(gWhy, sizeof gWhy, "no: the panel's setting was not sent");
+        return 120;
+    }
     if (!write(p, gFast)) {
         divide(cc, gHomeMdp);
+        (void)tell(p, false);
         snprintf(gWhy, sizeof gWhy, "no: the line counter stands still");
         return 120;
     }
@@ -372,7 +440,9 @@ extern "C" size_t liuqin_panel_report(char *out, size_t capacity) {
     }
     for (const auto &d : dsis) {
         if (!d.w.map) continue;
-        text.registers(d.name, d.w, 0x000, 0x040);
+        text.registers(d.name, d.w, 0x000, 0x054);
+        text.registers(d.name, d.w, 0x084, 0x088);
+        text.registers(d.name, d.w, 0x100, 0x108);
         text.registers(d.name, d.w, 0x0b8, 0x0c8);
         text.registers(d.name, d.w, 0x10c, 0x124);
         text.registers(d.name, d.w, 0x1e4, 0x1f0);

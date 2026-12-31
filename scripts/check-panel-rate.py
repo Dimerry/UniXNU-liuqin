@@ -39,6 +39,10 @@ enum {KERN_SUCCESS};
 inline int kernel_thread_start(void (*f)(void *, wait_result_t), void *, thread_t *) {gThread = f; ++gThreads; return 0;}
 inline void thread_deallocate(thread_t) {}
 inline unsigned gNo144;
+typedef uint32_t ppnum_t; typedef int boolean_t;
+#define PAGE_SHIFT 14
+#define PAGE_SIZE 16384u
+inline uint32_t gPage[0x400]; inline bool gKernels;
 inline bool PE_parse_boot_argn(const char *name, void *to, unsigned) {if (strcmp(name, "panel-144") || !gNo144) return false; *(unsigned *)to = 0; return true;}
 enum {kIOMapAnywhere = 1, kIOMapInhibitCache = 2};
 inline uint32_t gCc[0x4000], gIntf[2][0x400], gDsi[2][0x400], gTop[0x400], gCtl[0x400], gRsc[0x4000], gDb[0x8000];
@@ -49,7 +53,7 @@ struct IODeviceMemory {
 	static IODeviceMemory *withRange(uint64_t b, uint64_t) {return new IODeviceMemory{b};}
 	IOMemoryMap *map(int) {
 		uint32_t *to = base == 0xaf00000 ? gCc : base == 0xae36000 ? gIntf[0] : base == 0xae37000 ? gIntf[1] : base == 0xae94000 ? gDsi[0] : base == 0xae96000 ? gDsi[1]
-			: base == 0xae01000 ? gTop : base == 0xae16000 ? gCtl : base == 0x17a20000 ? gRsc : base == 0x80860000 ? gDb : nullptr;
+			: base == 0xae01000 ? gTop : base == 0xae16000 ? gCtl : base == 0x17a20000 ? gRsc : base == 0x80860000 ? gDb : base == 0xf5fff000 ? gPage : nullptr;
 		assert(to);
 		if (to != gCc) gDisplayMapped = true;
 		++gMaps; return new IOMemoryMap{to};
@@ -63,7 +67,7 @@ TEST = r"""
 #include "LiuqinPanelRate.cpp"
 #include <vector>
 static uint64_t gFrameNs, gBegan; static uint32_t gFrame; static bool gCounts = true; static unsigned gStalls, gLatches;
-static bool gDry, gDeaf; static unsigned gVotes, gWrongRate;
+static bool gDry, gDeaf, gSettingLost, gBusy2; static unsigned gSetting; static uint64_t gRan; static unsigned gVotes, gWrongRate;
 extern "C" {
 bool sm8550_apps_smmu_lock(void) {return true;} void sm8550_apps_smmu_unlock(void) {}
 int qcom_cmd_db_find(const uint8_t *, size_t, const char *name, QcomRpmhResource *out) {out->address = !strcmp(name, "mxc.lvl") ? 1 : !strcmp(name, "mmcx.lvl") ? 2 : 0; return !out->address;}
@@ -72,7 +76,9 @@ QcomRscLayout qcom_rsc_layout(uint32_t) {return {};}
 unsigned qcom_rpmh_active_request(const QcomRscLayout *, unsigned tcs, const uint32_t *a, const uint32_t *v, unsigned n, QcomRpmhWrite *w, unsigned) {
 	assert(tcs == 2 && n == 1 && *v == 7); gVotes |= *a; *w = {0, 0}; return 1;}
 unsigned qcom_rpmh_finish(const QcomRscLayout *, unsigned, QcomRpmhWrite *w, unsigned) {*w = {0, 0}; return 1;}
-volatile uint32_t native_legacy_panel_off;
+volatile uint32_t native_legacy_panel_off, native_touch_wake_diag[6];
+boolean_t pmap_valid_page(ppnum_t page) {return gKernels || page != 0xf5fff000u >> 14;}
+volatile uint32_t native_ufs_dpu_smmu[24] = {1u << 31, 0, 0, 0, 0, 0, 1u << 16}, native_ufs_dpu_state;
 static unsigned gFollowed;
 void native_legacy_panel_follow(unsigned hz) {gFollowed = hz;}
 }
@@ -91,8 +97,24 @@ static void frameBegins() {
 	if (line == 374) assert(mdpKhz() >= 424500 && mdpKhz() <= 500100 && gVotes == 3);
 	gFrameNs = uint64_t(double(gIntf[0][3]) * 1e9 / (120.0 * 448 * 3122)); if (gWrongRate) gFrameNs = 1000000000 / gWrongRate; gCtl[0x18 / 4] = 0; ++gLatches;
 }
+// The links' command engines: a write of 1 to the end's bit clears it (the other end's bit always stands here), both triggers begin one
+// transfer, which the panel takes when it is the vendor's packets in low power below the picture.
+static void links() {
+	for (auto &d : gDsi) if (d[0x110 / 4] == 1) d[0x110 / 4] = 0x10000;
+	const uint32_t go = gDsi[0][0x90 / 4] + gDsi[1][0x90 / 4]; if (!go) return;
+	assert(go == 2 && gVotes == 3);
+	for (unsigned k = 0; k < 2; ++k) {
+		uint32_t *d = gDsi[k]; assert(d[0x3c / 4] == (k ? 0x94000000 : 0xd4000000) && d[0x100 / 4] == (1u << 28 | 3097) && d[0x48 / 4] == 0xf5fff000 && d[0x4c / 4] == 24);
+		assert(d[0x110 / 4] == 0x10000 && (d[0x84 / 4] & 7) == 4); d[0x90 / 4] = 0; if (!gSettingLost) d[0x110 / 4] |= 1;
+	}
+	if (gSettingLost) return;
+	const uint8_t *b = (const uint8_t *)gPage; const uint8_t head[4] = {2, 0, 0x39, 0x40}, last[4] = {2, 0, 0x39, 0xc0};
+	assert(!memcmp(b, head, 4) && !memcmp(b + 8, head, 4) && !memcmp(b + 16, last, 4) && b[4] == 0xff && b[5] == 0x10 && b[12] == 0xb3 && b[20] == 0xb2);
+	gSetting = b[13] == 0 && b[21] == 0 ? 144 : b[13] == 0x40 && b[21] == 0x91 ? 120 : 0; assert(gSetting);
+}
 void IODelay(unsigned us) {
 	assert(!gHeld);
+	links(); if (gBusy2 && gNow - gRan > 2000000) gRan = gNow += 41000000;   // 2 ms of the processor, 41 ms without
 	gNow += us * 1000 + 700;
 	if (gStalls && gNow % 9973 < 40) gNow += gStalls * 1000;   // the thread was off the processor
 	gTop[5] &= ~gTop[6]; gTop[6] = 0;
@@ -109,7 +131,7 @@ static std::vector<unsigned> ask(double hz, uint32_t line, uint32_t frame) {
 // The registers as the vendor's formulas give them for 120 Hz, with the display clock at 375 MHz.
 static void vendor120() {
 	for (auto &i : gIntf) {memset(i, 0, sizeof i); i[2] = 448 << 16 | 2; i[3] = 448 * 3122; i[5] = 896; i[7] = 216 * 448; i[9] = 3096 * 448 - 1; i[0x3c / 4] = 347 << 16 | 48; i[0x170 / 4] = 3121 * 448 + 1;}
-	for (auto &d : gDsi) {memset(d, 0, sizeof d); d[9] = 348 << 16 | 48; d[0x2c / 4] = 3121u << 16 | 447;}
+	for (auto &d : gDsi) {memset(d, 0, sizeof d); d[9] = 348 << 16 | 48; d[0x2c / 4] = 3121u << 16 | 447; d[1] = 0x1f7; d[2] = 8; d[0x28 / 4] = 0xc1800d8; d[0x3c / 4] = 0x14000000; d[0x110 / 4] = 0x10000;}
 	memset(gCtl, 0, sizeof gCtl); memset(gTop, 0, sizeof gTop); gCtl[0xf4 / 4] = 6; gCc[4] = 58; gCc[5] = 0x9800; gCc[0x80f0 / 4] = 1 << 8 | 5;
 	gRuns = gRefused = false; gWatched = 0; gThread = nullptr; native_legacy_panel_off = 0; gFollowed = 0;
 }
@@ -163,7 +185,7 @@ int main() {
 	gStalls = 0;
 	// The report fits, ends in a line, and says both rates; a small buffer is not overrun.
 	ask(120, 448, 448 * 3122); char text[4096]; for (auto &b : gDsi) for (auto &v : b) v = 0xffffffff;
-	gDsi[0][0x1e4 / 4] = gDsi[1][0x1e4 / 4] = 0;   // nothing waits to be taken over
+	for (auto &d : gDsi) d[0x1e4 / 4] = d[0x90 / 4] = 0;   // nothing waits to be taken over
 	size_t n = liuqin_panel_report(text, sizeof text); assert(n == strlen(text) && n < 3500 && text[n - 1] == '\n');
 	assert(strstr(text, "\npanel: 1") && !strncmp(text, "144 Hz: ", 8) && strstr(text, "macOS 77 Hz") && strstr(text, "dsi1+2a0") && strstr(text, "mdp+80ec"));
 	char small[64]; memset(small, 'x', sizeof small); n = liuqin_panel_report(small, 40); assert(n == 39 && !small[39] && small[40] == 'x'); assert(!gMaps);
@@ -177,7 +199,7 @@ int main() {
 	vendor120(); assert((ask(120, 448, 448 * 3122) == V{60, 120, 144})); assert(!strcmp(gWhy, "ready") && !gLatches);
 	auto fast = [] {return gFrameNs < 7000000 && gIntf[1][2] >> 16 == 374 && gDsi[1][0x2c / 4] == (3121u << 16 | 373) && mdpKhz() == 450000;};
 	auto slow = [] {uint32_t i0[0x400], d0[0x400], cfg = gCc[0x80f0 / 4]; memcpy(i0, gIntf[1], sizeof i0); memcpy(d0, gDsi[1], sizeof d0); const uint32_t db = d0[0x1e8 / 4];
-		vendor120(); gDsi[1][0x1e8 / 4] = db; return gFrameNs > 8000000 && !memcmp(i0, gIntf[1], sizeof i0) && !memcmp(d0, gDsi[1], sizeof d0) && cfg == gCc[0x80f0 / 4];};
+		vendor120(); gDsi[1][0x1e8 / 4] = db; for (unsigned at : {0x48, 0x4c, 0x50, 0x110}) gDsi[1][at / 4] = d0[at / 4]; return gFrameNs > 8000000 && !memcmp(i0, gIntf[1], sizeof i0) && !memcmp(d0, gDsi[1], sizeof d0) && cfg == gCc[0x80f0 / 4];};
 	assert(liuqin_panel_set(120) == 120 && liuqin_panel_set(60) == 60 && !gLatches);
 	assert(liuqin_panel_set(144) == 144 && fast() && gLatches == 1 && gThreads == 1 && !gMaps);
 	assert(liuqin_panel_set(144) == 144 && gLatches == 1);
@@ -192,6 +214,16 @@ int main() {
 	assert(liuqin_panel_set(144) == 120 && strstr(gWhy, "dry at once") && !gThread); gDry = false; assert(slow());
 	gWrongRate = 100; assert(liuqin_panel_set(144) == 120 && strstr(gWhy, "not reached") && strstr(gWhy, "did not come back")); gWrongRate = 0; vendor120();
 	gCounts = false; assert(liuqin_panel_set(144) == 120); gCounts = true; assert(slow());
+	// The touch controller: one watchdog is its own affair, two send the panel back, and the setting that keeps it going comes first.
+	assert(liuqin_panel_set(144) == 144 && gSetting == 144); native_touch_wake_diag[2] = native_touch_wake_diag[2] + 1; native_legacy_panel_off = 1; gThread(nullptr, 0);
+	assert(strstr(gWhy, "turned off") && gSetting == 120); assert(slow());
+	assert(liuqin_panel_set(144) == 144); native_touch_wake_diag[2] = native_touch_wake_diag[2] + 2; gThread(nullptr, 0);
+	assert(gFollowed == 120 && strstr(gWhy, "touch stopped") && gSetting == 120 && liuqin_panel_set(144) == 120); assert(slow());
+	const unsigned latches = gLatches; gSettingLost = true; assert(liuqin_panel_set(144) == 120 && gLatches == latches && strstr(gWhy, "not sent")); gSettingLost = false; vendor120();
+	gKernels = true; assert(liuqin_panel_set(144) == 120 && gLatches == latches); gKernels = false; assert(slow());
+	native_ufs_dpu_state = 1u << 31; assert(liuqin_panel_set(144) == 120 && gLatches == latches); native_ufs_dpu_state = 0; assert(slow());
+	// Few looks on a busy processor: it goes on until there is a measurement.
+	gBusy2 = true; gRan = gNow; assert(liuqin_panel_set(144) == 144 && gRuns); gBusy2 = false; assert(liuqin_panel_set(120) == 120 && strstr(gWhy, "back at 120")); gThread(nullptr, 0); assert(slow());
 	// Any register that is something else: 144 is not offered, and choosing it does nothing.
 	const struct {uint32_t *at; uint32_t value; const char *why;} others[] = {
 		{&gIntf[1][2], 449 << 16 | 2, "interface 2 register 0x8"}, {&gIntf[0][7], 216 * 448 + 3, "0x1c"}, {&gIntf[1][9], 3096 * 448, "0x24"}, {&gIntf[0][0x170 / 4], 3121 * 448, "0x170"},

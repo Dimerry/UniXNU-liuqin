@@ -52,8 +52,9 @@ static inline unsigned lq_panel_offer(uint32_t measured_mhz, uint32_t line, uint
 
 /* ---- The panel at 144 Hz ----
  * The vendor's driver changes the front porch in the display controller's two interfaces and in the two DSI controllers, all taken over at
- * the next frame, and nothing at the link. It also sends the panel its "pen" setting for the new rate, which 30, 48 and 90 Hz share and 60
- * and 120 Hz share: the panel follows the timing by itself, and that setting is not sent here. From 120 Hz only the line gets shorter. */
+ * the next frame, and nothing at the link. From 120 Hz only the line gets shorter. It also sends the panel a setting for the new rate
+ * (qcom,mdss-dsi-dispparam-pen-144hz-command and its like). The picture does without it, but the touch controller is part of the same chip:
+ * without the setting its firmware's watchdog ran out 0.3 s after the change, and no touch came until the end (0.5.10). */
 #define LQ_PANEL_LINE_120 448u
 #define LQ_PANEL_LINE_144 374u
 #define LQ_PANEL_LINES 3122u
@@ -62,6 +63,19 @@ static inline unsigned lq_panel_offer(uint32_t measured_mhz, uint32_t line, uint
  * where the fetch for the next picture begins. */
 #define LQ_PANEL_INTF_REGS 8u
 static const uint16_t lq_panel_intf_offset[LQ_PANEL_INTF_REGS] = {0x008, 0x00c, 0x014, 0x01c, 0x024, 0x02c, 0x034, 0x170};
+
+/* The setting for 144 Hz, or for 120 and 60 Hz: three long DCS writes of two bytes, the same for both makers' panels, each with the DSI
+ * controller's header (length, type 0x39, 0x40 long, 0x80 the last; dsi_message_tx). */
+#define LQ_PANEL_SETTING_WORDS 6u
+static inline void lq_panel_setting(unsigned fast, uint32_t out[LQ_PANEL_SETTING_WORDS])
+{
+    const uint8_t bytes[3][2] = {{0xff, 0x10}, {0xb3, (uint8_t)(fast ? 0x00 : 0x40)}, {0xb2, (uint8_t)(fast ? 0x00 : 0x91)}};
+    unsigned i;
+    for (i = 0; i < 3u; ++i) {
+        out[2u * i] = 2u | 0x39u << 16 | (i == 2u ? 0xc0u : 0x40u) << 24;
+        out[2u * i + 1u] = bytes[i][0] | (uint32_t)bytes[i][1] << 8 | 0xffff0000u;
+    }
+}
 
 /* The values for 144 Hz from those of 120 Hz. Returns 0, or 1 + the index of the register that is not what the vendor's formulas give. */
 static inline unsigned lq_panel_intf_144(const uint32_t in[LQ_PANEL_INTF_REGS], uint32_t out[LQ_PANEL_INTF_REGS])
