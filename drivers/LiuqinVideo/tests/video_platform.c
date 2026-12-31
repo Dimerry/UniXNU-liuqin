@@ -3,6 +3,7 @@
  * complete, branches report CLK_OFF from their enable bit, GDSCs report power-up and power-down in their CFG register. */
 #include "LiuqinVideoCc.h"
 #include "LiuqinVideoSmmu.h"
+#include "LiuqinVideoSecure.h"
 #include <errno.h>
 #include <assert.h>
 #include <stdio.h>
@@ -147,6 +148,14 @@ static void check_smmu(void)
     assert(smmu[0xc08 / 4] == 4 && smmu[0x808 / 4] == 0x84002180u && smmu[0xc0c / 4] == 4 && smmu[0x80c / 4] == 0x84002187u);
     struct liuqin_video_smmu_domain again;
     assert(liuqin_video_smmu_pick(&io, sids, 2, 0x400, &again) == -EBUSY);
+    /* the encoder's own stream goes to another bank with another ASID, beside the first domain */
+    const uint16_t secure = LIUQIN_VIDEO_SECURE_SID;
+    assert(!liuqin_video_smmu_pick(&io, &secure, 1, 0x400, &again) && again.bank == 5 && again.slots[0] == 4);
+    smmu[(pages + 4) * 1024] = 1; smmu[(pages + 4) * 1024 + 0x24 / 4] = 2u << 16;
+    assert(!liuqin_video_smmu_pick(&io, &secure, 1, 0x400, &again) && again.asid == 3);
+    assert(!liuqin_video_smmu_route(&io, &again) && smmu[0x810 / 4] == 0x84002184u && smmu[0xc10 / 4] == 5);
+    liuqin_video_smmu_unroute(&io, &again);
+    smmu[(pages + 4) * 1024] = 0; smmu[(pages + 4) * 1024 + 0x24 / 4] = 0;
     liuqin_video_smmu_unroute(&io, &d);
     assert(smmu[0x808 / 4] == 0 && smmu[0xc08 / 4] == (2u << 16) && !d.routed);
     /* a stream in use that only the mask makes the same is refused too */
@@ -166,10 +175,42 @@ static void check_smmu(void)
     printf("apps SMMU: bank, ASID and slots picked, routed with the mask, refused when taken, unrouted: ok\n");
 }
 
+/* The secure world's assign call, byte for byte as Linux's qcom_scm_assign_mem gives it, and the region's pieces. */
+static uint64_t u64(const uint8_t *p) {uint64_t v; memcpy(&v, p, 8); return v;}
+static uint32_t u32(const uint8_t *p) {uint32_t v; memcpy(&v, p, 4); return v;}
+static void check_secure(void)
+{
+    uint8_t page[LIUQIN_VIDEO_ASSIGN_BYTES + 8];
+    memset(page, 0xa5, sizeof page);
+    struct liuqin_video_assign call;
+    const struct liuqin_video_owner to[2] = {{LiuqinVmHlos, 6}, {LiuqinVmNonPixel, 4}};
+    assert(liuqin_video_assign_fill(page, 0x90000000, 0x8a0001000, 0x1000, to, 2, &call));
+    assert(call.a == 0x90000040 && call.b == 16 && call.c == 0x90000000 && call.more == 0x900000c0);
+    assert(u32(page) == 3 && u64(page + 64) == 0x8a0001000 && u64(page + 72) == 0x1000);
+    assert(u32(page + 128) == 3 && u32(page + 132) == 6 && u64(page + 136) == 0 && u64(page + 144) == 0);
+    assert(u32(page + 152) == 11 && u32(page + 156) == 4 && u64(page + 160) == 0 && u64(page + 168) == 0);
+    assert(u64(page + 192) == 4 && u64(page + 200) == 0x90000080 && u64(page + 208) == 48 && u64(page + 216) == 0);
+    assert(page[LIUQIN_VIDEO_ASSIGN_BYTES] == 0xa5);
+    assert(!liuqin_video_assign_fill(page, 0x90000010, 0x1000, 0x1000, to, 1, &call) && !liuqin_video_assign_fill(page, 0x90000000, 0x1800, 0x1000, to, 1, &call));
+    /* 7 arguments, the first, third and fifth of them pointers it reads */
+    assert(LIUQIN_SCM_ASSIGN_ARGINFO == (7u | 1u << 4 | 1u << 8 | 1u << 12));
+    uint32_t taken = 0, first = liuqin_video_secure_take(&taken, 204800);
+    assert(first == 0x25700000);
+    for (unsigned i = 1; i < LIUQIN_VIDEO_SECURE_PIECES; ++i) assert(liuqin_video_secure_take(&taken, 204800) == first + i * LIUQIN_VIDEO_SECURE_PIECE);
+    assert(!liuqin_video_secure_take(&taken, 204800));
+    assert(liuqin_video_secure_give(&taken, first + LIUQIN_VIDEO_SECURE_PIECE) && !liuqin_video_secure_give(&taken, first + LIUQIN_VIDEO_SECURE_PIECE));
+    assert(liuqin_video_secure_take(&taken, 1) == first + LIUQIN_VIDEO_SECURE_PIECE);
+    assert(!liuqin_video_secure_give(&taken, 0x25800000) && !liuqin_video_secure_give(&taken, first + 4096) && !liuqin_video_secure_give(&taken, 0));
+    taken = 0;
+    assert(!liuqin_video_secure_take(&taken, LIUQIN_VIDEO_SECURE_PIECE + 1) && !taken);
+    printf("secure memory: the assign call and the region's pieces: ok\n");
+}
+
 int main(void)
 {
     check_power_on();
     check_pll_timeout();
     check_smmu();
+    check_secure();
     return 0;
 }

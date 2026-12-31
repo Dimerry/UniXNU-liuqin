@@ -44,10 +44,47 @@ index d31d157..16ff123 100644
  /* iris_sys_error_handler: deinit, then init again. */
  void qcom_iris_core_recover(struct qcom_iris_core *);
  #ifdef __cplusplus
+diff --git a/include/QcomIrisDevice.h b/include/QcomIrisDevice.h
+index 2cbe131..5033757 100644
+--- a/include/QcomIrisDevice.h
++++ b/include/QcomIrisDevice.h
+@@ -30,6 +30,6 @@ int QcomIrisDeviceSend(const void *message, uint32_t size);
+ bool QcomIrisDeviceWait(struct qcom_iris_session *, unsigned milliseconds);
+ void QcomIrisDeviceSignal(struct qcom_iris_session *);
+ /* Internal buffers for the session ops' allocate and release: handle is a QcomIrisBuffer. */
+-int QcomIrisDeviceAllocateInternal(uint32_t bytes, uint64_t *device_addr, void **handle);
++int QcomIrisDeviceAllocateInternal(uint32_t type, uint32_t bytes, uint64_t *device_addr, void **handle);
+ void QcomIrisDeviceReleaseInternal(void *handle);
+ #endif
+diff --git a/include/QcomIrisSession.h b/include/QcomIrisSession.h
+index 2d0d150..de42b48 100644
+--- a/include/QcomIrisSession.h
++++ b/include/QcomIrisSession.h
+@@ -82,8 +82,9 @@ struct qcom_iris_session_ops {
+     void *context;
+     /* Writes a message to the command queue and raises the interrupt. */
+     int (*send)(void *context, const void *message, uint32_t size);
+-    /* An internal buffer the firmware alone uses: device address and an opaque handle. */
+-    int (*allocate)(void *context, uint32_t bytes, uint64_t *device_addr, void **handle);
++    /* An internal buffer the firmware alone uses, of a type of enum qcom_iris_buffer (the platform may keep one in memory of its own):
++     * device address and an opaque handle. */
++    int (*allocate)(void *context, uint32_t type, uint32_t bytes, uint64_t *device_addr, void **handle);
+     void (*release)(void *context, void *handle);
+     /* Waits for the session's response (close, stop): returns true when signal() was called, false at the timeout. */
+     bool (*wait)(void *context, struct qcom_iris_session *session, unsigned milliseconds);
 diff --git a/kernel/IrisMedia.cpp b/kernel/IrisMedia.cpp
-index b88da5a..b3fe48c 100644
+index b88da5a..c97ffa0 100644
 --- a/kernel/IrisMedia.cpp
 +++ b/kernel/IrisMedia.cpp
+@@ -299,7 +299,7 @@ void sessionFailed(void *, struct qcom_iris_session *is, uint32_t error) {
+ 
+ /* ---- the session ops' plumbing ---- */
+ int opSend(void *, const void *message, uint32_t size) { return QcomIrisDeviceSend(message, size); }
+-int opAllocate(void *, uint32_t bytes, uint64_t *address, void **handle) { return QcomIrisDeviceAllocateInternal(bytes, address, handle); }
++int opAllocate(void *, uint32_t type, uint32_t bytes, uint64_t *address, void **handle) { return QcomIrisDeviceAllocateInternal(type, bytes, address, handle); }
+ void opRelease(void *, void *handle) { QcomIrisDeviceReleaseInternal(handle); }
+ bool opWait(void *, struct qcom_iris_session *is, unsigned ms) { return QcomIrisDeviceWait(is, ms) || is->responded; }
+ void opSignal(void *, struct qcom_iris_session *is) { QcomIrisDeviceSignal(is); }
 @@ -328,10 +328,13 @@ int openIris(Media *m) {
      m->ops.input_done = inputDone; m->ops.output_done = outputDone; m->ops.settings_change = settingsChange; m->ops.failed = sessionFailed;
  #ifdef QCOM_IRIS_ENABLE_ENCODER
@@ -969,7 +1006,7 @@ index 4751d99..b07a8bd 100644
  static volatile struct qcom_iris_queue_table *table(const struct qcom_iris_queues *q)
  {
 diff --git a/src/IrisSession.c b/src/IrisSession.c
-index 16eb8ce..1ec6a99 100644
+index 16eb8ce..3e0f331 100644
 --- a/src/IrisSession.c
 +++ b/src/IrisSession.c
 @@ -31,6 +31,16 @@ struct cap_def {uint8_t id; int64_t min, max, value; uint32_t hfi_id, flags; uin
@@ -1051,6 +1088,15 @@ index 16eb8ce..1ec6a99 100644
          /* iris_hfi_gen2_set_num_comv */
          const uint32_t comv = s->fw_min_count ? s->fw_min_count : s->output_min_count;
          const int r = property_u32(s, HFI_PROP_COMV_BUFFER_COUNT, HFI_PORT_BITSTREAM, HFI_PAYLOAD_U32, comv);
+@@ -497,7 +521,7 @@ static int create_internal(struct qcom_iris_session *s, uint32_t type)
+         struct qcom_iris_internal *b = NULL;
+         for (unsigned k = 0; k < QcomIrisInternalMax && !b; ++k) if (!s->internal[k].type) b = &s->internal[k];
+         if (!b) return -ENOSPC_;
+-        const int made = s->ops->allocate(s->ops->context, size, &b->device_addr, &b->handle);
++        const int made = s->ops->allocate(s->ops->context, type, size, &b->device_addr, &b->handle);
+         if (made) return made < 0 ? made : -ENOMEM_;   /* the platform's own reason where it gives one */
+         b->type = type; b->index = i; b->size = size; b->queued = false; b->pending_release = false;
+     }
 @@ -689,8 +713,11 @@ static const uint32_t dec_in_av1[] = {HFI_PROP_BITSTREAM_RESOLUTION, HFI_PROP_CR
      HFI_PROP_BUFFER_FW_MIN_OUTPUT_COUNT, HFI_PROP_PROFILE, HFI_PROP_LEVEL, HFI_PROP_TIER,
      HFI_PROP_AV1_FILM_GRAIN_PRESENT, HFI_PROP_AV1_SUPER_BLOCK_ENABLED, HFI_PROP_SIGNAL_COLOR_INFO};
@@ -1252,11 +1298,37 @@ index b58244d..84088d6 100644
  
      /* the firmware refuses the init; then nobody answers */
      qcom_iris_core_deinit(&core);
+diff --git a/tests/media_host.cpp b/tests/media_host.cpp
+index 516b1ac..7331e1c 100644
+--- a/tests/media_host.cpp
++++ b/tests/media_host.cpp
+@@ -37,7 +37,7 @@ void QcomIrisDeviceRelease(QcomIrisBuffer *) { ++unmaps; }
+ int QcomIrisDeviceSend(const void *, uint32_t) { return 0; }
+ bool QcomIrisDeviceWait(struct qcom_iris_session *, unsigned) { return true; }
+ void QcomIrisDeviceSignal(struct qcom_iris_session *) {}
+-int QcomIrisDeviceAllocateInternal(uint32_t, uint64_t *, void **) { return -1; }
++int QcomIrisDeviceAllocateInternal(uint32_t, uint32_t, uint64_t *, void **) { return -1; }
+ void QcomIrisDeviceReleaseInternal(void *) {}
+ 
+ /* ---- the core and the session ---- */
 diff --git a/tests/session_host.c b/tests/session_host.c
-index 8f4708f..740bd02 100644
+index 8f4708f..6445c23 100644
 --- a/tests/session_host.c
 +++ b/tests/session_host.c
-@@ -52,6 +52,11 @@ static void input_done(void *c, struct qcom_iris_session *s, const struct qcom_i
+@@ -30,9 +30,11 @@ static int send(void *c, const void *m, uint32_t n)
+     return 0;
+ }
+ static uint64_t next_addr = 0x30000000;
+-static int allocate(void *c, uint32_t bytes, uint64_t *addr, void **handle)
++static uint32_t allocated_types;   /* bits of enum qcom_iris_buffer */
++static int allocate(void *c, uint32_t type, uint32_t bytes, uint64_t *addr, void **handle)
+ {
+     (void)c;
++    allocated_types |= 1u << type;
+     *addr = next_addr;
+     next_addr += (bytes + 4095) & ~4095u;
+     *handle = (void *)(uintptr_t)++allocated;
+@@ -52,6 +54,11 @@ static void input_done(void *c, struct qcom_iris_session *s, const struct qcom_i
  static void output_done(void *c, struct qcom_iris_session *s, const struct qcom_iris_frame *f) {(void)c; (void)s; outputs[output_count++] = *f;}
  static void settings_change(void *c, struct qcom_iris_session *s, const struct qcom_iris_stream_info *i) {(void)c; (void)s; info = *i; changed = true;}
  static void failed(void *c, struct qcom_iris_session *s, uint32_t e) {(void)c; (void)s; printf("failed %#x\n", e); assert(0);}
@@ -1268,7 +1340,7 @@ index 8f4708f..740bd02 100644
  static const struct qcom_iris_session_ops ops = {NULL, send, allocate, release, wait, signal, input_done, output_done, settings_change, failed};
  
  /* a firmware message of one or more packets */
-@@ -132,7 +137,7 @@ static void decoder(void)
+@@ -132,7 +139,7 @@ static void decoder(void)
      const int released_bin = find(out_before, HFI_CMD_BUFFER, HFI_PORT_BITSTREAM);
      assert(released_bin > stride && (sent[released_bin].buffer.flags & HFI_BUF_HOST_FLAG_RELEASE));
      const int resume = find(out_before, HFI_CMD_RESUME, HFI_PORT_BITSTREAM);
@@ -1277,7 +1349,7 @@ index 8f4708f..740bd02 100644
      const int raw_start = find(out_before, HFI_CMD_START, HFI_PORT_RAW);
      assert(raw_start > resume);
      unsigned dpb = 0;
-@@ -163,7 +168,7 @@ static void decoder(void)
+@@ -163,7 +170,7 @@ static void decoder(void)
      assert(outputs[1].last && !outputs[1].error && (s.sub_state & QcomIrisSubDrainLast));
      const unsigned resume_before = count;
      assert(!qcom_iris_decoder_resume(&s) && !s.sub_state);
@@ -1286,7 +1358,7 @@ index 8f4708f..740bd02 100644
             sent[resume_before + 1].type == HFI_CMD_RESUME && sent[resume_before + 1].port == HFI_PORT_RAW);
  
      /* stop the output side, then close: every internal buffer released */
-@@ -182,7 +187,12 @@ static void encoder(void)
+@@ -182,7 +189,12 @@ static void encoder(void)
      count = 0;
      qcom_iris_session_init(&s, &ops, &header_id, &packet_id, 2, true, QcomIrisCodecHevc, 4);
      assert(!qcom_iris_session_open(&s));
@@ -1300,7 +1372,7 @@ index 8f4708f..740bd02 100644
      assert(qcom_iris_encoder_set_format(&s, 1920, 1080, 1984, 1088, 30) == -22);   /* the stride is not a multiple of 128 */
      assert(!qcom_iris_encoder_set_format(&s, 1920, 1080, 2048, 1088, 60));
      assert(!qcom_iris_session_set_cap(&s, QcomIrisCapBitrate, 8000000));
-@@ -200,22 +210,59 @@ static void encoder(void)
+@@ -200,22 +212,60 @@ static void encoder(void)
      const int color_full = find(before, HFI_PROP_SIGNAL_COLOR_INFO, HFI_PORT_RAW);
      assert(color_full >= 0 && sent[color_full].payload_info == HFI_PAYLOAD_32_PACKED && sent[color_full].payload0 == 0x36000003u);
      assert(qcom_iris_encoder_set_color_range(&s, false) == -22);   /* rejected while input port is streaming */
@@ -1320,6 +1392,7 @@ index 8f4708f..740bd02 100644
 -    assert(arp > rc && sent[arp].buffer.type == HFI_BUFFER_ARP);
 -    const unsigned out_before = count;
 +    assert(sent[arp].buffer.type == HFI_BUFFER_ARP);
++    assert(allocated_types & 1u << QcomIrisBufArp);   /* named to the platform, whose memory for it is another */
 +#ifndef QCOM_IRIS_VPU20
 +    assert(arp > rc);
      assert(!qcom_iris_encoder_start_output(&s) && s.state == QcomIrisStreaming);
@@ -1364,7 +1437,7 @@ index 8f4708f..740bd02 100644
  #ifdef QCOM_IRIS_ENABLE_ENCODER
      /* Encoder STOP on HFI_PORT_RAW pauses INPUT, not OUTPUT; ARP release-done on HFI_PORT_NONE destroys ARP buffer. */
 diff --git a/tests/vthost_host.cpp b/tests/vthost_host.cpp
-index 0ba87b9..f2e3a48 100644
+index 0ba87b9..a711eae 100644
 --- a/tests/vthost_host.cpp
 +++ b/tests/vthost_host.cpp
 @@ -25,9 +25,11 @@
@@ -1429,6 +1502,15 @@ index 0ba87b9..f2e3a48 100644
      if (!fw.encoder) {
          if (!fw.sentSettingsChange && !fw.pendingInputs.empty()) {
              fw.sentSettingsChange = true;
+@@ -445,7 +457,7 @@ void QcomIrisDeviceRelease(QcomIrisBuffer *b) {
+     gIovaMap.erase(b->iova);
+     memset(b, 0, sizeof *b);
+ }
+-int QcomIrisDeviceAllocateInternal(uint32_t bytes, uint64_t *device_addr, void **handle) {
++int QcomIrisDeviceAllocateInternal(uint32_t, uint32_t bytes, uint64_t *device_addr, void **handle) {
+     uint32_t *h = static_cast<uint32_t *>(malloc(sizeof(uint32_t)));
+     *h = gNextIova;
+     *device_addr = gNextIova;
 @@ -581,6 +593,9 @@ static void fwHandleCmd(const void *message, uint32_t size) {
          case HFI_PROP_PROFILE:
              fw.sawProfile = p->payload[0];

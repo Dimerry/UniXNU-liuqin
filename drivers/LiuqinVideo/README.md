@@ -4,8 +4,10 @@ The video processor (VPU 2.0, "iris") of the Xiaomi Pad 6 Pro under macOS: H.264
 by the hardware, for every program that uses VideoToolbox. The screen recording of macOS is one of them.
 
 **On the tablet (0.5.1) it decodes HEVC, 8-bit and 4K 10-bit. The encoder is off unless asked for:** 0.5.2, the first version that
-gives it pictures, stopped the whole tablet at the login, where a remote desktop program tries the encoder. The cause is not found
-yet; reports/installer-runs.md has the details. `scripts/hw-encoder-test/run.sh` tries it step by step.
+gives it pictures, stopped the whole tablet at the login, where a remote desktop program tries the encoder, and so did 0.5.4 at the
+first picture of a test, after a bus error of the VPU. The likely cause, dealt with from 0.5.5 on but not yet tried on the tablet: the
+encoder's ARP buffer needs protected memory behind a stream of its own (`LiuqinVideoSecure.h`). reports/installer-runs.md has the
+details, `scripts/hw-encoder-test/run.sh` tries it.
 
 | Part | Where from |
 | --- | --- |
@@ -14,6 +16,7 @@ yet; reports/installer-runs.md has the details. `scripts/hw-encoder-test/run.sh`
 | `LiuqinVideo.cpp`: registers, memory for the VPU, interrupt, rails, loading the firmware | after `package/VideoProbe.cpp` of UniXNU-sheng |
 | `LiuqinVideoCc.c`: clocks, power domains, resets | after UniXNU-sm8550-common's `Sm8550VideoCc.c`, with the registers of Linux' `videocc-sm8450.c` for the SM8475 |
 | `LiuqinVideoSmmu.c`: a context bank of the SMMU for the VPU's two streams | after UniXNU-sm8550-common's `Sm8550AppsSmmu.c`, with the mask that this chip's streams have |
+| `LiuqinVideoSecure.h`: the encoder's protected memory, given to the hypervisor's owner CP_NON_PIXEL at the first encoder session | what Qualcomm's device tree and driver do for this chip (`venus_sec_non_pixel`, stream 0x2184), and Linux' `qcom_scm_assign_mem` |
 | The firmware, `vpu20_4v.mbn`, signed by Xiaomi for this tablet | fetched by its SHA-256 (`scripts/stage-liuqin-video-firmware.py`); never in this repository |
 
 ## What the chip has not
