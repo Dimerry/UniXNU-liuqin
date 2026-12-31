@@ -8,7 +8,7 @@ set -u
 sysctl -n kern.hwencoder >/dev/null 2>&1 || { echo "This system has no kern.hwencoder."; exit 1; }
 encode=$(cd "$(dirname "$0")" && pwd)/hwencode; user=${SUDO_USER:-root}
 [ -x "$encode" ] || { echo "No $encode."; exit 1; }
-list=/var/tmp/hwencoder-test.txt
+list=/var/tmp/hwencode-list.txt
 [ "${1:-}" = again ] && rm -f "$list"
 if [ -s "$list" ]; then
     cat "$list"
