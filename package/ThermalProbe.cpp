@@ -65,6 +65,7 @@ uint64_t sheng_cpu_idle_mach(int cpu) __attribute__((weak_import));
 extern volatile uint32_t sheng_sched_low_power __attribute__((weak_import));
 // Its utility and background threads may wake an A710 core once every A510 is taken (liuqin-background-spill.patch).
 extern volatile uint32_t sheng_edge_bg_spill __attribute__((weak_import));
+extern volatile uint32_t sheng_edge_df_spill __attribute__((weak_import));
 // CpuFreqProbe.cpp: which rules are in use (kern.sched_profile), 0 for those of 0.4.10.
 extern volatile int32_t liuqin_sched_rules __attribute__((weak_import));
 void sheng_thermal_probe(void);
@@ -207,6 +208,7 @@ void heatThread(void *, wait_result_t) {
         const bool rules = &liuqin_sched_rules && liuqin_sched_rules != 0;
         if (&sheng_sched_low_power) sheng_sched_low_power = saver && rules;
         if (&sheng_edge_bg_spill) sheng_edge_bg_spill = !saver && rules;
+        if (&sheng_edge_df_spill) sheng_edge_df_spill = !saver && rules;
         bool now = false;
         int32_t mc[4];
         for (unsigned i = 0; i < 4; ++i) mc[i] = native_thermal_now[group[i]];

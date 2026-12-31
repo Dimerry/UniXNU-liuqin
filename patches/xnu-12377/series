@@ -50,3 +50,4 @@ liuqin-macos-necp-signing-identifier.patch
 liuqin-macos-boot-screen.patch
 liuqin-cpu-topology.patch
 liuqin-background-spill.patch
+liuqin-default-spill.patch
