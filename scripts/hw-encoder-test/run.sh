@@ -18,7 +18,7 @@ if [ -s "$list" ]; then
     echo "To start over: sudo bash $0 again"
     exit 0
 fi
-trap 'sysctl -w kern.hwencoder=0 >/dev/null' EXIT
+before=$(sysctl -n kern.hwencoder); trap 'sysctl -w kern.hwencoder="$before" >/dev/null' EXIT
 diag=/var/tmp/hwencode-diag; rm -f "$diag"-*.txt
 try() {   # SETTING codec width height pictures: true when every picture came back
     echo "begin $*" | tee -a "$list"; sync; sleep 1
