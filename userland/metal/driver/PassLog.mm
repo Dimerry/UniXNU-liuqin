@@ -52,7 +52,8 @@ bool PassLog::on(const adreno::Device *gpu) {
     return mach_absolute_time() - first < startTicks + allTicks;
 }
 
-adreno::Drawing PassLog::drawing() {
+adreno::Drawing PassLog::drawing(const adreno::Device *gpu) {
+    if (!gpu->limits.triesDrawing) return adreno::Drawing::Memory;
     const uint64_t now = mach_absolute_time();
     std::lock_guard lock(mutex);
     if (!began) began = now;
