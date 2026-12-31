@@ -333,7 +333,7 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
         if (ticks.contents) {
             adreno::writeTimestamp(commands, ticks.address + sizeof(uint64_t), true);
             timed.ticks = static_cast<const uint64_t *>(ticks.contents);
-            if (recording.logsPasses()) timed.what = (*drawing == adreno::Drawing::Tiles ? "tiles, " : "") + describe(rendering.renderArea, parts);
+            if (recording.logsPasses()) timed.what = (*drawing == adreno::Drawing::Tiles ? PassLog::inTiles : "") + describe(rendering.renderArea, parts);
             recording.timed(std::move(timed));
         }
         targets.writeBack(recording);

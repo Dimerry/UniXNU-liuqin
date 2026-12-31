@@ -13,6 +13,7 @@
 #include <vector>
 
 struct PassLog {
+    static constexpr const char *inTiles = "tiles, ";  // begins the text of a pass that was not drawn straight into memory
     struct Draw {
         std::string shader;
         uint32_t width, height;                        // of its scissor
