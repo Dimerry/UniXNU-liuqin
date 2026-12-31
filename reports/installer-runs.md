@@ -493,5 +493,6 @@
 
 ## 0.5.13（2027-01-01）：桌面合成固定直接画进内存（还没上平板）
 
+- 测试镜像 sha256 `10a53a11b64bec1e3c38df674c3b15ef5719f31b1f21683892efc7c7779a988c`，104726528 字节，只有 12 GB 的部分；代码 7bb552e。
 - WindowServer 的绘制不再由 Turnip 选，固定直接画进内存（`adreno::setDrawing`，Plugin.mm）。其他程序不变。
 - `gpu-passes=1` 现在只计时，不再轮流换画法；要比较画法用 `gpu-passes=2`。测试镜像带 `gpu-passes=1`，计时十分钟后自动停。
