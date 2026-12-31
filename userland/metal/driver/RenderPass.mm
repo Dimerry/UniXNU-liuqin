@@ -215,6 +215,10 @@ std::string RenderPass::describe(const VkRect2D &area, std::span<PassPart *const
         draws += part->drawCount;
         name = part->name ?: name;
     }
+    std::string pictures;
+    for (const PassPart *part : parts)
+        for (const std::string &one : part->pictures)
+            if (pictures.size() < 400) pictures += "; reads " + one;
     char text[256];
     int length = snprintf(text, sizeof text, "%ux%u of %ux%u, %u samples, %u draws, %s", area.extent.width, area.extent.height, _width, _height,
                           _samples, draws, name ?: "none");
@@ -224,7 +228,7 @@ std::string RenderPass::describe(const VkRect2D &area, std::span<PassPart *const
         length += snprintf(text + length, sizeof text - length, "; format %lu%s load %lu store %lu", one.texture->_shape.pixelFormat,
                            one.texture.isMemoryless ? " memoryless" : one.texture->_memory->_surface ? " surface" : "", one.load, one.store);
     }
-    return text;
+    return text + pictures;
 }
 
 void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) {

@@ -265,6 +265,7 @@ TextureShape shapeOf(MTLTextureDescriptor *descriptor) {
     return found;
 }
 
+- (const char *)layoutName { return _copied ? "copied" : _compressed ? "compressed" : _bytesPerRow ? "rows" : "tiled"; }
 - (bool)isMemoryless { return !_heap && _memory && _memory->_memoryless; }
 
 - (bool)bindAtOffset:(NSUInteger)offset {
