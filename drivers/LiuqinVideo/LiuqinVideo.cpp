@@ -656,7 +656,7 @@ namespace {
 int assign(uint64_t region, uint64_t bytes, const struct liuqin_video_owner *to, unsigned count)
 {
     IOBufferMemoryDescriptor *page = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
-        (IOOptionBits)kIODirectionInOut | (IOOptionBits)kIOMemoryPhysicallyContiguous, 4096, 0xfffff000u);
+        (IOOptionBits)kIODirectionInOut | (IOOptionBits)kIOMemoryPhysicallyContiguous, 4096, 0xfffffffffffff000ull);
     if (!page) return -ENOMEM;
     int rc = -ENOMEM;
     if (page->prepare() == kIOReturnSuccess) {
