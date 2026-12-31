@@ -605,4 +605,6 @@ Safari 播放媒体时显卡在 815 到 900 MHz、99% 忙，约每秒 116 个任
 
 - 画法选择（`userland/metal/driver/DrawingChoice.h`）：记满后忘掉最久没用的一半；窗口变大时相近的面积算同一种；在用的画法变慢或变快三成，或者另一种试出来更快，就很快再试一次。日志会写两种画法已知的用时。
 - 含调度线程的 `liuqin-default-spill.patch`：大核排队时，默认优先级的线程可以用空闲的 A510 核心。`sudo sysctl kern.sched_profile=0` 可以关掉。
+- 测试镜像 sha256 `92f842942ed54ed5effcc349c6e00437121b3d20c916fee41691d154e2df353e`，104730624 字节，只有 12 GB 的部分；代码 71d79bb，驱动 `641b1a2e…ac3a`，编译器 `d0704ce8…d447`（和 0.5.20 相同）。核对过镜像里的驱动和编译器，内核里有新调度的符号 `sheng_edge_df_spill`。
 - 只有编译和在电脑上的测试，效果没有测量。
+- MiPadTools 的面板在 `NSPopover` 自己的毛玻璃里又铺了一层同样大的 `NSVisualEffectView`（读代码得知）。去掉一层应该更省，但外观会不会变没有试过，所以没有改。
