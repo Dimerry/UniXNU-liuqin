@@ -105,7 +105,7 @@ aarch64-linux-gnu-strip --strip-debug linux-apfs-rw/apfs.ko
 | `scripts/check-cpu-levels.py`、`scripts/check-gpu-levels.py`、`scripts/check-heat-limit.py` | 处理器、三级缓存、显卡的升降频规则和过热限频。前两个在寄存器和负载的模型上跑真正的调频代码；电压是假设的，省多少电要在平板上量（`scripts/compare-sched.sh`） |
 | `scripts/check-video.py` | 硬件编解码：时钟和内存映射在寄存器模型上运行；QcomIris 自己的全部测试按这颗芯片的设置再跑一遍，包括 2880×1800 的编码。第一次会下载固定版本的源码 |
 | `scripts/check-copy-wait.py` | 内屏上由处理器复制的画面（分辨率和屏幕不同时）：显卡画完才复制，最多等 0.25 秒，不影响显卡自己的复制 |
-| `scripts/check-panel-rate.py` | 内屏的刷新率：在模型上量出 60、90、120、144 Hz（量的时候被打断也不会认错），显示没有供电时不碰寄存器；在系统设置里换刷新率时驱动做什么 |
+| `scripts/check-panel-rate.py` | 内屏的刷新率：在模型上量出 60、90、120、144 Hz（量的时候被打断也不会认错），显示没有供电时不碰寄存器；切到 144 Hz 和各种出错时退回 120 Hz（接口、链路和时钟的模型）；在系统设置里换刷新率时驱动做什么 |
 | `scripts/check-sheng-dp-host.py`、`scripts/check-sheng-dp-pipe-host.py` | 外接显示器：EDID、时序、链路参数和各处接线；显示控制器的寄存器模型拒绝 SM8475 没有的地址，并确认不碰内屏在用的部分 |
 | `scripts/check-installer-vm.py installer.img …` | 整个 `installer.img` 在一台虚拟平板里：别的内存和屏幕会被拒绝或标成社区适配（`--memory 8 --panel tm` 换一台虚拟平板走完全部步骤）；点触屏安装、中途断电、继续、从选择页进安装程序、联网更新、恢复安卓；`install-single look-single restore-single` 是 0 GB 的单系统。约 8 分钟 |
 
@@ -172,7 +172,7 @@ LIUQIN_RAM_GB=16 scripts/build-mac.sh pack 0.1.5
 | 页大小 | CPU 16 KiB，显卡 4 KiB；`liuqin_macos_4k_defconfig` 是 4 KiB 的备用配置，没有在平板上试过 | |
 | 存储、USB、触摸驱动的芯片参数 | SM8475 / 1800×2880 | 官方驱动写的是平板 6S Pro（SM8550）的值。存储、USB 取自 [jcs66/UniXNU-liuqin-ipados27](https://github.com/jcs66/UniXNU-liuqin-ipados27)（同型号真机）；`scripts/check-liuqin.py` 会拦截改回去的情况 |
 | 显卡驱动 | `gpu_backend = "m2v"` 是退路；镜像里另带 TurnipMetal，启动参数 `gpu-turnip=1` 时用它。`scripts/build-mac.sh` 编译过显卡驱动就会加上这个参数，第 21 次启动起一直在用 | 移植自 [yzddmr6/onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos) |
-| 画面 | 每帧由显卡转 90 度后显示（`dpu-scanout=0`、`fb-gpu=1`）。启动时量出屏幕真实的刷新率（启动程序留下的，应为 120 Hz），系统设置里可选 60 Hz 和这个值；`vsync=120` 是第一次用的值 | 原厂设备树 `m81_42_02_0b`、`m81_36_02_0a`：默认 120 Hz；还没有切换屏幕自己的频率，见 `package/LiuqinPanelRate.h` |
+| 画面 | 每帧由显卡转 90 度后显示（`dpu-scanout=0`、`fb-gpu=1`）。启动时量出屏幕真实的刷新率（启动程序留下的，应为 120 Hz），系统设置里可选 60 Hz 和这个值；时序寄存器和原厂 120 Hz 完全一致时还能选 144 Hz，这时才真正改屏幕的时序。`vsync=120` 是第一次用的值，`panel-144=0` 去掉 144 | 原厂设备树 `m81_42_02_0b`、`m81_36_02_0a`：默认 120 Hz；144 Hz 的时序取自原厂驱动，见 `package/LiuqinPanelRate.h` |
 | 设备编号 | `unique_chip_id = "required"`。安装程序按每台平板自己的序列号算出一个；从 Mac 启动时 `build-mac.sh boot` 第一次随机生成，存在 `seed-backup/chip-id`，以后一直用它 | 不要提交，也不要用公开的默认值 `00000001`：用它的机器硬件 UUID 都一样 |
 | 启动镜像 | 头部 v4，不超过 192 MiB（启动分区的大小） | |
 | 内核参数 | 总长不能超过 1000 字节；新行为尽量写成代码里的默认值（`package/BootWatchdogPolicy.c`） | |
