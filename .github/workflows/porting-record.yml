@@ -13,11 +13,11 @@ jobs:
     name: Porting record
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           path: device
           fetch-depth: 0
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           repository: UniXNU/UniXNU
           ref: 733ec93c4b6e41e9b08eef71c7062a9f4758418f # core_ref of macos-lab.yml
