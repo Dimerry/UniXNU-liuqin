@@ -3,11 +3,12 @@
 The video processor (VPU 2.0, "iris") of the Xiaomi Pad 6 Pro under macOS: H.264, HEVC and VP9 decoded, H.264 and HEVC encoded
 by the hardware, for every program that uses VideoToolbox. The screen recording of macOS is one of them.
 
-**On the tablet (0.5.1) it decodes HEVC, 8-bit and 4K 10-bit. The encoder is off unless asked for:** 0.5.2, the first version that
+**On the tablet (0.5.1) it decodes HEVC, 8-bit and 4K 10-bit. Since 0.5.5 it encodes too, and from 0.5.6 on the encoder is on.** 0.5.2, the first version that
 gives it pictures, stopped the whole tablet at the login, where a remote desktop program tries the encoder, and so did 0.5.4 at the
 first picture of a test, after a bus error of the VPU. The encoder's ARP buffer needs protected memory behind a stream of its own
 (`LiuqinVideoSecure.h`). With it 0.5.5 encodes H.264 and HEVC on the tablet, 2880 x 1800 at about 200 pictures a second in a test;
-the screen recording with it is still to be tried. reports/installer-runs.md has the
+a screen recording with it was made too, but lost its key pictures: one had more bytes than the queue to the program (256 KiB). 0.5.6
+waits for room in that queue; not yet tried on the tablet. reports/installer-runs.md has the
 details, `scripts/hw-encoder-test/run.sh` tries it.
 
 | Part | Where from |
@@ -30,7 +31,7 @@ offer it. A site that sends AV1 to a program that can take HEVC or VP9 as well d
 | Argument | What it does |
 | --- | --- |
 | `hw-video=0` | leaves the VPU off; macOS uses its software codecs, as before |
-| `hw-encoder=1` | the encoder is offered from the start on; `sudo sysctl kern.hwencoder=1` does the same until the next restart. 3 copies the pictures without encoding them, +4 is a slow clock, +8 holds the power of the encoding core, +16 asks the firmware for its messages, +32 is one stage, +64 one pipe |
+| `hw-encoder=0` | the encoder is not offered; `sudo sysctl kern.hwencoder=0` does the same until the next restart, 1 is the usual setting. 3 copies the pictures without encoding them, +4 is a slow clock, +8 holds the power of the encoding core, +16 asks the firmware for its messages, +32 is one stage, +64 one pipe |
 | `vt-paravirt=0` | the VPU is up but VideoToolbox is not told of it |
 | `vt-hevc=0`, `vt-vp9=0` | leaves out one of the decoders |
 | `log-video=1` | the firmware's messages in the log |

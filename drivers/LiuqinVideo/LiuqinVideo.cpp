@@ -71,8 +71,8 @@ constexpr uint32_t kIntid = 32 + QCOM_IRIS_SPI, kMvs0Hz = 1332000000u, kRscTcs =
 constexpr unsigned kOwnedTcs = 2;                 // shared with USB, the keyboard, the audio and the memory's speed, under the apps SMMU lock
 constexpr uint32_t kLevelNominal = 256;           // RPMH_REGULATOR_LEVEL_NOM
 constexpr uint16_t kSids[2] = {0x2180, 0x2187}, kSidMask = 0x400;
-/* kern.hwencoder: how the encoder runs. On 0.5.2 the whole tablet stopped where the first picture was encoded, so nothing is encoded
- * unless asked for, and the bits after the first take one part of it away each. */
+/* kern.hwencoder: how the encoder runs. 0 is not at all; the bits after the first take one part of it away each, which found
+ * why the whole tablet stopped at the first picture up to 0.5.4 (LiuqinVideoSecure.h). */
 enum EncoderBits : int {EncOn = 1, EncKeepBack = 2, EncSlow = 4, EncPowerHeld = 8,
     EncTalk = 16 /* the firmware's messages in kern.hwvideo_diag */, EncOneStage = 32, EncOnePipe = 64, EncAll = 127};
 constexpr uint32_t kMvs0SlowHz = 720000000u;
@@ -971,7 +971,8 @@ extern "C" void liuqin_video_start(void)
     if (&vt_host_encoder) vt_host_encoder = 0;
     if (&vt_host_step && &boot_log_step) vt_host_step = boot_log_step;
     if (!start()) return;
-    int encoder = 0;   /* hw-encoder=1 as kern.hwencoder, from the start on */
-    if (PE_parse_boot_argn("hw-encoder", &encoder, sizeof encoder)) (void)liuqin_video_encoder(1, encoder);
+    int encoder = EncOn;   /* hw-encoder=0 leaves it off from the start on; the values are kern.hwencoder's */
+    PE_parse_boot_argn("hw-encoder", &encoder, sizeof encoder);
+    (void)liuqin_video_encoder(1, encoder);
     if (qcom_iris_video_publish) qcom_iris_video_publish();
 }
