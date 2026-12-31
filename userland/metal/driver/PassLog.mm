@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #import "PassLog.h"
+#import "Recording.h"
 
 #include <algorithm>
 #include <atomic>
@@ -17,7 +18,7 @@ constexpr size_t shown = 12, shownInside = 3, shownShaders = 10;
 constexpr uint32_t encodersApart = 23;                 // no multiple of the few passes a picture has
 
 struct Sum {
-    uint64_t count, ticks, longest;
+    uint64_t count, ticks, longest, kind;              // the last one's, for DrawingChoice.h
     void add(uint64_t t) { count++, ticks += t, longest = std::max(longest, t); }
 };
 struct Inside {
@@ -33,7 +34,7 @@ std::mutex mutex;
 Sums sums[4];
 uint64_t began, reported;
 
-double ms(uint64_t ticks) { return double(ticks) * 1000 / adreno::timestampsPerSecond; }
+double ms(double ticks) { return ticks * 1000 / adreno::timestampsPerSecond; }
 
 void report() {
     for (size_t i = 0; i < std::size(sums); i++) {
@@ -45,9 +46,9 @@ void report() {
         std::ranges::sort(most, [](const auto &a, const auto &b) { return a.second.ticks > b.second.ticks; });
         for (size_t n = 0; n < std::min(shown, most.size()); n++) {
             const auto &[what, sum] = most[n];
-            const auto other = sums[i].passes.find(what.starts_with(PassLog::inTiles) ? what.substr(strlen(PassLog::inTiles)) : PassLog::inTiles + what);
-            char tried[48] = "";                       // see DrawingChoice.h
-            if (other != sums[i].passes.end()) snprintf(tried, sizeof tried, " (%.2f the other way)", ms(other->second.ticks) / other->second.count);
+            const DrawingChoice::Took took = drawingChoice().took(sum.kind);
+            char tried[64] = "";
+            if (took.memory || took.tiles) snprintf(tried, sizeof tried, " (known: memory %.2f, tiles %.2f)", ms(took.memory), ms(took.tiles));
             os_log(OS_LOG_DEFAULT, "Adreno passes:   %.2f ms each%{public}s, %.2f a buffer, longest %.1f: %{public}s", ms(sum.ticks) / sum.count, tried,
                    ms(sum.ticks) / all.count, ms(sum.longest), what.c_str());
         }
@@ -110,8 +111,13 @@ void PassLog::add(uint64_t start, uint64_t end, std::span<const Pass> passes, st
             in.draws.add(took);
         }
     }
-    for (const Pass &pass : passes)
-        if (pass.draws.empty() && pass.ticks[1] > pass.ticks[0] && to.passes.size() < 500) to.passes[pass.what].add(pass.ticks[1] - pass.ticks[0]);
+    for (const Pass &pass : passes) {
+        if (!pass.draws.empty() || pass.ticks[1] <= pass.ticks[0]) continue;
+        if (to.passes.size() >= 500 && !to.passes.contains(pass.what)) continue;
+        Sum &sum = to.passes[pass.what];
+        sum.add(pass.ticks[1] - pass.ticks[0]);
+        sum.kind = pass.kind;
+    }
     if (!reported) reported = now;
     if (now - reported < reportTicks) return;
     reported = now;
