@@ -212,6 +212,8 @@
 "audio_target" = "arm64e-apple-macos27.0"
 "bluetooth_tool" = "scripts/build-bluetooth-userspace.py"
 "bluetooth_target" = "macos27"
+# The signed SM8475 VPU firmware (vpu20_4v.mbn) read by VideoProbe.cpp on the first video session.
+"firmware_tools" = ["scripts/stage-video-firmware.py"]
 "wifi_tool" = "scripts/build-wifi-userspace.py"
 "wifi_target" = "macos27"
 "wifi_bin_prefix" = "bin"

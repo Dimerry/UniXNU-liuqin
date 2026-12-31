@@ -21,7 +21,7 @@
 
 ✅ 支持　🟡 部分支持　❌ 暂不支持
 
-以下状态基于 **`0.4.10` + `0.4.4` 社区功能融合版** 在真机（小米平板 6 Pro，12 GB + 256 GB，华星屏，HyperOS 3 底包）上实测更新；基础系统承接自上游 `0.2.6` / `0.3.0`，并合入上游 `0.4.10` 的扩展坞、外接显示器、充电修复，以及 0.4.4 社区硬件功能和 Dimerry 的 PR #34 / 8 GB 低位内存。别的内存、容量和屏幕见[支持的机型](#支持的机型)。记录在 [reports/ram-starts.md](reports/ram-starts.md) 和 [reports/installer-runs.md](reports/installer-runs.md)。
+以下状态基于 **`0.4.11`（`0.4.10` + `0.4.4` 社区功能融合版 + 硬件视频解码）** 在真机（小米平板 6 Pro，12 GB + 256 GB，华星屏，HyperOS 3 底包）上实测更新；基础系统承接自上游 `0.2.6` / `0.3.0`，并合入上游 `0.4.10` 的扩展坞、外接显示器、充电修复，以及 0.4.4 社区硬件功能、Dimerry 的 PR #34 / 8 GB 低位内存和 QcomIris 视频硬件解码。别的内存、容量和屏幕见[支持的机型](#支持的机型)。记录在 [reports/ram-starts.md](reports/ram-starts.md) 和 [reports/installer-runs.md](reports/installer-runs.md)。
 
 ### 系统与性能
 
@@ -77,7 +77,7 @@
 | 🟡 | 扬声器 | 有声音，音量在重启后保留；**没有扬声器保护，请勿长时间大音量播放** |
 | ✅ | 麦克风 | 已打通 AudioReach 采集并集成麦克风降噪处理，实机采集有正常音频波形 |
 | ✅ | 摄像头 | **前置（IMX596）与后置（S5KJN1）双摄像头**可用（纯内核 Virtual UVC 1.1，Photo Booth 等应用可直接调用；后置默认已修正为正向无镜像 `kern.liuqin_rear_cam_flip=2`） |
-| 🟡 | 视频 | 只有软件解码，在线视频会占用较多处理器 |
+| ✅ | 视频 | 硬件视频解码：H.264 / HEVC / VP9（VideoToolbox → QcomIris / SM8475 VPU）；AV1 固件不支持，保持关闭 |
 | ❌ | 手电筒 | |
 
 ## 已知问题
@@ -210,6 +210,7 @@ macOS 自己的“软件更新”装不上，请在系统设置里关掉自动�
 
 | 日期 | 变化 |
 | --- | --- |
+| 2026-12-31 | [0.4.11](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.4.11)（硬件视频解码）：合入 QcomIris 驱动、SM8475 视频时钟与 apps SMMU、VPU 固件 `vpu20_4v.mbn` 和 VideoToolbox paravirtual 解码；默认开放 H.264 / HEVC / VP9，AV1 保持关闭 |
 | 2026-12-31 | [0.4.10](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.4.10)：接扩展坞可以用鼠标、键盘、2.4G 接收器和硬盘，12 GB 的平板还能接显示器。内屏可以换分辨率，不再闪。充电时系统电量会跟着涨，离充满的时间也对了。MiPadTools 的读数可以常驻菜单栏。有的平板快充一直不到 20 W，这一版换了认固件的办法，还没有在那样的平板上试过 |
 | 2026-12-31 | [0.4.4](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos/releases/tag/0.4.4)（社区功能融合版，12 GB 机型）：新增 120 Hz 原生刷新率与 MiPadTools 60/120 Hz 切换；前后双摄像头（IMX596 + S5KJN1，Virtual UVC 1.1，已修正后置正向无镜像）；SLPI 四向自动旋转与连续自动亮度（含菜单栏开关）；小米灵感触控笔 2 代（悬停/压感/倾斜/16 ms 平滑拖拽）；ADSP PMIC GLINK 磁吸充电检测与类 Apple Pencil 顶部悬浮弹窗（`liuqin-pen-hud`）；麦克风降噪、GPU/TurnipMetal 调优与 Core Image 修复 |
 | 2026-12-30 | [0.3.0](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.3.0)：修好 8 GB 内存的平板装好后卡在苹果标志。12 GB 的平板没有功能变化 |

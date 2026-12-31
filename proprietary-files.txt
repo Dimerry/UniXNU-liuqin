@@ -23,3 +23,6 @@
 # ADSP (battery/audio):
 #   vendor/firmware_mnt/image/adsp.mdt
 #   vendor/firmware_mnt/image/adsp.b00..b25
+
+# Video
+qcom/sm8475/liuqin/vpu20_4v.mbn|3567fd4522323b132ae4dd0f94a34782b2bc6a8c5c5fb51edfdbe364450fc118
