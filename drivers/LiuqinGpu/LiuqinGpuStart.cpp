@@ -94,7 +94,7 @@ IOReturn LiuqinGpuStart(const LiuqinGpuBoard &board,IOService *accelerator,bool 
     GpuInfo info{};
     info.chip_id=board.chip_id;info.flags=GpuInfoCached;
     unsigned passes=0;
-    if(PE_parse_boot_argn("gpu-passes",&passes,sizeof passes) && passes)info.flags|=GpuInfoLogsPasses;
+    if(PE_parse_boot_argn("gpu-passes",&passes,sizeof passes) && passes)info.flags|=GpuInfoLogsPasses|(passes==2?GpuInfoTriesDrawing:0);
     info.gmem_base=board.gmem_base;info.gmem_bytes=board.gmem_bytes;info.uche_trap_base=board.uche_trap_base;
     info.highest_bank_bit=board.highest_bank_bit;info.ubwc_swizzle=board.ubwc_swizzle;info.ubwc_version=board.ubwc_version;
     info.macrotile_mode=board.macrotile_mode;

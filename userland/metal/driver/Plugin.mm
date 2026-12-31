@@ -47,10 +47,13 @@ void drawWithSpecialShaders() {
         drawWithSpecialShaders();
         device = [[AdrenoDevice alloc] initWithAccelerator:port];
         if (!device) os_log_error(OS_LOG_DEFAULT, "Adreno Metal: no device in %{public}s", getprogname());
-        else if (!strcmp(getprogname(), "WindowServer")) startThread("adreno-screen", [gpu = device->_gpu] { 
-            adreno::showFrames(gpu);
-            adreno::note("takes no more frames for the panel");
-        });
+        else if (!strcmp(getprogname(), "WindowServer")) {
+            adreno::setDrawing(adreno::Drawing::Memory);
+            startThread("adreno-screen", [gpu = device->_gpu] {
+                adreno::showFrames(gpu);
+                adreno::note("takes no more frames for the panel");
+            });
+        }
     });
     // The superclass has no user client to open, and its dealloc would close one, so this object is never let go.
     @synchronized(shells) { [shells addObject:self]; }

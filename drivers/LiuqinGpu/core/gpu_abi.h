@@ -48,7 +48,7 @@ struct GpuPage {
 static inline uint64_t GpuTicksToNs(uint64_t ticks) { return ticks * 625 / 12; }
 static inline uint64_t GpuNsToTicks(uint64_t ns) { return ns * 12 / 625; }
 struct GpuInfo {
-    uint32_t chip_id, flags;                         /* GpuInfoCached, GpuInfoLogsPasses */
+    uint32_t chip_id, flags;                         /* GpuInfoCached, GpuInfoLogsPasses, GpuInfoTriesDrawing */
     uint64_t page;                                   /* GpuPage in the caller's address space */
     uint64_t gmem_base, uche_trap_base;
     uint32_t gmem_bytes, highest_bank_bit;
@@ -57,7 +57,8 @@ struct GpuInfo {
 };
 enum {
     GpuInfoCached = 1,                               /* GpuBoCached is available: always, on this GPU */
-    GpuInfoLogsPasses = 2                            /* gpu-passes=1: the compositor logs what each of its passes takes */
+    GpuInfoLogsPasses = 2,                           /* gpu-passes=1: the compositor logs what each of its passes takes */
+    GpuInfoTriesDrawing = 4                          /* gpu-passes=2: and draws them in one way after the other meanwhile */
 };
 
 enum GpuBoSource {

@@ -13,8 +13,8 @@ Recording::Recording(AdrenoDevice *device) : device(device) {
     upkeep.begin(device);
     static bool logged = false;
     _logsPasses = PassLog::on(device->_gpu);
-    if (_logsPasses) adreno::setDrawing(_drawing = PassLog::drawing());
-    else if (logged) adreno::setDrawing(adreno::Drawing::Own);          // it has ended
+    if (_logsPasses) adreno::setDrawing(_drawing = PassLog::drawing(device->_gpu));
+    else if (logged) adreno::setDrawing(adreno::Drawing::Memory);       // it has ended
     logged = _logsPasses;
 }
 

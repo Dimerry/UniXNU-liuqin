@@ -71,6 +71,7 @@ static State *make(io_service_t accelerator) {
         .linearTextureAlignment = 64,                  // fdl6_layout_image, explicit_layout
         .cachedMemory = bool(info.flags & GpuInfoCached),
         .logsPasses = bool(info.flags & GpuInfoLogsPasses),
+        .triesDrawing = bool(info.flags & GpuInfoTriesDrawing),
     };
     return d;
 }
