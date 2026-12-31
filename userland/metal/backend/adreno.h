@@ -27,10 +27,8 @@ struct Device {
 
 // The process's device, opened on the first call; null when the kernel has none.
 Device *open(io_service_t accelerator);
-// How the passes recorded from here on in this process are drawn: as Turnip finds best, straight into memory, or in tile memory where it can.
-// The compositor draws straight into memory (Plugin.mm). Most of its passes change a small part of a picture of 2880 x 1800, and tile memory
-// takes all of that in and out again: on the tablet the same desktop took 5 ms a command buffer in memory and 13 in tiles, and Turnip's own
-// choice was tiles for some passes that take a third of the time in memory (reports/installer-runs.md, 0.5.12).
+// How the render passes that this thread ends from here on are drawn: as Turnip finds best, straight into memory, or in tile memory where they
+// fit. Turnip's own choice was wrong for much of what the compositor draws (reports/installer-runs.md, 0.5.12), see driver/DrawingChoice.h.
 enum class Drawing : uint8_t { Own, Memory, Tiles };
 void setDrawing(Drawing);
 // A line for the kernel's log, of which each process has a few.

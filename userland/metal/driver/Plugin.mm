@@ -50,7 +50,6 @@ void drawWithSpecialShaders() {
         device = [[AdrenoDevice alloc] initWithAccelerator:port];
         if (!device) os_log_error(OS_LOG_DEFAULT, "Adreno Metal: no device in %{public}s", getprogname());
         else if (!strcmp(getprogname(), "WindowServer")) {
-            adreno::setDrawing(adreno::Drawing::Memory);
             startThread("adreno-screen", [gpu = device->_gpu] {
                 adreno::showFrames(gpu);
                 adreno::note("takes no more frames for the panel");

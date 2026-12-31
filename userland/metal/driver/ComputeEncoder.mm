@@ -31,7 +31,7 @@
     _copies.writeBack(*_recording);
     if (_ticks.contents) {
         adreno::writeTimestamp(_recording->commands(), _ticks.address + sizeof(uint64_t), true);
-        _recording->timed("compute", _ticks);
+        _recording->timed({.what = "compute", .ticks = static_cast<const uint64_t *>(_ticks.contents)});
     }
     [super endEncoding];
 }

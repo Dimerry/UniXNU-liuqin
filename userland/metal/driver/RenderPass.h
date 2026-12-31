@@ -78,6 +78,7 @@ private:
     NSString *_Nullable problemWithResolves() const;
     void leaveOutUnused(uint8_t usedColors);
     VkRect2D inWholeBlocks(VkRect2D area, const adreno::Device *gpu) const;
+    uint64_t kindOf(const VkRect2D &area, std::span<PassPart *const> parts) const;         // for DrawingChoice.h
     std::string describe(const VkRect2D &area, std::span<PassPart *const> parts) const;     // for PassLog.h
     bool onlyLoads();                                  // drawing nothing in this pass changes nothing
 
