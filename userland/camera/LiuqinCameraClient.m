@@ -19,6 +19,19 @@ static CGColorSpaceRef liuqinCameraSrgbSpace(void) {
     return space;
 }
 
+// The camera stack already mirrors the stream for macOS front-camera clients; Liuqin mirrors its
+// own copy too (preview and recording), so it shows the same orientation as Photo Booth and others.
+static void liuqinCameraFlipBgraHorizontal(uint8_t *bgra, uint32_t width, uint32_t height, size_t stride) {
+    for (uint32_t y = 0; y < height; ++y) {
+        uint32_t *row = (uint32_t *)(bgra + (size_t)y * stride);
+        for (uint32_t x = 0; x < width / 2u; ++x) {
+            const uint32_t tmp = row[x];
+            row[x] = row[width - 1u - x];
+            row[width - 1u - x] = tmp;
+        }
+    }
+}
+
 @implementation LiuqinCameraClient {
     io_connect_t _connection;
     mach_vm_address_t _ring;
@@ -106,6 +119,7 @@ static CGColorSpaceRef liuqinCameraSrgbSpace(void) {
         if (_linBuf && _linCap >= needLin && _bgraBuf && _bgraCap >= needBgra &&
             liuqinCameraRenderBgraTuned(&f, (const uint8_t *)(uintptr_t)(_ring + offset), (size_t)(_length - offset),
                                         _linBuf, _linCap, &_awb, _bgraBuf, (size_t)w * 4u, w, h, &tuning) == 0) {
+            liuqinCameraFlipBgraHorizontal(_bgraBuf, w, h, (size_t)w * 4u);
             if (callback) callback(_bgraBuf, w, h, (size_t)w * 4u, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
             CFDataRef data = CFDataCreate(kCFAllocatorDefault, _bgraBuf, (CFIndex)needBgra);
             CGDataProviderRef provider = data ? CGDataProviderCreateWithCFData(data) : NULL;
