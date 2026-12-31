@@ -20,9 +20,10 @@ The whole path is opt-in: pass boot argument `cam=1`. Without it no camera clock
 - after a successful probe, publish `Sm8475Camera`; a client starts the only sensor
   (`kSm8475CameraRear = 1`) and receives 4080x3060 RAW10 frames (stride 5104, GRBG, black 64)
   from a three-slot ring of 16 MiB slots with ABI 2 (`LiveStart`, `LiveWait`, `LiveRelease`,
-  `LiveStop`, `LiveInfo`, `LiveLens`). Only `kSm8475CameraLensKeep` is accepted; there is no lens
-  motor driver yet. The kernel keeps camera clocks/votes/TITAN/IFE on between streams and powers
-  only the sensor/MCLK/rails down on every teardown path.
+  `LiveStop`, `LiveInfo`, `LiveLens`). `LiveLens` drives the GT9764 VCM on CCI0/0x0c through
+  PM8350C LDO7 and reports `kSm8475CameraLensKeep` or sets 0..1023. The kernel keeps camera
+  clocks/votes/TITAN/IFE on between streams and powers only the sensor/MCLK/lens down on every
+  teardown path.
 
 The probe and capture state is the `[cam]` line of `sysctl -n kern.unixnu_disp_diag`:
 
@@ -43,8 +44,8 @@ user-space side is:
   (the DTS states `rotation = <180>` for the rear camera), gain-adaptive demosaic, AWB,
   neutral CCM, tone LUT, optional denoise and BT.709 420v/32BGRA output. There is no lens-shading
   table and no measured colour matrix for the S5KJN1 yet;
-- `userland/camera`: `LiuqinCamera.app` (live preview and PNG into `~/Pictures`) and
-  `liuqin-camera` (`--probe`, `--rear PNG`, `--frames N`), both signed with
+- `userland/camera`: `LiuqinCamera.app` (preview, tap-to-focus, photo/video, tuning) and
+  `liuqin-camera` (`--probe`, `--rear PNG`, `--frames N`, `--lens`), both signed with
   `org.unixnu.camera.client` and built/staged by `scripts/build-wifi-userspace.py`;
 - `userland/camera-extension`: `LiuqinCameraExtension.systemextension` and its launchd job
   `org.unixnu.liuqin.camera.extension`, exposing the rear camera as `Back Camera` through
@@ -96,11 +97,10 @@ Capture details learned on this tablet:
   headroom) and brightening lengthens exposure first (less noise). `kern.unixnu_cam_log` carries
   `ae mean= p99= clip=/1000 exp= gain= [hl]` lines. `camexp=` / `camgain=` override the values and
   disable AE; `camtestpat=` selects the sensor test pattern (2 = colour bars).
-- LiuqinCamera.app has a dark left/right layout (1024x768 preview, 256x768 sidebar): Chinese
-  sliders for exposure compensation, contrast, saturation, white level and black level, a shutter
-  with a separate red video dot, a blinking recording timer at the top of the preview, Reset and
-  Save (floppy) icon buttons at the bottom right. Video is H.264 High Profile 1920x1080 at 20 Mbps
-  saved as `.mov` in `~/Pictures`; stills are PNG. The floppy button writes the shared preset.
+- LiuqinCamera.app uses a dark 4:3 preview + sidebar layout (1287x735, fullscreen-aware) with
+  white balance/tint, exposure, contrast, saturation, white/black levels, mirror, shutter and
+  record controls; tapping the preview selects the autofocus area. Video is H.264 High Profile
+  1920x1080 at 20 Mbps saved as `.mov` in `~/Pictures`; stills are PNG. Save writes the shared preset.
 - The ISP post stage keeps highlight detail without hard channel clipping: black/white levels and
   contrast are combined into one 8-bit curve whose contrast > 1 arm has a rational shoulder
   (contrast slope at mid-grey, asymptote at 0/255), and saturation is followed by hue/luma-preserving
@@ -112,6 +112,6 @@ Capture details learned on this tablet:
   from `Sm8475CameraABI.h`, optionally overridden by `/Users/Shared/LiuqinCamera/tuning.conf`
   (written by the LiuqinCamera floppy button, read at client/extension stream start).
 
-Not yet covered: lens shading correction, a measured colour matrix and autofocus. In dim scenes
+Not yet covered: lens shading correction, a measured colour matrix and further autofocus tuning. In dim scenes
 the AE can still reach its maximum exposure and gain; a lower-noise AE curve/longer integration
 would need a lower frame rate or VTS change.
