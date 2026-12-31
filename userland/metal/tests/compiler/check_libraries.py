@@ -41,7 +41,13 @@ CONSTANTS = '''    static const char *constants = getenv("FUNCTION_CONSTANTS") ?
             call->eraseFromParent();
         }
     for (auto &global : (*module)->globals())
-        if (auto *value = given(global)) global.setInitializer(llvm::ConstantInt::get(global.getValueType(), strtoul(value, nullptr, 0)));
+        if (auto *value = given(global)) {
+            auto *vector = llvm::dyn_cast<llvm::FixedVectorType>(global.getValueType());
+            std::vector<llvm::Constant *> numbers;
+            char *rest = const_cast<char *>(value) - 1;
+            for (unsigned i = 0; i < (vector ? vector->getNumElements() : 1); ++i) numbers.push_back(llvm::ConstantInt::get(global.getValueType()->getScalarType(), strtoul(rest + 1, &rest, 0)));
+            global.setInitializer(vector ? llvm::ConstantVector::get(numbers) : numbers[0]);
+        }
 '''
 STAGES = (0, 1, 2)                                     # vertex, fragment and kernel, in a library as in shader::Stage
 AIR = 0x01000017                                       # the CPU type of the slice other GPUs' drivers compile
@@ -160,7 +166,7 @@ def main():
     parser.add_argument('--jobs', type=int, default=8)
     parser.add_argument('--reasons', type=int, default=40)
     parser.add_argument('--only', default='', help='only the functions with this in their names, and the time each takes')
-    parser.add_argument('--constant', action='append', default=[], metavar='NAME=NUMBER', help='a function constant that is set, by its name in the library')
+    parser.add_argument('--constant', action='append', default=[], metavar='NAME=NUMBER', help='a function constant that is set, by its name in the library; the numbers of a vector have colons between them')
     parser.add_argument('--release', action='store_true', help='without Mesa\'s own checks, as on the tablet: for times')
     parser.add_argument('--report', type=Path, help='writes every result as JSON')
     arguments = parser.parse_args()
