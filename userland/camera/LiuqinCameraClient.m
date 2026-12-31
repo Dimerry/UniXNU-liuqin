@@ -48,6 +48,10 @@ static void liuqinCameraFlipBgraHorizontal(uint8_t *bgra, uint32_t width, uint32
     float _saturation;
     float _blackLevel;
     float _whiteLevel;
+    BOOL _whiteBalanceAuto;
+    float _whiteBalanceBalance;
+    float _whiteBalanceGreenRed;
+    BOOL _mirror;
 }
 @synthesize lastError = _lastError;
 @synthesize exposureCompensation = _exposureCompensation;
@@ -55,6 +59,10 @@ static void liuqinCameraFlipBgraHorizontal(uint8_t *bgra, uint32_t width, uint32
 @synthesize saturation = _saturation;
 @synthesize blackLevel = _blackLevel;
 @synthesize whiteLevel = _whiteLevel;
+@synthesize whiteBalanceAuto = _whiteBalanceAuto;
+@synthesize whiteBalanceBalance = _whiteBalanceBalance;
+@synthesize whiteBalanceGreenRed = _whiteBalanceGreenRed;
+@synthesize mirror = _mirror;
 
 - (instancetype)init {
     self = [super init];
@@ -66,8 +74,21 @@ static void liuqinCameraFlipBgraHorizontal(uint8_t *bgra, uint32_t width, uint32
         _saturation = t.saturation;
         _blackLevel = t.black_level;
         _whiteLevel = t.white_level;
+        _whiteBalanceAuto = t.wb_auto >= 0.5f;
+        _whiteBalanceBalance = t.wb_balance;
+        _whiteBalanceGreenRed = t.wb_green_red;
+        _mirror = t.flip_h >= 0.5f;
     }
     return self;
+}
+
+- (BOOL)setLensPosition:(uint32_t)position {
+    if (!_started || position > 1023u) return NO;
+    Sm8475CameraLiveLensArgs args = {kSm8475CameraLiveVersion, position};
+    Sm8475CameraLiveLensState state = {0};
+    size_t stateSize = sizeof state;
+    _lastError = IOConnectCallStructMethod(_connection, kSm8475CameraLiveLens, &args, sizeof args, &state, &stateSize);
+    return _lastError == KERN_SUCCESS && stateSize == sizeof state && state.state == kSm8475CameraLensOn;
 }
 
 - (BOOL)open {
@@ -115,6 +136,8 @@ static void liuqinCameraFlipBgraHorizontal(uint8_t *bgra, uint32_t width, uint32
         }
         const LiuqinIspTuning tuning = {
             _exposureCompensation, _contrast, _saturation, _blackLevel, _whiteLevel,
+            _whiteBalanceAuto ? 1.0f : 0.0f, _whiteBalanceBalance, _whiteBalanceGreenRed,
+            _mirror ? 1.0f : 0.0f,
         };
         if (_linBuf && _linCap >= needLin && _bgraBuf && _bgraCap >= needBgra &&
             liuqinCameraRenderBgraTuned(&f, (const uint8_t *)(uintptr_t)(_ring + offset), (size_t)(_length - offset),

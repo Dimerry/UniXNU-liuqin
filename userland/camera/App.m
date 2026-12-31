@@ -7,6 +7,7 @@
 #import <CoreVideo/CoreVideo.h>
 #include <math.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <time.h>
 
 static NSColor *LiuqinColor(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
@@ -18,11 +19,56 @@ static NSFont *LiuqinChineseFont(CGFloat size, NSFontWeight weight) {
     return f;
 }
 
+// Contrast-autofocus metric: luma gradient energy in a focus window around the selected point
+// (default center), normalized by mean luma so exposure changes do not dominate the focus peak.
+// BGRA byte order (B,G,R,A).
+static double liuqinSharpnessBgra(const uint8_t *bgra, uint32_t w, uint32_t h, size_t stride,
+                                  double focusX, double focusY, double *meanOut) {
+    const int rad = 2;
+    if (!bgra || w < 64 || h < 64) { if (meanOut) *meanOut = 0.0; return 0.0; }
+    if (!(focusX >= 0.0 && focusX <= 1.0)) focusX = 0.5;
+    if (!(focusY >= 0.0 && focusY <= 1.0)) focusY = 0.5;
+    const double roiW = (double)w * 0.34, roiH = (double)h * 0.34;
+    int x0 = (int)lround(focusX * (double)w - roiW * 0.5);
+    int x1 = (int)lround(focusX * (double)w + roiW * 0.5);
+    int y0 = (int)lround(focusY * (double)h - roiH * 0.5);
+    int y1 = (int)lround(focusY * (double)h + roiH * 0.5);
+    if (x0 < rad) x0 = rad;
+    if (y0 < rad) y0 = rad;
+    if (x1 > (int)w - rad) x1 = (int)w - rad;
+    if (y1 > (int)h - rad) y1 = (int)h - rad;
+    if (x1 - x0 < 16 || y1 - y0 < 16) { if (meanOut) *meanOut = 0.0; return 0.0; }
+    const uint32_t step = 2u;
+    const int32_t radBytes = (int32_t)(rad * 4u);
+    uint64_t grad = 0, luma = 0, n = 0;
+    for (int y = y0; y < y1; y += (int)step) {
+        const uint8_t *row = bgra + (size_t)y * stride;
+        for (int x = x0; x < x1; x += (int)step) {
+            const uint8_t *p = row + (size_t)x * 4u;
+            const int32_t l = (54 * p[2] + 183 * p[1] + 19 * p[0] + 128) >> 8;
+            const int32_t lx = (54 * p[2 + radBytes] + 183 * p[1 + radBytes] + 19 * p[0 + radBytes] + 128) >> 8;
+            const int32_t lm = (54 * p[2 - radBytes] + 183 * p[1 - radBytes] + 19 * p[0 - radBytes] + 128) >> 8;
+            const uint8_t *pu = p + (size_t)rad * stride;
+            const uint8_t *pd = p - (size_t)rad * stride;
+            const int32_t lyu = (54 * pu[2] + 183 * pu[1] + 19 * pu[0] + 128) >> 8;
+            const int32_t lyd = (54 * pd[2] + 183 * pd[1] + 19 * pd[0] + 128) >> 8;
+            grad += (uint64_t)(abs(lx - lm) + abs(lyu - lyd));
+            luma += (uint64_t)l;
+            ++n;
+        }
+    }
+    if (!n) { if (meanOut) *meanOut = 0.0; return 0.0; }
+    const double mean = (double)luma / (double)n;
+    if (meanOut) *meanOut = mean;
+    return (double)grad * 256.0 / ((double)luma + 1.0);
+}
+
 #pragma mark - Slider
 
 @interface LiuqinSlider : NSControl
 @property(nonatomic) double minValue;
 @property(nonatomic) double maxValue;
+@property(nonatomic) BOOL dimmed;
 @end
 @implementation LiuqinSlider {
     BOOL _tracking;
@@ -32,6 +78,11 @@ static NSFont *LiuqinChineseFont(CGFloat size, NSFontWeight weight) {
     self = [super initWithFrame:frame];
     if (self) { _minValue = 0.0; _maxValue = 1.0; _value = 0.0; }
     return self;
+}
+- (void)setDimmed:(BOOL)dimmed {
+    if (_dimmed == dimmed) return;
+    _dimmed = dimmed;
+    [self setNeedsDisplay:YES];
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
 - (void)setMinValue:(double)v { _minValue = v; [self setNeedsDisplay:YES]; }
@@ -68,7 +119,7 @@ static NSFont *LiuqinChineseFont(CGFloat size, NSFontWeight weight) {
     const CGFloat trackH = 4.0;
     NSBezierPath *track = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(inset, cy - trackH/2.0, span, trackH)
                                                          xRadius:trackH/2.0 yRadius:trackH/2.0];
-    [LiuqinColor(64, 73, 86, 1.0) setFill];
+    [(_dimmed ? LiuqinColor(50, 57, 68, 1.0) : LiuqinColor(64, 73, 86, 1.0)) setFill];
     [track fill];
     double f = (_maxValue > _minValue) ? (_value - _minValue) / (_maxValue - _minValue) : 0.0;
     if (f < 0.0) f = 0.0;
@@ -76,7 +127,7 @@ static NSFont *LiuqinChineseFont(CGFloat size, NSFontWeight weight) {
     const CGFloat fillW = MAX(trackH, span * (CGFloat)f);
     NSBezierPath *fill = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(inset, cy - trackH/2.0, fillW, trackH)
                                                         xRadius:trackH/2.0 yRadius:trackH/2.0];
-    [LiuqinColor(77, 194, 224, 1.0) setFill];
+    [(_dimmed ? LiuqinColor(112, 120, 132, 1.0) : LiuqinColor(77, 194, 224, 1.0)) setFill];
     [fill fill];
     const CGFloat knobX = inset + span * (CGFloat)f;
     NSShadow *shadow = [NSShadow new];
@@ -86,9 +137,70 @@ static NSFont *LiuqinChineseFont(CGFloat size, NSFontWeight weight) {
     [NSGraphicsContext saveGraphicsState];
     [shadow set];
     NSBezierPath *knob = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(knobX - 6.5, cy - 6.5, 13.0, 13.0)];
-    [LiuqinColor(245, 249, 253, 1.0) setFill];
+    [(_dimmed ? LiuqinColor(168, 176, 188, 1.0) : LiuqinColor(245, 249, 253, 1.0)) setFill];
     [knob fill];
     [NSGraphicsContext restoreGraphicsState];
+}
+@end
+
+#pragma mark - Small text button
+
+@interface LiuqinTextButton : NSControl
+@property(nonatomic, copy) NSString *title;
+@property(nonatomic) BOOL active;
+@property(nonatomic) BOOL hovered;
+@property(nonatomic) BOOL pressed;
+@end
+@implementation LiuqinTextButton {
+    NSTrackingArea *_trackingArea;
+}
+- (instancetype)initWithFrame:(NSRect)frame title:(NSString *)title {
+    self = [super initWithFrame:frame];
+    if (self) { _title = [title copy]; self.wantsLayer = NO; }
+    return self;
+}
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_trackingArea) [self removeTrackingArea:_trackingArea];
+    _trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                 options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+                                                   owner:self userInfo:nil];
+    [self addTrackingArea:_trackingArea];
+}
+- (void)mouseEntered:(NSEvent *)event { (void)event; self.hovered = YES; [self setNeedsDisplay:YES]; }
+- (void)mouseExited:(NSEvent *)event { (void)event; self.hovered = NO; self.pressed = NO; [self setNeedsDisplay:YES]; }
+- (void)mouseDown:(NSEvent *)event { (void)event; self.pressed = YES; [self setNeedsDisplay:YES]; }
+- (void)mouseUp:(NSEvent *)event {
+    const BOOL inside = NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], self.bounds);
+    self.pressed = NO;
+    [self setNeedsDisplay:YES];
+    if (inside && self.target && self.action) [self sendAction:self.action to:self.target];
+}
+- (void)setActive:(BOOL)active {
+    if (_active == active) return;
+    _active = active;
+    [self setNeedsDisplay:YES];
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5) xRadius:6.0 yRadius:6.0];
+    if (self.active) [LiuqinColor(77, 194, 224, 0.22) setFill];
+    else [LiuqinColor(255, 255, 255, self.pressed ? 0.10 : self.hovered ? 0.07 : 0.035) setFill];
+    [bg fill];
+    NSColor *border = self.active ? LiuqinColor(77, 194, 224, 0.90) : LiuqinColor(170, 182, 198, 0.45);
+    [border setStroke];
+    bg.lineWidth = 1.0;
+    [bg stroke];
+    NSColor *ink = self.active ? LiuqinColor(150, 225, 245, 1.0) : LiuqinColor(214, 224, 236, 0.90);
+    NSDictionary *attrs = @{
+        NSFontAttributeName: LiuqinChineseFont(11.0, NSFontWeightMedium),
+        NSForegroundColorAttributeName: ink,
+    };
+    const NSSize sz = [self.title sizeWithAttributes:attrs];
+    [self.title drawAtPoint:NSMakePoint((self.bounds.size.width - sz.width) / 2.0,
+                                        (self.bounds.size.height - sz.height) / 2.0 - 0.3)
+             withAttributes:attrs];
 }
 @end
 
@@ -97,12 +209,14 @@ static NSFont *LiuqinChineseFont(CGFloat size, NSFontWeight weight) {
 typedef NS_ENUM(NSInteger, LiuqinIconKind) {
     LiuqinIconReset = 0,
     LiuqinIconSave = 1,
+    LiuqinIconFlip = 2,
 };
 
 @interface LiuqinIconButton : NSControl
 @property(nonatomic) LiuqinIconKind iconKind;
 @property(nonatomic) BOOL hovered;
 @property(nonatomic) BOOL pressed;
+@property(nonatomic) BOOL active;
 @end
 @implementation LiuqinIconButton {
     NSTrackingArea *_trackingArea;
@@ -165,6 +279,39 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
         [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x + 4.5, y + 3.0, s - 9.0, 7.5) xRadius:1.8 yRadius:1.8] fill];
         [LiuqinColor(226, 235, 245, 0.85) setFill];
         [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x + 7.5, y + 5.5, s - 15.0, 2.2) xRadius:1.0 yRadius:1.0] fill];
+    } else if (_iconKind == LiuqinIconFlip) {
+        // Horizontal mirror/flip: two mirrored wedges across a dashed vertical axis, one filled
+        // and one outlined, the familiar photo-editor mirror symbol.
+        CGContextRef cg = NSGraphicsContext.currentContext.CGContext;
+        CGContextSaveGState(cg);
+        NSColor *ink = self.active ? LiuqinColor(77, 194, 224, 1.0) : LiuqinColor(214, 224, 236, self.pressed ? 0.65 : 0.90);
+        CGContextSetLineCap(cg, kCGLineCapRound);
+        CGContextSetLineJoin(cg, kCGLineJoinRound);
+        // Dashed vertical mirror line.
+        CGContextSetStrokeColorWithColor(cg, [ink colorWithAlphaComponent:0.55].CGColor);
+        CGContextSetLineWidth(cg, 1.4);
+        const CGFloat dash[2] = {3.0, 2.6};
+        CGContextSetLineDash(cg, 0.0, dash, 2);
+        CGContextMoveToPoint(cg, 20.0, 9.5);
+        CGContextAddLineToPoint(cg, 20.0, 30.5);
+        CGContextStrokePath(cg);
+        CGContextSetLineDash(cg, 0.0, NULL, 0);
+        // Left, outlined half.
+        CGContextSetStrokeColorWithColor(cg, ink.CGColor);
+        CGContextSetLineWidth(cg, 1.8);
+        CGContextMoveToPoint(cg, 17.2, 13.4);
+        CGContextAddLineToPoint(cg, 10.6, 20.0);
+        CGContextAddLineToPoint(cg, 17.2, 26.6);
+        CGContextAddLineToPoint(cg, 17.2, 13.4);
+        CGContextStrokePath(cg);
+        // Right, filled half.
+        CGContextSetFillColorWithColor(cg, ink.CGColor);
+        CGContextMoveToPoint(cg, 22.8, 13.4);
+        CGContextAddLineToPoint(cg, 29.4, 20.0);
+        CGContextAddLineToPoint(cg, 22.8, 26.6);
+        CGContextClosePath(cg);
+        CGContextFillPath(cg);
+        CGContextRestoreGState(cg);
     } else {
         // Reset: a U rotated 90 degrees counterclockwise (opens left), with an arrow at its top.
         CGContextRef cg = NSGraphicsContext.currentContext.CGContext;
@@ -391,6 +538,37 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
 }
 @end
 
+#pragma mark - Focus reticle
+
+@interface LiuqinFocusReticle : NSView
+@end
+@implementation LiuqinFocusReticle
+- (NSView *)hitTest:(NSPoint)point { (void)point; return nil; }
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    const NSRect b = NSInsetRect(self.bounds, 2.0, 2.0);
+    NSShadow *shadow = [NSShadow new];
+    shadow.shadowColor = LiuqinColor(0, 0, 0, 0.55);
+    shadow.shadowBlurRadius = 4.0;
+    shadow.shadowOffset = NSMakeSize(0, -1);
+    [NSGraphicsContext saveGraphicsState];
+    [shadow set];
+    NSBezierPath *box = [NSBezierPath bezierPathWithRoundedRect:b xRadius:8.0 yRadius:8.0];
+    box.lineWidth = 2.0;
+    [LiuqinColor(255, 214, 64, 0.95) setStroke];
+    [box stroke];
+    [NSGraphicsContext restoreGraphicsState];
+    // Short center crosshair ticks.
+    NSBezierPath *cross = [NSBezierPath bezierPath];
+    const NSPoint c = NSMakePoint(NSMidX(self.bounds), NSMidY(self.bounds));
+    [cross moveToPoint:NSMakePoint(c.x - 7.0, c.y)]; [cross lineToPoint:NSMakePoint(c.x + 7.0, c.y)];
+    [cross moveToPoint:NSMakePoint(c.x, c.y - 7.0)]; [cross lineToPoint:NSMakePoint(c.x, c.y + 7.0)];
+    cross.lineWidth = 1.4;
+    [LiuqinColor(255, 214, 64, 0.75) setStroke];
+    [cross stroke];
+}
+@end
+
 #pragma mark - Sidebar background
 
 @interface LiuqinSidebarView : NSView
@@ -540,7 +718,7 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
 
 #pragma mark - App
 
-@interface LiuqinCameraApp : NSObject <NSApplicationDelegate>
+@interface LiuqinCameraApp : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @property(atomic, strong) LiuqinCameraClient *client;
 @end
 
@@ -550,26 +728,53 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
     NSTextField *_statusLabel;
     LiuqinTimerOverlay *_timerOverlay;
     LiuqinToastView *_toast;
+    LiuqinFocusReticle *_reticle;
+    NSTimer *_reticleTimer;
+    NSLock *_focusLock;
+    double _focusX, _focusY;   // normalized focus point, y from top
+    BOOL _focusRequested;
     LiuqinSidebarView *_sidebar;
+    NSTextField *_rowLabels[7];
     LiuqinSlider *_sliders[5];
     NSTextField *_valueLabels[5];
+    LiuqinSlider *_wbSlider, *_rgSlider;
+    LiuqinTextButton *_wbAutoButton;
+    NSTextField *_wbValueLabel, *_rgValueLabel;
     LiuqinShutterView *_shutter;
     LiuqinRecordDot *_recordDot;
+    LiuqinIconButton *_flipButton;
     LiuqinIconButton *_resetButton;
     LiuqinIconButton *_saveButton;
     double _values[5];
+    BOOL _wbAuto;
+    double _wbBalance;    // -1..1
+    double _wbGreenRed;   // -1..1
+    BOOL _mirror;
     NSLock *_tuningLock;
     NSBitmapImageRep *_latest;
     dispatch_queue_t _queue;
     atomic_uint _generation;
     atomic_bool _wantRecording;
     BOOL _previewActive;
+    // Contrast-detect autofocus (GT9764, positions 0..1023) driven from the capture thread.
+    BOOL _afDisabled;
+    int _afPhase;         // 0 idle, 1 coarse scan, 2 refine scan
+    int _afIndex, _afCount;
+    int _afPositions[24];
+    int _afWait, _afTake, _afTaken;
+    double _afSum, _afBest, _afBestScore, _afBestPos;
+    int _afCooldown;
+    double _frameScore, _frameMean, _afLastMean;
+    int _afFramesSeen;
 }
 
 - (instancetype)init {
     self = [super init];
     if (self) {
         _tuningLock = [NSLock new];
+        _focusLock = [NSLock new];
+        _focusX = 0.5;
+        _focusY = 0.5;
         _queue = dispatch_queue_create("org.unixnu.liuqin-camera.capture", DISPATCH_QUEUE_SERIAL);
         atomic_init(&_generation, 0);
         atomic_init(&_wantRecording, false);
@@ -580,12 +785,22 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
         _values[2] = t.saturation;
         _values[3] = t.white_level;
         _values[4] = t.black_level;
+        _wbAuto = t.wb_auto >= 0.5f;
+        _wbBalance = t.wb_balance;
+        _wbGreenRed = t.wb_green_red;
+        _mirror = t.flip_h >= 0.5f;
+        _afCooldown = 6;
+        _afBestScore = -1.0;
+        _frameScore = _frameMean = _afLastMean = 0.0;
     }
     return self;
 }
 
 - (LiuqinIspTuning)tuningLocked {
-    LiuqinIspTuning t = { (float)_values[0], (float)_values[1], (float)_values[2], (float)_values[4], (float)_values[3] };
+    LiuqinIspTuning t = {
+        (float)_values[0], (float)_values[1], (float)_values[2], (float)_values[4], (float)_values[3],
+        _wbAuto ? 1.0f : 0.0f, (float)_wbBalance, (float)_wbGreenRed, _mirror ? 1.0f : 0.0f,
+    };
     return t;
 }
 - (LiuqinIspTuning)snapshotTuning {
@@ -601,6 +816,10 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
     client.saturation = t.saturation;
     client.blackLevel = t.black_level;
     client.whiteLevel = t.white_level;
+    client.whiteBalanceAuto = t.wb_auto >= 0.5f;
+    client.whiteBalanceBalance = t.wb_balance;
+    client.whiteBalanceGreenRed = t.wb_green_red;
+    client.mirror = t.flip_h >= 0.5f;
 }
 
 - (NSString *)formattedValueForIndex:(NSInteger)index {
@@ -614,6 +833,23 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
 }
 - (void)refreshValueLabels {
     for (int i = 0; i < 5; ++i) _valueLabels[i].stringValue = [self formattedValueForIndex:i];
+    _wbValueLabel.stringValue = _wbAuto ? @"自动" : [NSString stringWithFormat:@"%+.0f", _wbBalance * 100.0];
+    _rgValueLabel.stringValue = [NSString stringWithFormat:@"%+.0f", _wbGreenRed * 100.0];
+}
+- (void)refreshNewControlState {
+    _wbSlider.dimmed = _wbAuto;
+    _wbSlider.doubleValue = _wbAuto ? 0.0 : _wbBalance * 100.0;
+    _wbAutoButton.active = _wbAuto;
+    _rgSlider.doubleValue = _wbGreenRed * 100.0;
+    _flipButton.active = _mirror;
+    [self refreshValueLabels];
+}
+- (void)pushTuningToClient {
+    [_tuningLock lock];
+    LiuqinIspTuning snap = [self tuningLocked];
+    LiuqinCameraClient *client = self.client;
+    [_tuningLock unlock];
+    [self applyTuning:snap toClient:client];
 }
 - (void)setValuesFromTuning:(LiuqinIspTuning)t applyToClient:(BOOL)apply {
     _values[0] = t.exposure_ev;
@@ -621,6 +857,10 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
     _values[2] = t.saturation;
     _values[3] = t.white_level;
     _values[4] = t.black_level;
+    _wbAuto = t.wb_auto >= 0.5f;
+    _wbBalance = t.wb_balance;
+    _wbGreenRed = t.wb_green_red;
+    _mirror = t.flip_h >= 0.5f;
     const double ranges[5][2] = {{-2.0, 2.0}, {0.25, 3.0}, {0.0, 3.0}, {16.0, 255.0}, {0.0, 128.0}};
     for (int i = 0; i < 5; ++i) {
         double v = _values[i];
@@ -628,26 +868,51 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
         if (v > ranges[i][1]) v = ranges[i][1];
         _sliders[i].doubleValue = v;
     }
-    [self refreshValueLabels];
-    if (apply) {
-        [_tuningLock lock];
-        LiuqinIspTuning snap = [self tuningLocked];
-        LiuqinCameraClient *client = self.client;
-        [_tuningLock unlock];
-        [self applyTuning:snap toClient:client];
-    }
+    if (_wbBalance < -1.0) _wbBalance = -1.0;
+    if (_wbBalance > 1.0) _wbBalance = 1.0;
+    if (_wbGreenRed < -1.0) _wbGreenRed = -1.0;
+    if (_wbGreenRed > 1.0) _wbGreenRed = 1.0;
+    [self refreshNewControlState];
+    if (apply) [self pushTuningToClient];
 }
 - (void)sliderChanged:(LiuqinSlider *)sender {
+    if (sender == _wbSlider) {
+        // Clicking the grey automatic bar switches white balance to manual at that position.
+        _wbAuto = NO;
+        _wbBalance = sender.doubleValue / 100.0;
+        if (_wbBalance < -1.0) _wbBalance = -1.0;
+        if (_wbBalance > 1.0) _wbBalance = 1.0;
+        [self refreshNewControlState];
+        [self pushTuningToClient];
+        return;
+    }
+    if (sender == _rgSlider) {
+        _wbGreenRed = sender.doubleValue / 100.0;
+        if (_wbGreenRed < -1.0) _wbGreenRed = -1.0;
+        if (_wbGreenRed > 1.0) _wbGreenRed = 1.0;
+        [self refreshValueLabels];
+        [self pushTuningToClient];
+        return;
+    }
     NSInteger idx = -1;
     for (int i = 0; i < 5; ++i) if (_sliders[i] == sender) { idx = i; break; }
     if (idx < 0) return;
     _values[idx] = sender.doubleValue;
     [self refreshValueLabels];
-    [_tuningLock lock];
-    LiuqinIspTuning snap = [self tuningLocked];
-    LiuqinCameraClient *client = self.client;
-    [_tuningLock unlock];
-    [self applyTuning:snap toClient:client];
+    [self pushTuningToClient];
+}
+- (void)whiteBalanceAutoTapped:(id)sender {
+    (void)sender;
+    _wbAuto = YES;
+    _wbBalance = 0.0;
+    [self refreshNewControlState];
+    [self pushTuningToClient];
+}
+- (void)toggleMirror:(id)sender {
+    (void)sender;
+    _mirror = !_mirror;
+    _flipButton.active = _mirror;
+    [self pushTuningToClient];
 }
 - (void)showToast:(NSString *)message {
     [_toast showMessage:message duration:2.2];
@@ -727,35 +992,157 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
     return label;
 }
 
+- (void)positionReticle {
+    if (!_reticle || !_previewView) return;
+    const NSRect p = _previewView.frame;
+    const CGFloat size = 66.0;
+    const CGFloat half = size * 0.5;
+    CGFloat cx = p.origin.x + _focusX * p.size.width;
+    CGFloat cy = p.origin.y + (1.0 - _focusY) * p.size.height;
+    cx = MAX(p.origin.x + half, MIN(NSMaxX(p) - half, cx));
+    cy = MAX(p.origin.y + half, MIN(NSMaxY(p) - half, cy));
+    _reticle.frame = NSMakeRect(cx - half, cy - half, size, size);
+}
+
+- (void)layoutUI {
+    if (!_window || !_previewView || !_sidebar) return;
+    const NSRect bounds = _window.contentView.bounds;
+    const CGFloat w = bounds.size.width, h = bounds.size.height;
+    if (w < 1.0 || h < 1.0) return;
+
+    // Keep the left preview at 4:3 while preserving a usable (~307 px) sidebar. In fullscreen,
+    // where the 3:2 panel leaves only ~160 px for a full-height 4:3 preview, the preview is
+    // pillarboxed vertically and the sidebar keeps its controls usable.
+    const CGFloat minSidebar = 307.0;
+    CGFloat sidebarW = w - h * 4.0 / 3.0;
+    if (sidebarW < minSidebar) sidebarW = minSidebar;
+    if (sidebarW > w - 240.0) sidebarW = MAX(180.0, w * 0.24);
+    const CGFloat regionW = MAX(1.0, w - sidebarW);
+    const CGFloat previewW = MIN(regionW, h * 4.0 / 3.0);
+    const CGFloat previewH = previewW * 3.0 / 4.0;
+    const CGFloat previewY = (h - previewH) / 2.0;
+
+    _previewView.frame = NSMakeRect(0, previewY, previewW, previewH);
+    _timerOverlay.frame = NSMakeRect((previewW - 148.0) / 2.0, previewY + previewH - 52.0, 148, 34);
+    _statusLabel.frame = NSMakeRect((previewW - 320.0) / 2.0, previewY + (previewH - 36.0) / 2.0, 320, 36);
+
+    _sidebar.frame = NSMakeRect(regionW, 0, sidebarW, h);
+    const CGFloat sw = sidebarW, sh = h;
+    const CGFloat margin = 14.0, sliderX = 76.0, valueW = 50.0;
+    const CGFloat theValueX = sw - margin - valueW;
+    const CGFloat rowY0 = sh - 70.0;
+    const CGFloat rowStep = 54.0;
+
+    // Row 0: white balance. The slider and the automatic button share the widened row.
+    {
+        const CGFloat rowY = rowY0;
+        const CGFloat valueW0 = 34.0, autoW = 46.0;
+        const CGFloat vx0 = sw - 10.0 - valueW0;
+        const CGFloat autoX = vx0 - 8.0 - autoW;
+        _rowLabels[0].frame = NSMakeRect(margin, rowY, 58, 20);
+        _wbSlider.frame = NSMakeRect(sliderX, rowY - 2.0, MAX(50.0, autoX - 8.0 - sliderX), 24);
+        _wbAutoButton.frame = NSMakeRect(autoX, rowY - 1.0, autoW, 22);
+        _wbValueLabel.frame = NSMakeRect(vx0, rowY, valueW0, 20);
+    }
+
+    // Row 1: green-red tint trim.
+    {
+        const CGFloat rowY = rowY0 - rowStep;
+        _rowLabels[1].frame = NSMakeRect(margin, rowY, 58, 20);
+        _rgSlider.frame = NSMakeRect(sliderX, rowY - 2.0, MAX(50.0, theValueX - 8.0 - sliderX), 24);
+        _rgValueLabel.frame = NSMakeRect(theValueX, rowY, valueW, 20);
+    }
+
+    // Rows 2..6: exposure, contrast, saturation, white level, black level.
+    for (int i = 0; i < 5; ++i) {
+        const CGFloat rowY = rowY0 - (i + 2) * rowStep;
+        _rowLabels[i + 2].frame = NSMakeRect(margin, rowY, 58, 20);
+        _sliders[i].frame = NSMakeRect(sliderX, rowY - 2.0, MAX(50.0, theValueX - 8.0 - sliderX), 24);
+        _valueLabels[i].frame = NSMakeRect(theValueX, rowY, valueW, 20);
+    }
+
+    // Bottom transport and buttons, centered/anchored to the current sidebar width.
+    const CGFloat cx = sw / 2.0;
+    _flipButton.frame = NSMakeRect(cx - 96.0, 114, 40, 40);
+    _shutter.frame = NSMakeRect(cx - 38.0, 96, 76, 76);
+    _recordDot.frame = NSMakeRect(cx + 36.0, 138, 36, 36);
+    _saveButton.frame = NSMakeRect(sw - margin - 40.0, 16, 40, 40);
+    _resetButton.frame = NSMakeRect(sw - margin - 40.0 - 10.0 - 40.0, 16, 40, 40);
+    _toast.frame = NSMakeRect(12, 214, MAX(80.0, sw - 24.0), 32);
+    [self positionReticle];
+}
+
+- (void)hideReticle:(NSTimer *)timer {
+    (void)timer;
+    _reticle.hidden = YES;
+    _reticleTimer = nil;
+}
+
+- (void)previewClicked:(NSClickGestureRecognizer *)recognizer {
+    if (recognizer.state != NSGestureRecognizerStateEnded || !_previewView) return;
+    const NSPoint p = [recognizer locationInView:_previewView];
+    const NSRect b = _previewView.bounds;
+    if (b.size.width < 1.0 || b.size.height < 1.0) return;
+    double fx = (p.x - b.origin.x) / b.size.width;
+    double fy = 1.0 - (p.y - b.origin.y) / b.size.height;
+    if (fx < 0.0) fx = 0.0; else if (fx > 1.0) fx = 1.0;
+    if (fy < 0.0) fy = 0.0; else if (fy > 1.0) fy = 1.0;
+    [_focusLock lock];
+    _focusX = fx;
+    _focusY = fy;
+    _focusRequested = YES;
+    [_focusLock unlock];
+    _reticle.hidden = NO;
+    [self positionReticle];
+    [_reticleTimer invalidate];
+    _reticleTimer = [NSTimer scheduledTimerWithTimeInterval:2.6 target:self selector:@selector(hideReticle:) userInfo:nil repeats:NO];
+}
+
+- (void)windowDidResize:(NSNotification *)notification { (void)notification; [self layoutUI]; }
+- (void)windowDidEnterFullScreen:(NSNotification *)notification { (void)notification; [self layoutUI]; }
+- (void)windowDidExitFullScreen:(NSNotification *)notification { (void)notification; [self layoutUI]; }
+
 - (void)buildUI {
-    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1280, 768)
-                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
+    const CGFloat kContentW = 1287.0, kContentH = 735.0;
+    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, kContentW, kContentH)
+                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                                    NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
                                             backing:NSBackingStoreBuffered defer:NO];
     _window.title = @"Liuqin Camera";
     _window.titlebarAppearsTransparent = YES;
     _window.backgroundColor = LiuqinColor(20, 24, 30, 1.0);
     _window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     _window.releasedWhenClosed = NO;
+    _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
+    _window.contentMinSize = NSMakeSize(1024, 640);
+    _window.delegate = self;
 
-    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 768)];
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kContentW, kContentH)];
     root.wantsLayer = YES;
     root.layer.backgroundColor = LiuqinColor(20, 24, 30, 1.0).CGColor;
     _window.contentView = root;
 
-    _previewView = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 1024, 768)];
+    _previewView = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 980, kContentH)];
     _previewView.imageScaling = NSImageScaleProportionallyUpOrDown;
     _previewView.imageAlignment = NSImageAlignCenter;
     _previewView.wantsLayer = YES;
     _previewView.layer.backgroundColor = LiuqinColor(9, 11, 15, 1.0).CGColor;
     [root addSubview:_previewView];
+    NSClickGestureRecognizer *click = [[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(previewClicked:)];
+    click.numberOfClicksRequired = 1;
+    [_previewView addGestureRecognizer:click];
 
-    _timerOverlay = [[LiuqinTimerOverlay alloc] initWithFrame:NSMakeRect(438, 716, 148, 34)];
+    _reticle = [[LiuqinFocusReticle alloc] initWithFrame:NSMakeRect(0, 0, 66, 66)];
+    _reticle.hidden = YES;
+    [root addSubview:_reticle];
+
+    _timerOverlay = [[LiuqinTimerOverlay alloc] initWithFrame:NSMakeRect((980.0 - 148.0) / 2.0, kContentH - 52.0, 148, 34)];
     [root addSubview:_timerOverlay];
 
     _statusLabel = [self makeLabel:@"" font:LiuqinChineseFont(13.0, NSFontWeightMedium) color:LiuqinColor(240, 244, 249, 1.0)];
     _statusLabel.alignment = NSTextAlignmentCenter;
     _statusLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-    _statusLabel.frame = NSMakeRect(332, 366, 360, 36);
+    _statusLabel.frame = NSMakeRect((980.0 - 320.0) / 2.0, (kContentH - 36.0) / 2.0, 320, 36);
     _statusLabel.wantsLayer = YES;
     _statusLabel.layer.backgroundColor = LiuqinColor(8, 11, 16, 0.74).CGColor;
     _statusLabel.layer.cornerRadius = 18.0;
@@ -764,20 +1151,63 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
     _statusLabel.hidden = YES;
     [root addSubview:_statusLabel];
 
-    _sidebar = [[LiuqinSidebarView alloc] initWithFrame:NSMakeRect(1024, 0, 256, 768)];
+    _sidebar = [[LiuqinSidebarView alloc] initWithFrame:NSMakeRect(980, 0, 307, kContentH)];
     [root addSubview:_sidebar];
+
+    // Row 0: white balance (automatic by default; the grey bar can still be clicked for manual).
+    {
+        NSTextField *label = [self makeLabel:@"白平衡" font:LiuqinChineseFont(13.0, NSFontWeightMedium) color:LiuqinColor(234, 239, 246, 1.0)];
+        [_sidebar addSubview:label];
+        _rowLabels[0] = label;
+        _wbSlider = [[LiuqinSlider alloc] initWithFrame:NSMakeRect(76, 600, 120, 24)];
+        _wbSlider.minValue = -100.0;
+        _wbSlider.maxValue = 100.0;
+        _wbSlider.doubleValue = _wbAuto ? 0.0 : _wbBalance * 100.0;
+        _wbSlider.dimmed = _wbAuto;
+        _wbSlider.target = self;
+        _wbSlider.action = @selector(sliderChanged:);
+        _wbSlider.toolTip = @"手动白平衡";
+        [_sidebar addSubview:_wbSlider];
+        _wbAutoButton = [[LiuqinTextButton alloc] initWithFrame:NSMakeRect(158, 600, 46, 22) title:@"自动"];
+        _wbAutoButton.target = self;
+        _wbAutoButton.action = @selector(whiteBalanceAutoTapped:);
+        _wbAutoButton.active = _wbAuto;
+        _wbAutoButton.toolTip = @"自动白平衡";
+        [_sidebar addSubview:_wbAutoButton];
+        _wbValueLabel = [self makeLabel:@"" font:[NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightRegular]
+                                   color:LiuqinColor(165, 176, 190, 1.0)];
+        _wbValueLabel.alignment = NSTextAlignmentRight;
+        [_sidebar addSubview:_wbValueLabel];
+    }
+
+    // Row 1: green-red tint trim.
+    {
+        NSTextField *label = [self makeLabel:@"红绿" font:LiuqinChineseFont(13.0, NSFontWeightMedium) color:LiuqinColor(234, 239, 246, 1.0)];
+        [_sidebar addSubview:label];
+        _rowLabels[1] = label;
+        _rgSlider = [[LiuqinSlider alloc] initWithFrame:NSMakeRect(76, 546, 150, 24)];
+        _rgSlider.minValue = -100.0;
+        _rgSlider.maxValue = 100.0;
+        _rgSlider.doubleValue = _wbGreenRed * 100.0;
+        _rgSlider.target = self;
+        _rgSlider.action = @selector(sliderChanged:);
+        _rgSlider.toolTip = @"红绿平衡";
+        [_sidebar addSubview:_rgSlider];
+        _rgValueLabel = [self makeLabel:@"" font:[NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightRegular]
+                                   color:LiuqinColor(165, 176, 190, 1.0)];
+        _rgValueLabel.alignment = NSTextAlignmentRight;
+        [_sidebar addSubview:_rgValueLabel];
+    }
 
     NSArray<NSString *> *titles = @[@"曝光补偿", @"对比度", @"饱和度", @"白阶", @"黑阶"];
     const double minVals[5] = {-2.0, 0.25, 0.0, 16.0, 0.0};
     const double maxVals[5] = {2.0, 3.0, 3.0, 255.0, 128.0};
-    const NSRect sidebarBounds = _sidebar.bounds;
     for (int i = 0; i < 5; ++i) {
-        const CGFloat rowY = sidebarBounds.size.height - (62.0 + i * 84.0 + 20.0);
         NSTextField *label = [self makeLabel:titles[i] font:LiuqinChineseFont(13.0, NSFontWeightMedium) color:LiuqinColor(234, 239, 246, 1.0)];
-        label.frame = NSMakeRect(14, rowY, 58, 20);
         [_sidebar addSubview:label];
+        _rowLabels[i + 2] = label;
 
-        LiuqinSlider *slider = [[LiuqinSlider alloc] initWithFrame:NSMakeRect(76, rowY - 2, 88, 24)];
+        LiuqinSlider *slider = [[LiuqinSlider alloc] initWithFrame:NSMakeRect(76, 400 - i * 54, 150, 24)];
         slider.minValue = minVals[i];
         slider.maxValue = maxVals[i];
         slider.doubleValue = _values[i];
@@ -789,37 +1219,43 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
         NSTextField *val = [self makeLabel:@"" font:[NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightRegular]
                                      color:LiuqinColor(165, 176, 190, 1.0)];
         val.alignment = NSTextAlignmentRight;
-        val.frame = NSMakeRect(168, rowY, 74, 20);
         [_sidebar addSubview:val];
         _valueLabels[i] = val;
     }
     [self refreshValueLabels];
 
-    _resetButton = [[LiuqinIconButton alloc] initWithFrame:NSMakeRect(152, 16, 40, 40) kind:LiuqinIconReset];
+    _resetButton = [[LiuqinIconButton alloc] initWithFrame:NSMakeRect(203, 16, 40, 40) kind:LiuqinIconReset];
     _resetButton.target = self;
     _resetButton.action = @selector(resetTuning:);
     _resetButton.toolTip = @"恢复内置默认参数";
     [_sidebar addSubview:_resetButton];
 
-    _saveButton = [[LiuqinIconButton alloc] initWithFrame:NSMakeRect(200, 16, 40, 40) kind:LiuqinIconSave];
+    _saveButton = [[LiuqinIconButton alloc] initWithFrame:NSMakeRect(253, 16, 40, 40) kind:LiuqinIconSave];
     _saveButton.target = self;
     _saveButton.action = @selector(saveTuning:);
     _saveButton.toolTip = @"设为摄像头默认参数（对所有调用该摄像头的 App 生效）";
     [_sidebar addSubview:_saveButton];
 
-    _shutter = [[LiuqinShutterView alloc] initWithFrame:NSMakeRect(90, 58, 76, 76)];
+    _flipButton = [[LiuqinIconButton alloc] initWithFrame:NSMakeRect(58, 114, 40, 40) kind:LiuqinIconFlip];
+    _flipButton.target = self;
+    _flipButton.action = @selector(toggleMirror:);
+    _flipButton.active = _mirror;
+    _flipButton.toolTip = @"左右翻转（保存后写入公共 ISP）";
+    [_sidebar addSubview:_flipButton];
+
+    _shutter = [[LiuqinShutterView alloc] initWithFrame:NSMakeRect(116, 96, 76, 76)];
     _shutter.target = self;
     _shutter.action = @selector(takePhoto:);
     _shutter.toolTip = @"拍照";
     [_sidebar addSubview:_shutter];
 
-    _recordDot = [[LiuqinRecordDot alloc] initWithFrame:NSMakeRect(156, 100, 36, 36)];
+    _recordDot = [[LiuqinRecordDot alloc] initWithFrame:NSMakeRect(190, 138, 36, 36)];
     _recordDot.target = self;
     _recordDot.action = @selector(toggleRecording:);
     _recordDot.recording = NO;
     [_sidebar addSubview:_recordDot];
 
-    _toast = [[LiuqinToastView alloc] initWithFrame:NSMakeRect(12, 170, 232, 32)];
+    _toast = [[LiuqinToastView alloc] initWithFrame:NSMakeRect(12, 214, 283, 32)];
     [_sidebar addSubview:_toast];
 
     NSMenu *menu = [NSMenu new];
@@ -829,6 +1265,7 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
     [appItem.submenu addItemWithTitle:@"退出 Liuqin Camera" action:@selector(terminate:) keyEquivalent:@"q"];
     NSApp.mainMenu = menu;
 
+    [self layoutUI];
     [_window center];
     [_window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
@@ -850,6 +1287,103 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
     _recordDot.recording = NO;
     [self showStatus:@"正在启动相机…"];
     dispatch_async(_queue, ^{ [self captureLoopForGeneration:gen]; });
+}
+
+- (void)afStartScanWithClient:(LiuqinCameraClient *)client {
+    if (_afDisabled || !client) return;
+    // 17 coarse positions, then a 5-point refinement around the peak: smaller visible steps and
+    // one skipped frame settle per move (2 frames/position instead of 5).
+    const int coarseCount = 17;
+    for (int i = 0; i < coarseCount; ++i)
+        _afPositions[i] = (int)lround((double)i * (double)1023 / (double)(coarseCount - 1));
+    _afCount = coarseCount;
+    _afIndex = 0;
+    _afPhase = 1;
+    _afBest = -1.0;
+    _afBestScore = -1.0;
+    _afBestPos = 0;
+    _afSum = 0.0;
+    _afTaken = 0;
+    _afWait = 1;
+    _afTake = 1;
+    if (![client setLensPosition:(uint32_t)_afPositions[0]]) {
+        _afDisabled = YES;
+        _afPhase = 0;
+        return;
+    }
+}
+
+- (void)afAdvanceWithClient:(LiuqinCameraClient *)client {
+    if (_afPhase == 1) {
+        // Refine around the best coarse position with 32-code steps.
+        const int center = (int)_afBestPos;
+        int fine[5] = {center - 64, center - 32, center, center + 32, center + 64};
+        int count = 0;
+        for (int i = 0; i < 5; ++i) {
+            int p = fine[i];
+            if (p < 0) p = 0;
+            if (p > (int)1023) p = (int)1023;
+            if (count == 0 || _afPositions[count - 1] != p) _afPositions[count++] = p;
+        }
+        _afCount = count;
+        _afIndex = 0;
+        _afPhase = 2;
+        _afBest = -1.0;
+        _afBestPos = 0;
+        _afSum = 0.0;
+        _afTaken = 0;
+        _afWait = 1;
+        _afTake = 1;
+        (void)[client setLensPosition:(uint32_t)_afPositions[0]];
+        return;
+    }
+    if (_afPhase == 2) {
+        (void)[client setLensPosition:(uint32_t)_afBestPos];
+        _afPhase = 0;
+        _afBestScore = _afBest;
+        _afCooldown = 90;
+        return;
+    }
+    _afPhase = 0;
+}
+
+- (void)afStepWithClient:(LiuqinCameraClient *)client score:(double)score mean:(double)mean {
+    if (_afDisabled || !client || !_previewActive) return;
+    BOOL tapRequested = NO;
+    [_focusLock lock];
+    if (_focusRequested) { _focusRequested = NO; tapRequested = YES; }
+    [_focusLock unlock];
+    if (tapRequested) {
+        _afPhase = 0;
+        _afCooldown = 0;
+        [self afStartScanWithClient:client];
+        return;
+    }
+    if (_afPhase == 0) {
+        if (_afCooldown > 0) { --_afCooldown; _afLastMean = mean; return; }
+        const BOOL sceneChanged = (_afBestScore <= 0.0) || (score < _afBestScore * 0.68) ||
+                                  (fabs(mean - _afLastMean) > 28.0);
+        _afLastMean = mean;
+        if (sceneChanged) [self afStartScanWithClient:client];
+        return;
+    }
+    if (_afWait > 0) { --_afWait; return; }
+    _afSum += score;
+    if (++_afTaken < _afTake) return;
+    const double avg = _afSum / (double)_afTake;
+    if (avg > _afBest) { _afBest = avg; _afBestPos = _afPositions[_afIndex]; }
+    _afSum = 0.0;
+    _afTaken = 0;
+    if (++_afIndex >= _afCount) {
+        [self afAdvanceWithClient:client];
+        return;
+    }
+    if (![client setLensPosition:(uint32_t)_afPositions[_afIndex]]) {
+        _afDisabled = YES;
+        _afPhase = 0;
+        return;
+    }
+    _afWait = 1;
 }
 
 - (void)captureLoopForGeneration:(unsigned)gen {
@@ -874,6 +1408,10 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (gen == atomic_load(&self->_generation)) [self showStatus:@"正在等待画面…"];
         });
+        _afDisabled = NO;
+        _afPhase = 0;
+        _afCooldown = 6;
+        _afBestScore = -1.0;
         LiuqinVideoRecorder *recorder = nil;
         BOOL previewShown = NO;
         NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10];
@@ -895,6 +1433,12 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
             NSBitmapImageRep *frame = [client frameWithVideoCallback:^(const uint8_t *bgra, uint32_t w, uint32_t h,
                                                                         size_t stride, uint64_t hostNs) {
                 if (recorder) [recorder appendBGRA:bgra width:w height:h stride:stride hostTimeNs:hostNs];
+                double mean = 0.0;
+                [_focusLock lock];
+                const double fx = _focusX, fy = _focusY;
+                [_focusLock unlock];
+                _frameScore = liuqinSharpnessBgra(bgra, w, h, stride, fx, fy, &mean);
+                _frameMean = mean;
             }];
             if (!frame) {
                 if (client.lastError == kIOReturnTimeout && [deadline timeIntervalSinceNow] > 0) continue;
@@ -912,6 +1456,7 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
                 self->_previewActive = YES;
                 if (first) [self hideStatus];
             });
+            [self afStepWithClient:client score:_frameScore mean:_frameMean];
         }
         if (recorder) {
             const BOOL ok = [recorder finish];

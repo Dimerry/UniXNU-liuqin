@@ -217,6 +217,7 @@ struct CameraState {
     bool titanOn, ifeOn;
     uint32_t gdscClkOrig, cpasOrig, camnocOrig, cci0Orig, mclkOrig; bool gdscClkEnabled, cpasEnabled, camnocEnabled, cci0Enabled, mclkEnabled;
     bool ldoc1Enabled;
+    bool lensVddEnabled, lensUp;
     bool mxcVoted, mmcxVoted;
     uint32_t mxcLevel, mmcxLevel;
     uint32_t pinAvddCfg, pinDvddCfg, pinResetCfg, pinMclkCfg;
@@ -228,6 +229,7 @@ struct CameraState {
 };
 
 CameraState gCamera;
+IORecursiveLock *gCciLock;
 
 // Capture DMA: two 32-bit physical ping-pong buffers (Linux camss uses a 32-bit DMA mask on SM8475).
 struct DmaBuffer {
@@ -498,6 +500,29 @@ bool voteLdoc1(bool on)
     s.ldoc1Enabled = false;
     native_camera_stats[CamLdoc1] = 0;
     native_camera_stats[CamVotes] &= ~4u;
+    return true;
+}
+
+// PM8350C LDO7 (ldoc7) powers the S5KJN1 module's GT9764 VCM actuator at 3.1 V, as Linux's qtech,liuqin-gt9764 node does.
+bool voteLensVdd(bool on)
+{
+    CameraState &s = gCamera;
+    if (!s.cmdDb || !s.rscReady) return false;
+    QcomRpmhResource r = {};
+    if (qcom_cmd_db_find(s.cmdDb, kCmdDbBytes, "ldoc7", &r) != QcomRpmhOk) {setError(0x1020); return false;}
+    unsigned status = 0;
+    if (on) {
+        const uint32_t addresses[3] = {r.address + 8, r.address, r.address + 4};
+        const uint32_t values[3] = {7, 3100, 1};
+        if (!rpmhSend(addresses, values, 3, &status)) {setError(0x1021); return false;}
+        s.lensVddEnabled = true;
+        native_camera_stats[CamVotes] |= 8u;
+        return true;
+    }
+    const uint32_t address = r.address + 4, value = 0;
+    (void)rpmhSend(&address, &value, 1, &status);
+    s.lensVddEnabled = false;
+    native_camera_stats[CamVotes] &= ~8u;
     return true;
 }
 
@@ -788,7 +813,7 @@ bool cciInit()
 void cciStatTransfers() {native_camera_stats[CamCciTransfers] = native_camera_stats[CamCciTransfers] + 1;}
 void cciStatFailure() {native_camera_stats[CamCciFailures] = native_camera_stats[CamCciFailures] + 1;}
 
-bool cciWriteBytes(uint8_t address, const uint8_t *bytes, unsigned count)
+bool cciWriteBytesUnlocked(uint8_t address, const uint8_t *bytes, unsigned count)
 {
     if (!gCamera.cciReady || !bytes || !count || count > 4) {cciStatFailure(); return false;}
     Window &cci = gCamera.cci;
@@ -808,6 +833,14 @@ bool cciWriteBytes(uint8_t address, const uint8_t *bytes, unsigned count)
     return true;
 }
 
+bool cciWriteBytes(uint8_t address, const uint8_t *bytes, unsigned count)
+{
+    if (gCciLock) IORecursiveLockLock(gCciLock);
+    const bool ok = cciWriteBytesUnlocked(address, bytes, count);
+    if (gCciLock) IORecursiveLockUnlock(gCciLock);
+    return ok;
+}
+
 bool cciWriteReg(uint16_t reg, uint16_t value, unsigned nbytes)
 {
     uint8_t bytes[4];
@@ -818,7 +851,49 @@ bool cciWriteReg(uint16_t reg, uint16_t value, unsigned nbytes)
     return false;
 }
 
-bool cciReadReg(uint16_t reg, uint16_t *out)
+// The GT9764 on CCI0 master 1 uses 8-bit register addresses (register 0x03 takes the 16-bit DAC value, MSB first).
+bool cciWriteReg8(uint8_t address, uint8_t reg, uint16_t value, unsigned nbytes)
+{
+    uint8_t bytes[4];
+    bytes[0] = reg;
+    if (nbytes == 1) {bytes[1] = uint8_t(value & 0xff); return cciWriteBytes(address, bytes, 2);}
+    if (nbytes == 2) {bytes[1] = uint8_t(value >> 8); bytes[2] = uint8_t(value & 0xff); return cciWriteBytes(address, bytes, 3);}
+    cciStatFailure();
+    return false;
+}
+
+bool cciReadReg8BytesUnlocked(uint8_t address, uint8_t reg, uint8_t *out, unsigned count)
+{
+    Window &cci = gCamera.cci;
+    if (!gCamera.cciReady || !out || !count || count > 2) return false;
+    if (!cciWriteBytesUnlocked(address, &reg, 1)) return false;
+    cciStatTransfers();
+    if (rd32(cci.va, cciCurCount(kCciMaster, 1))) {setError(0x4044u); cciStatFailure(); return false;}
+    wr32(cci.va, cciLoad(kCciMaster, 1), kCciSetParam | uint32_t(address & 0x7f) << 4);
+    wr32(cci.va, cciLoad(kCciMaster, 1), kCciRead | (count << 4));
+    if (!cciRun(cci, 1, cciRdDone(kCciMaster))) {cciStatFailure(); return false;}
+    const uint32_t words = rd32(cci.va, cciReadLevel(kCciMaster));
+    if (words != 1) {
+        for (uint32_t i = 0; i < words && i < 8; ++i) (void)rd32(cci.va, cciReadData(kCciMaster));
+        cciStatFailure();
+        setError(0x1031);
+        return false;
+    }
+    const uint32_t value = rd32(cci.va, cciReadData(kCciMaster));
+    out[0] = uint8_t(value >> 8);
+    if (count > 1) out[1] = uint8_t(value >> 16);
+    return true;
+}
+
+bool cciReadReg8Bytes(uint8_t address, uint8_t reg, uint8_t *out, unsigned count)
+{
+    if (gCciLock) IORecursiveLockLock(gCciLock);
+    const bool ok = cciReadReg8BytesUnlocked(address, reg, out, count);
+    if (gCciLock) IORecursiveLockUnlock(gCciLock);
+    return ok;
+}
+
+bool cciReadRegUnlocked(uint16_t reg, uint16_t *out)
 {
     Window &cci = gCamera.cci;
     if (!gCamera.cciReady || !out) return false;
@@ -840,6 +915,14 @@ bool cciReadReg(uint16_t reg, uint16_t *out)
     const uint8_t hi = uint8_t(value >> 8), lo = uint8_t(value >> 16);
     *out = uint16_t((uint16_t(hi) << 8) | lo);
     return true;
+}
+
+bool cciReadReg(uint16_t reg, uint16_t *out)
+{
+    if (gCciLock) IORecursiveLockLock(gCciLock);
+    const bool ok = cciReadRegUnlocked(reg, out);
+    if (gCciLock) IORecursiveLockUnlock(gCciLock);
+    return ok;
 }
 
 bool cciWriteTable(const CameraSensorReg *table, unsigned count, unsigned *written)
@@ -1595,6 +1678,94 @@ void deliverFrame(const uint8_t *buf, uint64_t sequence)
     IOLockUnlock(gServeLock);
 }
 
+// Read back the GT9764 control/DAC registers for lens bring-up diagnostics. stored[0..4] mirrors
+// the last reads (02, 03 hi, 03 lo, 06, 07); stored[5] counts successful reads.
+void lensReadback(const char *tag, uint32_t position)
+{
+    uint8_t ctl = 0, dac[2] = {0, 0}, aac = 0, time = 0;
+    const bool ok = cciReadReg8Bytes(kCameraLensAddress, 0x02, &ctl, 1) &&
+                    cciReadReg8Bytes(kCameraLensAddress, 0x03, dac, 2) &&
+                    cciReadReg8Bytes(kCameraLensAddress, 0x06, &aac, 1) &&
+                    cciReadReg8Bytes(kCameraLensAddress, 0x07, &time, 1);
+    gLens.stored[0] = ctl; gLens.stored[1] = dac[0]; gLens.stored[2] = dac[1];
+    gLens.stored[3] = aac; gLens.stored[4] = time;
+    gLens.stored[5] = ok ? 1 : 0;
+    IOLog("liuqin camera: lens %s pos=%u rb=%02x/%02x%02x/%02x/%02x ok=%d\n",
+          tag, position, ctl, dac[0], dac[1], aac, time, ok ? 1 : 0);
+}
+
+// GT9764 autofocus lens in the Q-Tech S5KJN1 module: CCI0 master 1 address 0x0c, VDD on PM8350C LDO7 (ldoc7, 3.1 V),
+// VDDIO shared with the sensor's PM8350C LDO1. Register 0x03 is the 10-bit DAC (0..1023, MSB first); the 0x02/0x06/0x07
+// sequence configures the AAC ring driver as Linux's qtech,liuqin-gt9764 driver does. The lens is powered only while streaming.
+bool lensMoveTo(uint32_t position)
+{
+    if (position > kCameraLensMax) return false;
+    if (!gCamera.lensUp) return false;
+    if (!cciWriteReg8(kCameraLensAddress, 0x03, uint16_t(position), 2)) {
+        setError(0x5001);
+        return false;
+    }
+    gLens.position = position;
+    gLens.moves = gLens.moves + 1u;
+    gLens.movedTicks = mach_absolute_time();
+    if (gLens.moves <= 8u) lensReadback("move", position);
+    return true;
+}
+
+bool lensPowerOn()
+{
+    CameraState &s = gCamera;
+    if (s.lensUp) return true;
+    if (!voteLensVdd(true)) {gLens.state = kSm8475CameraLensFailed; setError(0x5002); IOLog("liuqin camera: lens vdd failed err=0x%x\n", native_camera_stats[CamError]); return false;}
+    IOSleep(3);
+    lensReadback("pre", 0);
+    bool ok = cciWriteReg8(kCameraLensAddress, 0x02, 0x0002, 1);
+    IODelay(150);
+    if (ok) {ok = cciWriteReg8(kCameraLensAddress, 0x06, 0x0040, 1); IODelay(150);}
+    if (ok) {ok = cciWriteReg8(kCameraLensAddress, 0x07, 0x006a, 1); IODelay(150);}
+    if (!ok) {
+        setError(0x5003);
+        (void)cciWriteReg8(kCameraLensAddress, 0x02, 0x0001, 1);
+        voteLensVdd(false);
+        gLens.state = kSm8475CameraLensFailed;
+        IOLog("liuqin camera: lens init failed err=0x%x\n", native_camera_stats[CamError]);
+        return false;
+    }
+    s.lensUp = true;
+    gLens.state = kSm8475CameraLensOn;
+    gLens.position = 0;
+    gLens.moves = 0;
+    gLens.movedTicks = mach_absolute_time();
+    lensReadback("init", 0);
+    IOLog("liuqin camera: lens init ok\n");
+    return true;
+}
+
+void lensPowerOff()
+{
+    CameraState &s = gCamera;
+    if (!s.lensUp) {
+        if (s.lensVddEnabled) voteLensVdd(false);
+        gLens.state = kSm8475CameraLensOff;
+        return;
+    }
+    // Park the actuator gradually (16 codes per 7 ms) before powering its 3.1 V rail down.
+    uint32_t position = gLens.position;
+    while (position > 0) {
+        position = position > 16u ? position - 16u : 0u;
+        if (!cciWriteReg8(kCameraLensAddress, 0x03, uint16_t(position), 2)) break;
+        gLens.position = position;
+        gLens.moves = gLens.moves + 1u;
+        gLens.movedTicks = mach_absolute_time();
+        IOSleep(7);
+    }
+    (void)cciWriteReg8(kCameraLensAddress, 0x02, 0x0001, 1);
+    IOSleep(1);
+    voteLensVdd(false);
+    s.lensUp = false;
+    gLens.state = kSm8475CameraLensOff;
+}
+
 void stopCaptureHardware()
 {
     IOLog("liuqin camera: capture stop\n");
@@ -1602,6 +1773,7 @@ void stopCaptureHardware()
     if (gCamera.csid.va) csidStop();
     if (gCamera.vfe.va) vfeStop();
     if (gCamera.csiphy.va) csiphyDisable();
+    lensPowerOff();
     if (gCamera.sensorUp) sensorStopStream();
     sensorPowerOff();
     clearFlag(kFlagStreaming);
@@ -1659,6 +1831,7 @@ bool startCaptureHardware(int stopAfter = 0)
     if (!sensorConfigureStream()) {IOLog("liuqin camera: capture sensor config failed err=0x%x\n", native_camera_stats[CamError]); IOSleep(20); csidStop(); csiphyDisable(); return false;}
     IOLog("liuqin camera: capture sensor stream on\n");
     IOSleep(20);
+    (void)lensPowerOn();
     setFlag(kFlagStreaming);
     return true;
 }
@@ -2120,10 +2293,14 @@ IOReturn Sm8475CameraUserClient::startLive(const Sm8475CameraLiveStartArgs &args
 
 IOReturn Sm8475CameraUserClient::liveLens(const Sm8475CameraLiveLensArgs &args, void *out)
 {
-    if (args.version != kSm8475CameraLiveVersion || args.position != kSm8475CameraLensKeep) return kIOReturnUnsupported;
+    if (args.version != kSm8475CameraLiveVersion) return kIOReturnBadArgument;
+    if (args.position != kSm8475CameraLensKeep && args.position > kCameraLensMax) return kIOReturnBadArgument;
     IOLockLock(gServeLock);
     IOReturn rc = kIOReturnSuccess;
     if (closed_ || !token_ || token_ != gLiveToken || !gLiveActive || gLiveStop) rc = kIOReturnNotOpen;
+    else if (args.position != kSm8475CameraLensKeep) {
+        if (!lensMoveTo(args.position)) rc = kIOReturnError;
+    }
     if (!rc) memcpy(out, &gLens, sizeof gLens);
     IOLockUnlock(gServeLock);
     return rc;
@@ -2431,11 +2608,14 @@ extern "C" void liuqin_camera_probe(void)
     started = true;
     gServeLock = IOLockAlloc();
     gSequenceLock = IOLockAlloc();
-    if (!gServeLock || !gSequenceLock) {
+    gCciLock = IORecursiveLockAlloc();
+    if (!gServeLock || !gSequenceLock || !gCciLock) {
         IOLog("liuqin camera: probe lock alloc failed\n");
         if (gServeLock) IOLockFree(gServeLock);
         if (gSequenceLock) IOLockFree(gSequenceLock);
+        if (gCciLock) IORecursiveLockFree(gCciLock);
         gServeLock = gSequenceLock = nullptr;
+        gCciLock = nullptr;
         return;
     }
     thread_t thread = nullptr;

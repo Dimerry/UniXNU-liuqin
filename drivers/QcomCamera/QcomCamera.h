@@ -16,6 +16,8 @@ constexpr uint32_t kCameraStride = 5104;   // ALIGN(4080 / 4 * 5 = 5100, 16)
 constexpr uint32_t kCameraFrameBytes = kCameraStride * kCameraHeight;
 constexpr uint32_t kCameraDmaBytes = (kCameraFrameBytes + 16383u) & ~16383u;
 constexpr uint32_t kCameraSensorAddress = 0x10;
+constexpr uint32_t kCameraLensAddress = 0x0c;
+constexpr uint32_t kCameraLensMax = 1023;
 constexpr uint16_t kCameraSensorId = 0x38e1;
 constexpr uint32_t kCameraExposureDefault = 0x0100;
 constexpr uint16_t kCameraGainDefault = 0x00c0;   // 6x: Linux S5KJN1_AGAIN_DEFAULT (6) << 5

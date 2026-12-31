@@ -21,6 +21,10 @@ enum { kSm8475CameraRGGB = 0, kSm8475CameraGRBG = 1, kSm8475CameraGBRG = 2, kSm8
 #define kSm8475CameraDefaultContrast 1.16f
 #define kSm8475CameraDefaultBlackLevel 0.0f
 #define kSm8475CameraDefaultWhiteLevel 255.0f
+#define kSm8475CameraDefaultWBAuto 1.0f
+#define kSm8475CameraDefaultWBBalance 0.0f
+#define kSm8475CameraDefaultWBGreenRed 0.0f
+#define kSm8475CameraDefaultFlipH 1.0f
 enum { kSm8475CameraSlots = 3 };
 enum {
   kSm8475CameraLiveStart = 2,

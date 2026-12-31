@@ -139,6 +139,10 @@ typedef struct {
   float saturation;    // 1.0 neutral
   float black_level;   // 0..127 output level
   float white_level;   // 128..255 output level
+  float wb_auto;       // 1.0 auto white balance; 0.0 manual (wb_balance/wb_green_red offsets on top of AWB)
+  float wb_balance;    // -1..1 manual blue (-) to red (+) balance
+  float wb_green_red;  // -1..1 manual green (-) to red (+) balance
+  float flip_h;        // 1.0 mirror horizontally in the shared ISP (cancels macOS's front-camera mirror)
 } LiuqinIspTuning;
 
 typedef struct {
@@ -153,6 +157,8 @@ static inline LiuqinIspTuning liuqinIspDefaultTuning(void)
       kSm8475CameraDefaultExposureEV, kSm8475CameraDefaultContrast,
       kSm8475CameraDefaultSaturation, kSm8475CameraDefaultBlackLevel,
       kSm8475CameraDefaultWhiteLevel,
+      kSm8475CameraDefaultWBAuto, kSm8475CameraDefaultWBBalance,
+      kSm8475CameraDefaultWBGreenRed, kSm8475CameraDefaultFlipH,
   };
   return t;
 }
@@ -812,6 +818,20 @@ static inline void liuqinIspShadePixelCcm(uint32_t lr, uint32_t lg, uint32_t lb,
     g = liuqinIspClampI32(gg, 0, 255);
     b = liuqinIspClampI32(bb, 0, 255);
   }
+  // Pull over-exposed pixels toward neutral white: with a neutral CCM the AWB channel gains can
+  // clip one channel first and tint bright areas red. Blending to the max channel near 255 keeps
+  // clipped highlights white instead.
+  {
+    const int32_t hi = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    const int32_t lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    if (hi > 205 && lo > 170) {
+      int32_t t = ((hi - 205) * 256) / 50;
+      if (t > 256) t = 256;
+      r += ((hi - r) * t) >> 8;
+      g += ((hi - g) * t) >> 8;
+      b += ((hi - b) * t) >> 8;
+    }
+  }
   *r8 = (uint8_t)r;
   *g8 = (uint8_t)g;
   *b8 = (uint8_t)b;
@@ -1258,6 +1278,25 @@ static inline int liuqinIspRenderCore(const uint8_t *raw, size_t rawBytes,
 
   liuqinIspUpdateAwb(lin, srcW, srcH, effBayer, black, sensorGain, awb);
 
+  // Manual white balance trims the AWB gains: row 1 trades red against blue (manual mode only),
+  // row 2 trades red against green (always available as a tint trim).
+  float wbR = 1.0f, wbG = 1.0f, wbB = 1.0f;
+  if (tuning) {
+    const bool manual = isfinite(tuning->wb_auto) && tuning->wb_auto < 0.5f;
+    float rb = (manual && isfinite(tuning->wb_balance)) ? tuning->wb_balance : 0.0f;
+    float gr = isfinite(tuning->wb_green_red) ? tuning->wb_green_red : 0.0f;
+    if (rb < -1.0f) rb = -1.0f;
+    if (rb > 1.0f) rb = 1.0f;
+    if (gr < -1.0f) gr = -1.0f;
+    if (gr > 1.0f) gr = 1.0f;
+    if (rb != 0.0f || gr != 0.0f) {
+      const float k = 0.75f;
+      wbR = exp2f(k * (rb + gr));
+      wbG = exp2f(-k * gr);
+      wbB = exp2f(-k * rb);
+    }
+  }
+
   // Map effective total gain (analogue * digital) into noiseLevel [0..256].
   const float effGain = sensorGain * awb->digital;
   uint32_t noiseLevel = 0u;
@@ -1274,9 +1313,9 @@ static inline int liuqinIspRenderCore(const uint8_t *raw, size_t rawBytes,
   }
 
   const float scale = (4095.0f * 1024.0f) / (LIUQIN_ISP_LUT_HEADROOM * (float)(1023u - black));
-  const uint32_t mulR = liuqinIspClampU32((int32_t)lrintf(awb->gainR * awb->digital * scale), 1u, 1u << 20);
-  const uint32_t mulG = liuqinIspClampU32((int32_t)lrintf(awb->digital * scale), 1u, 1u << 20);
-  const uint32_t mulB = liuqinIspClampU32((int32_t)lrintf(awb->gainB * awb->digital * scale), 1u, 1u << 20);
+  const uint32_t mulR = liuqinIspClampU32((int32_t)lrintf(awb->gainR * awb->digital * wbR * scale), 1u, 1u << 20);
+  const uint32_t mulG = liuqinIspClampU32((int32_t)lrintf(awb->digital * wbG * scale), 1u, 1u << 20);
+  const uint32_t mulB = liuqinIspClampU32((int32_t)lrintf(awb->gainB * awb->digital * wbB * scale), 1u, 1u << 20);
 
   uint8_t *rPlane0 = runDenoise ? dn->tmpY : plane0;
   uint8_t *rPlane1 = runDenoise ? dn->tmpUV : plane1;
@@ -1366,7 +1405,8 @@ static inline int liuqinIspRenderSensorTuned(uint32_t sensor,
 {
   const LiuqinIspSensorParams *sp = liuqinIspSensorParams(sensor);
   if (!sp) return -1;
-  const int flipX = (sp->rotate180 ? 1 : 0) ^ (sp->flipH ? 1 : 0);
+  const int publicFlip = (tuning && isfinite(tuning->flip_h)) ? (tuning->flip_h >= 0.5f ? 1 : 0) : sp->flipH;
+  const int flipX = (sp->rotate180 ? 1 : 0) ^ (publicFlip ? 1 : 0);
   const int flipY = sp->rotate180 ? 1 : 0;
   return liuqinIspRenderCore(raw, rawBytes, srcW, srcH, srcStride, bayer, black, flipX, flipY, sp->ccm,
                             sp->shading.gains ? &sp->shading : NULL, exposure, tuning,
