@@ -43,9 +43,14 @@ void report() {
                ms(all.ticks) / all.count, ms(all.longest));
         std::vector<std::pair<std::string, Sum>> most(sums[i].passes.begin(), sums[i].passes.end());
         std::ranges::sort(most, [](const auto &a, const auto &b) { return a.second.ticks > b.second.ticks; });
-        for (size_t n = 0; n < std::min(shown, most.size()); n++)
-            os_log(OS_LOG_DEFAULT, "Adreno passes:   %.2f ms each, %.2f a buffer, longest %.1f: %{public}s", ms(most[n].second.ticks) / most[n].second.count,
-                   ms(most[n].second.ticks) / all.count, ms(most[n].second.longest), most[n].first.c_str());
+        for (size_t n = 0; n < std::min(shown, most.size()); n++) {
+            const auto &[what, sum] = most[n];
+            const auto other = sums[i].passes.find(what.starts_with(PassLog::inTiles) ? what.substr(strlen(PassLog::inTiles)) : PassLog::inTiles + what);
+            char tried[48] = "";                       // see DrawingChoice.h
+            if (other != sums[i].passes.end()) snprintf(tried, sizeof tried, " (%.2f the other way)", ms(other->second.ticks) / other->second.count);
+            os_log(OS_LOG_DEFAULT, "Adreno passes:   %.2f ms each%{public}s, %.2f a buffer, longest %.1f: %{public}s", ms(sum.ticks) / sum.count, tried,
+                   ms(sum.ticks) / all.count, ms(sum.longest), what.c_str());
+        }
         std::vector<const decltype(sums[i].inside)::value_type *> slow;
         for (const auto &one : sums[i].inside) slow.push_back(&one);
         std::ranges::sort(slow, [](const auto *a, const auto *b) { return a->second.first > b->second.first; });
