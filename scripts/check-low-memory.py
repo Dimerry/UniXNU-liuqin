@@ -30,6 +30,7 @@ NOT_BUFFERS = {
     ('drivers/ShengUfs/NativeUfs.cpp', 0xdead0000): 'the mark of a check that took too long',
     ('hal/ShengAudioPlugIn.c', 0x90000000): 'the opcode of adrp',
     ('drivers/QcomDwc3/QcomUcsi.h', 0xdbe70000): "a mask of the USB-C controller's notifications",
+    ('drivers/QcomCamera/src/QcomCamSensor.c', 0xdead1000): 'the error code of a camera sensor probe mismatch',
 }
 
 
