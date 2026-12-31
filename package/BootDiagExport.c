@@ -786,6 +786,22 @@ static const char d_dp_status[] BDE_DC = "USB-C DisplayPort Alt-Mode status, DPC
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_dp_status, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
             NULL, 0, unixnu_dp_status, "A", d_dp_status);
 
+extern size_t liuqin_panel_report(char *out, size_t capacity) __attribute__((weak_import));
+static int unixnu_panel SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!&liuqin_panel_report) return ENOTSUP;
+  const size_t capacity = 4096u;
+  char *text = IOMallocData(capacity);
+  if (!text) return ENOMEM;
+  const size_t length = liuqin_panel_report(text, capacity);
+  const int error = SYSCTL_OUT(req, text, length);
+  IOFreeData(text, capacity);
+  return error;
+}
+static const char d_panel[] BDE_DC = "The built-in panel's refresh rate, measured now, and its timing registers (read-only)";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_panel, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+            NULL, 0, unixnu_panel, "A", d_panel);
+
 extern size_t qcom_dwc3_format_diag(char *out, size_t capacity) __attribute__((weak_import));
 static int unixnu_usb_diag SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)

@@ -9,7 +9,7 @@
 //   cpu-temp-mc, gpu-temp-mc         the hottest sensor of the processor and of the GPU, in thousandths of a degree (ThermalProbe.cpp)
 //   cpu-limit-pct                    how much of its highest clock the hottest cluster may use (HeatLimit.h), 100 while nothing is hot
 //   gpu-mhz, gpu-max-mhz             the GPU's clock, the mean of the last two seconds, and its highest (PongAdrenoPlatform.cpp)
-//   refresh-hz                       the panel's refresh rate (boot argument vsync)
+//   refresh-hz                       the refresh rate macOS has chosen for the panel (patches/gopframebuffer/0005)
 //   pending-next                     "fastboot" or "update" while the next restart goes there
 // Settable by root and by the user at the screen:
 //   request-next = "fastboot"        the next restart goes to fastboot: the reboot reason in the power chip (BootReset.c), the same cell
@@ -43,6 +43,7 @@ extern volatile uint32_t native_heat_limit_pm[4];
 void sheng_thermal_sample(void);
 // PongAdrenoPlatform.cpp: [4] the GPU's level in MHz; [5] its mean over two seconds, [6] the highest level
 extern volatile uint32_t native_liuqin_gpu_stats[8], native_gpu_dcvs[15];
+unsigned native_legacy_refresh_hz(void);   // NativeLegacyDisplay.cpp
 void sheng_battery_watch(void);   // ShengBattery.cpp: someone looks at the power figures
 int boot_reset_next(int where, char *text, unsigned cap);   // BootReset.c
 void liuqin_status_static_init(void) __asm__("__GLOBAL__sub_I_LiuqinStatus.cpp");
@@ -89,6 +90,8 @@ class LiuqinStatus : public IOService {
         const uint32_t gpu = native_gpu_dcvs[5] ? native_gpu_dcvs[5] : native_liuqin_gpu_stats[4];
         if (gpu) number("gpu-mhz", gpu);
         if (native_gpu_dcvs[6]) number("gpu-max-mhz", native_gpu_dcvs[6]);
+        const uint32_t hz = native_legacy_refresh_hz();
+        if (hz) number("refresh-hz", hz);
         IOLockUnlock(lock);
         sheng_battery_watch();
     }
@@ -99,8 +102,6 @@ public:
         lock = IOLockAlloc();
         if (!lock) return false;
         nanoseconds_to_absolutetime(500 * 1000 * 1000ull, &interval);
-        uint32_t hz = 0;
-        if (PE_parse_boot_argn("vsync", &hz, sizeof hz) && hz) number("refresh-hz", hz);
         update();
         return true;
     }

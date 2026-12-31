@@ -724,8 +724,8 @@ for stem in ('CpuFreqProbe', 'MemorySpeed', 'ThermalProbe', 'BacklightProbe', 'D
     compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'))
     board_objects.append(board_dir / (stem + '.o'))
 if MACOS:
-    # DisplayPort through the USB-C connector (boot argument dp) and its picture's vertical sync; nothing runs their static constructors.
-    for stem, extra in (('ShengDp', ('-Oz',)), ('LiuqinExtVblank', ())):
+    # DisplayPort through the USB-C connector (boot argument dp) and its picture's vertical sync, and the panel's rates; nothing runs their static constructors.
+    for stem, extra in (('ShengDp', ('-Oz',)), ('LiuqinExtVblank', ()), ('LiuqinPanelRate', ())):
         compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'), extra)
         require(all(name != f'__GLOBAL__sub_I_{stem}.cpp' for name, _, _ in object_symbols((board_dir / (stem + '.o')).read_bytes())),
                 f'{stem}.cpp has static constructors that nothing runs')
@@ -1238,7 +1238,7 @@ sources = [
     KITS / 'BatteryProbe.cpp',
     KITS / 'ShengBattery.cpp',
     *[KITS / name for name in ('ShengDp.cpp', 'ShengDp.h', 'ShengDpCore.h', 'ShengQmpDpTables.h', 'LiuqinQmpDpTables.h',
-                               'LiuqinExtVblank.cpp', 'LiuqinExtVblank.h', 'ShengExternalDisplay.cpp') if MACOS],
+                               'LiuqinExtVblank.cpp', 'LiuqinExtVblank.h', 'LiuqinPanelRate.cpp', 'LiuqinPanelRate.h', 'ShengExternalDisplay.cpp') if MACOS],
     KITS / 'LiuqinStatus.cpp',
     KITS / 'LiuqinStatus.h',
     KITS / 'SoftwareAesProbe.cpp', aes_src, aes_src.with_name('OriginalAESABI.h'),
