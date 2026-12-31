@@ -20,7 +20,7 @@ index d31d157..aef125b 100644
      uint32_t debug_level;   /* the firmware debug message kinds asked for at init (qcom_iris_system_debug); 0: none */
      uint8_t message[QCOM_IRIS_CORE_PKT_SIZE];
 diff --git a/kernel/VtHost.cpp b/kernel/VtHost.cpp
-index 62d6a56..7ae2692 100644
+index 62d6a56..f77cbed 100644
 --- a/kernel/VtHost.cpp
 +++ b/kernel/VtHost.cpp
 @@ -185,6 +185,9 @@ constexpr uint32_t EvictDrainMs = 500;
@@ -62,16 +62,17 @@ index 62d6a56..7ae2692 100644
      uint32_t pendingFrames = 0;
      // The frames given and not yet handed over, by ID: at dfin's deadline each gets a Demt with an error, or VideoToolbox would
      // wait for it forever.
-@@ -508,7 +515,7 @@ struct Session {
+@@ -508,7 +515,8 @@ struct Session {
      bool describedToGuest = false;
  #ifdef QCOM_IRIS_ENABLE_ENCODER
      uint32_t encStride = 0, encScanline = 0;
 -    uint32_t encBitrate = 0, encGopSize = 0, encFrameRate = 0;
 +    uint32_t encBitrate = 0, encGopSize = 0, encGopSeconds = 0, encFrameRate = 0;
++    uint32_t encMaxBitrate = 0;   // VBVMaxBitRate: the rate when no average is given
      uint32_t encFinishType = cc("ecfr");
      int32_t encProfile = -1, encLevel = -1, encAllowBFrames = 0, encFullRange = -1;
  #endif
-@@ -1073,7 +1080,7 @@ bool emitFrame(Session *s, unsigned index, int64_t frame, uint32_t bytesused) {
+@@ -1073,7 +1081,7 @@ bool emitFrame(Session *s, unsigned index, int64_t frame, uint32_t bytesused) {
          e.uuid(cc(",uui"), buffer.uuid);
          if (sendDemt(s, e, message, request, frame, sync)) vt_host_frames_out = vt_host_frames_out + 1;
          ++s->statOut;
@@ -80,7 +81,7 @@ index 62d6a56..7ae2692 100644
          return true;
      }
      // Dbuf: a pixel buffer for the frame -- not while the guest is not answering (DbufPauseMs after one went unanswered: each
-@@ -1121,7 +1128,7 @@ bool emitFrame(Session *s, unsigned index, int64_t frame, uint32_t bytesused) {
+@@ -1121,7 +1129,7 @@ bool emitFrame(Session *s, unsigned index, int64_t frame, uint32_t bytesused) {
      // frame -- 40 ms a frame for the lock screen's (a background process), when it gave thousands of frames a second.
      if (sendDemt(s, e, message, emit, frame, sync)) vt_host_frames_out = vt_host_frames_out + 1;
      ++s->statOut;
@@ -89,7 +90,7 @@ index 62d6a56..7ae2692 100644
      return false;
  }
  
-@@ -1406,11 +1413,47 @@ int decoderCommand(Session *s, uint32_t command) {
+@@ -1406,11 +1414,47 @@ int decoderCommand(Session *s, uint32_t command) {
      return ioctl(s, IocDecoderCmd, cmd, sizeof cmd, sizeof cmd);
  }
  
@@ -140,7 +141,7 @@ index 62d6a56..7ae2692 100644
          IOLockUnlock(s->lock);
          const int r = decoderCommand(s, DecCmdStop);
          IOLockLock(s->lock);
-@@ -1434,15 +1477,8 @@ void answerFinish(Session *s) {
+@@ -1434,15 +1478,8 @@ void answerFinish(Session *s) {
          IOLockLock(s->lock);
          s->pendingFrames = 0;
      }
@@ -157,7 +158,7 @@ index 62d6a56..7ae2692 100644
  }
  
  // A drain's end (its LAST buffer, or EOS): the decoder takes frames again.
-@@ -1531,16 +1567,28 @@ void workerMain(void *argument, wait_result_t) {
+@@ -1531,16 +1568,28 @@ void workerMain(void *argument, wait_result_t) {
              // none for IdleCloseMs, let its device session go. Only the first now: the player opens the next clip's session ahead,
              // gives it its first frame (the clip's one sync sample) and nothing more for seconds -- closed then, it had nothing to
              // start again from (11-04). Sessions left open are makeRoom's.
@@ -192,7 +193,7 @@ index 62d6a56..7ae2692 100644
                      s->idleDrained = s->draining = true;
                      const unsigned pending = s->pendingFrames, outstanding = s->outstandingCount;
                      IOLockUnlock(s->lock);
-@@ -1550,7 +1598,7 @@ void workerMain(void *argument, wait_result_t) {
+@@ -1550,7 +1599,7 @@ void workerMain(void *argument, wait_result_t) {
                      if (r) { failed(58, r); s->draining = false; }
                      continue;
                  }
@@ -201,7 +202,7 @@ index 62d6a56..7ae2692 100644
              }
              if (s->finishWanted && s->finishDeadline < deadline) deadline = s->finishDeadline;
              if (s->evictDrainUntil && s->evictDrainUntil < deadline) deadline = s->evictDrainUntil;
-@@ -1572,17 +1620,13 @@ void workerMain(void *argument, wait_result_t) {
+@@ -1572,17 +1621,13 @@ void workerMain(void *argument, wait_result_t) {
              s->evict = false;
              s->evictDrainUntil = 0;
              // A dfin still waiting: every frame is handed over now.
@@ -222,7 +223,7 @@ index 62d6a56..7ae2692 100644
              break;
          }
          if (s->stopping) break;
-@@ -1590,6 +1634,7 @@ void workerMain(void *argument, wait_result_t) {
+@@ -1590,6 +1635,7 @@ void workerMain(void *argument, wait_result_t) {
          IOLockUnlock(s->lock);
          if (e.kind == MediaEvtEvent && e.type == EventSourceChange) {
              if (!s->captureStreaming) setUpCapture(s);
@@ -230,7 +231,7 @@ index 62d6a56..7ae2692 100644
          } else if (e.kind == MediaEvtDqbuf && e.type == TypeOutputMplane && e.index < OutputBuffers) {
              IOLockLock(s->lock);
              s->output[e.index].queued = false;
-@@ -1759,6 +1804,28 @@ void setEncoderCtrl(Session *s, uint32_t cid, uint32_t val) {
+@@ -1759,6 +1805,28 @@ void setEncoderCtrl(Session *s, uint32_t cid, uint32_t val) {
      (void)ioctl(s, IocSCtrl, control, sizeof control, sizeof control);
  }
  
@@ -259,7 +260,7 @@ index 62d6a56..7ae2692 100644
  void applyEncoderControls(Session *s) {
      if (s->encFrameRate) {
          uint32_t parm[51] = {};
-@@ -1769,9 +1836,21 @@ void applyEncoderControls(Session *s) {
+@@ -1769,9 +1837,21 @@ void applyEncoderControls(Session *s) {
      }
      if (s->encProfile >= 0) setEncoderCtrl(s, hevcSession(s) ? CidHevcProfile : CidH264Profile, uint32_t(s->encProfile));
      if (s->encLevel >= 0) setEncoderCtrl(s, hevcSession(s) ? CidHevcLevel : CidH264Level, uint32_t(s->encLevel));
@@ -267,8 +268,9 @@ index 62d6a56..7ae2692 100644
 +    else setEncoderCtrl(s, hevcSession(s) ? CidHevcLevel : CidH264Level, encoderLevel(s));
 +#endif
      setEncoderCtrl(s, CidBFrames, 0);   // emitEncoded() emits invalid DTS (no frame reordering)
-     if (s->encBitrate) setEncoderCtrl(s, CidBitrate, s->encBitrate);
+-    if (s->encBitrate) setEncoderCtrl(s, CidBitrate, s->encBitrate);
 -    if (s->encGopSize) setEncoderCtrl(s, CidGopSize, s->encGopSize);
++    if (s->encBitrate || s->encMaxBitrate) setEncoderCtrl(s, CidBitrate, s->encBitrate ? s->encBitrate : s->encMaxBitrate);
 +    if (encoderGop(s)) setEncoderCtrl(s, CidGopSize, encoderGop(s));
 +}
 +
@@ -282,8 +284,12 @@ index 62d6a56..7ae2692 100644
  }
  
  void setEncoderProperty(Session *s, const uint8_t *m, uint32_t n) {
-@@ -1786,7 +1865,10 @@ void setEncoderProperty(Session *s, const uint8_t *m, uint32_t n) {
+@@ -1784,9 +1864,14 @@ void setEncoderProperty(Session *s, const uint8_t *m, uint32_t n) {
+     if (!strcmp(name, "AverageBitRate") && plistInt(val.value, val.size, iv) && iv > 0) {
+         s->encBitrate = iv > 245000000 ? 245000000u : uint32_t(iv);
          if (s->open) setEncoderCtrl(s, CidBitrate, s->encBitrate);
++    } else if (!strcmp(name, "VBVMaxBitRate") && plistInt(val.value, val.size, iv) && iv > 0) {
++        s->encMaxBitrate = iv > 245000000 ? 245000000u : uint32_t(iv);
      } else if (!strcmp(name, "MaxKeyFrameInterval") && plistInt(val.value, val.size, iv) && iv > 0) {
          s->encGopSize = iv > 0x7fffffff ? 0x7fffffffu : uint32_t(iv);
 -        if (s->open) setEncoderCtrl(s, CidGopSize, s->encGopSize);
@@ -294,7 +300,7 @@ index 62d6a56..7ae2692 100644
      } else if (!strcmp(name, "ExpectedFrameRate") && plistInt(val.value, val.size, iv) && iv > 0) {
          s->encFrameRate = iv > 240 ? 240u : uint32_t(iv);
      } else if (!strcmp(name, "AllowFrameReordering") && plistInt(val.value, val.size, iv)) {
-@@ -2560,7 +2642,7 @@ int queueEncodeFrame(Session *s, const uint8_t *m, uint32_t n, const uint32_t *s
+@@ -2560,7 +2645,7 @@ int queueEncodeFrame(Session *s, const uint8_t *m, uint32_t n, const uint32_t *s
          if (!s->surfaces) s->surfaces = openSurfaceClient(s->client->task);
          IOReturn lookupErr = kIOReturnSuccess;
          surface = s->surfaces && lookupSurface(s->surfaces, surfaces[0], view, nullptr, &lookupErr);
@@ -303,7 +309,7 @@ index 62d6a56..7ae2692 100644
              if (!s->holder) s->holder = processSurfaceClient(s->client->pid);
              surface = s->holder && lookupSurface(s->surfaces, surfaces[0], view, s->holder);
          }
-@@ -2720,7 +2802,14 @@ void teardown(Session *s) {
+@@ -2720,7 +2805,14 @@ void teardown(Session *s) {
      s->steps = 0;
      s->skipLogged = false;
      s->frameHead = s->frameTail = 0;
@@ -319,7 +325,7 @@ index 62d6a56..7ae2692 100644
      if (s->surfaces) {
          IOLockLock(s->surfaceLock);
          s->surfaces->clientClose();
-@@ -2733,21 +2822,57 @@ void teardown(Session *s) {
+@@ -2733,21 +2825,58 @@ void teardown(Session *s) {
  
  // dsup/esup: the properties the codec has, by name, each {PropertyType, ReadWriteStatus} (as macOS's host lists its
  // hardware codecs'). VideoToolbox answers a property missing here itself (kVTPropertyNotSupportedErr) and sends no dcop/ecop
@@ -333,10 +339,11 @@ index 62d6a56..7ae2692 100644
 +    {"AverageBitRate", 'n'}, {"MaxKeyFrameInterval", 'n'}, {"MaxKeyFrameIntervalDuration", 'n'}, {"ExpectedFrameRate", 'n'},
 +    {"AllowFrameReordering", 'b'}, {"ProfileLevel", 'e'},
 +    {"RealTime", 'b'}, {"Quality", 'n'}, {"DataRateLimits", 'a'}, {"ExpectedDuration", 'n'}, {"SourceFrameCount", 'n'},
-+    {"H264EntropyMode", 'e'}, {"AllowTemporalCompression", 'b'}, {"AllowOpenGOP", 'b'}, {"MaxFrameDelayCount", 'n'},
++    {"H264EntropyMode", 'e'}, {"AllowTemporalCompression", 'b'}, {"AllowOpenGOP", 'b'},
 +    {"MaximizePowerEfficiency", 'b'}, {"PrioritizeEncodingSpeedOverQuality", 'b'}, {"MaximumRealTimeFrameRate", 'n'},
-+    {"ColorPrimaries", 'e'}, {"TransferFunction", 'e'}, {"YCbCrMatrix", 'e'}, {"CleanAperture", 'a'}, {"PixelAspectRatio", 'a'},
-+    {"FieldCount", 'n'}, {"FieldDetail", 'e'},
++    {"ColorPrimaries", 'e'}, {"TransferFunction", 'e'}, {"YCbCrMatrix", 'e'},
++    // replayd, macOS's screen recorder, has these at hand besides
++    {"VBVMaxBitRate", 'n'}, {"ConstantQualityFactor", 'n'}, {"SpatialAdaptiveQPLevel", 'n'}, {"SuggestedLookAheadFrameCount", 'n'},
 +};
 +
  void supportedProperties(Client *c, const Header &h) {
@@ -390,7 +397,7 @@ index 62d6a56..7ae2692 100644
      delete p;
  }
  
-@@ -2774,7 +2899,11 @@ bool vp9Offered() {
+@@ -2774,7 +2903,11 @@ bool vp9Offered() {
  bool av1Offered() {
      static int offered = -1;
      if (offered < 0) {
@@ -402,7 +409,7 @@ index 62d6a56..7ae2692 100644
          PE_parse_boot_argn("vt-av1", &value, sizeof value);
          offered = value != 0;
      }
-@@ -2948,7 +3077,7 @@ bool decodableSize(Session *s, uint32_t pixelformat) {
+@@ -2948,7 +3081,7 @@ bool decodableSize(Session *s, uint32_t pixelformat) {
      if (r) return true;   // a device that does not say lets the codec decide
      const uint32_t minWidth = sizes[3], maxWidth = sizes[4], minHeight = sizes[6], maxHeight = sizes[7];
      const bool fits = s->width >= minWidth && s->width <= maxWidth && s->height >= minHeight && s->height <= maxHeight;
@@ -411,7 +418,7 @@ index 62d6a56..7ae2692 100644
      return fits;
  }
  
-@@ -3079,7 +3208,13 @@ int startSession(Session *s, const uint8_t *m, uint32_t n, bool fresh) {
+@@ -3079,7 +3212,13 @@ int startSession(Session *s, const uint8_t *m, uint32_t n, bool fresh) {
      if ((d.codec == cc("hvc1") || d.codec == cc("hev1")) && !hevcOffered()) return -12906;
      if (d.codec == cc("vp09") && !vp9Offered()) return -12906;
      if (d.codec == cc("av01") && !av1Offered()) return -12906;
@@ -426,7 +433,7 @@ index 62d6a56..7ae2692 100644
      if (!parameterSets(s, d)) {
          trace("vt configuration refused: codec %08x extensions %u copied %u capacity %u",
                d.codec, d.extensionsSize, s->parameterSetsSize, s->parameterSetsCapacity);
-@@ -3283,7 +3418,7 @@ int queueFrameAnswered(Session *s, const uint8_t *m, uint32_t n, uint64_t reques
+@@ -3283,7 +3422,7 @@ int queueFrameAnswered(Session *s, const uint8_t *m, uint32_t n, uint64_t reques
  int queueFrame(Session *s, const uint8_t *m, uint32_t n) {
      IOLockLock(s->lock);   // the worker's idle close reads them
      s->lastInputAt = mach_absolute_time();
@@ -435,7 +442,7 @@ index 62d6a56..7ae2692 100644
      s->idleDrained = false;
      IOLockUnlock(s->lock);
      int64_t frame = 0;
-@@ -3544,7 +3679,7 @@ int vt_host_message(void *host, const uint8_t *m, uint32_t n, const uint32_t *su
+@@ -3544,7 +3683,7 @@ int vt_host_message(void *host, const uint8_t *m, uint32_t n, const uint32_t *su
                  surface = s->surfaces && lookupSurface(s->surfaces, surfaces[0], view, nullptr, &lookupErr);
                  // A pool another process made (WebKit's: the task may not look it up by ID, kIOReturnNotPermitted): through the
                  // process's own client, as an efrm's frame.
@@ -444,7 +451,7 @@ index 62d6a56..7ae2692 100644
                      if (!s->holder) s->holder = processSurfaceClient(c->pid);
                      surface = s->holder && lookupSurface(s->surfaces, surfaces[0], view, s->holder);
                  }
-@@ -3685,6 +3820,20 @@ int vt_host_message(void *host, const uint8_t *m, uint32_t n, const uint32_t *su
+@@ -3685,6 +3824,20 @@ int vt_host_message(void *host, const uint8_t *m, uint32_t n, const uint32_t *su
                  sendToGuest(c, w, buffer);
              }
              delete p;
@@ -465,7 +472,7 @@ index 62d6a56..7ae2692 100644
          } else {
              replyStatus(c, h, -12900);
          }
-@@ -3710,19 +3859,26 @@ int vt_host_message(void *host, const uint8_t *m, uint32_t n, const uint32_t *su
+@@ -3710,19 +3863,26 @@ int vt_host_message(void *host, const uint8_t *m, uint32_t n, const uint32_t *su
          sendToGuest(c, w, buffer);
          break;
      }
