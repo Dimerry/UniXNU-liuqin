@@ -1647,7 +1647,7 @@ static const char phase1_e1_name[] __attribute__((section("__DATA_CONST,__const"
 static const char phase1_e1_note[] __attribute__((section("__DATA_CONST,__const"))) = "phase1-e1-budget";
 
 extern _Bool native_legacy_phase1_snapshot(uint64_t *, unsigned) __attribute__((weak_import));
-extern unsigned native_legacy_refresh_hz(void) __attribute__((weak_import));
+extern unsigned native_legacy_refresh_hz(void);   // NativeLegacyDisplay.cpp
 extern volatile uint32_t native_legacy_frame_lag[8] __attribute__((weak_import));
 extern volatile uint32_t native_legacy_scan_return[3] __attribute__((weak_import));
 extern volatile uint64_t native_legacy_e1_stats[16] __attribute__((weak_import));
@@ -1961,7 +1961,7 @@ SYSCTL_PROC(_kern, OID_AUTO, unixnu_disp_diag, CTLTYPE_STRING | CTLFLAG_RD | CTL
             d_disp_diag);
 static int liuqin_refresh_hz_get SYSCTL_HANDLER_ARGS {
 #pragma unused(arg1, arg2)
-  int v = &native_legacy_refresh_hz ? (int)native_legacy_refresh_hz() : 0;
+  int v = (int)native_legacy_refresh_hz();
   return sysctl_handle_int(oidp, &v, 0, req);
 }
 static const char d_refresh_hz[] BDE_DC = "Active display refresh rate in Hz";
