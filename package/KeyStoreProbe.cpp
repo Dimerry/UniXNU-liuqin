@@ -8,6 +8,9 @@
 #include <libkern/c++/OSSymbol.h>
 #include <pexpert/pexpert.h>
 #include <mach/kmod.h>
+#if defined(KERNEL) && !defined(NATIVE_AKS_HOST_TEST)
+#include <kern/clock.h>
+#endif
 #include "AksDiagExport.h"
 #if defined(KERNEL) && !defined(NATIVE_AKS_HOST_TEST) && __has_include("NativeKeyStoreIdentityFile.h")
 #include "NativeKeyStoreIdentityFile.h"
@@ -15,6 +18,7 @@
 #endif
 extern kmod_info_t g_kernel_kmod_info;
 extern "C" int proc_selfpid(void) __attribute__((weak_import));
+extern "C" void proc_selfname(char *buf, int size) __attribute__((weak_import));
 #ifdef SHENG_HAVE_AKS_IDENTITY_FILE
 extern "C" volatile dev_t native_owner_data_device __attribute__((weak_import));
 extern "C" volatile int native_owner_data_stage __attribute__((weak_import));
@@ -186,6 +190,25 @@ void native_aks_call(uint32_t selector, int32_t result) {
     }
     if ((selector != 10u && selector != 11u) || count == 1u || result != 0)
         aks_publish();
+}
+uint64_t native_aks_keybag_now_seconds(void) {
+#if defined(KERNEL) && !defined(NATIVE_AKS_HOST_TEST)
+    clock_sec_t sec = 0;
+    clock_nsec_t nsec = 0;
+    clock_get_system_nanotime(&sec, &nsec);
+    return static_cast<uint64_t>(sec);
+#else
+    return 0;
+#endif
+}
+int native_aks_caller_is_lastatus(void) {
+    if (!&proc_selfname) return 0;
+    char name[32] = {};
+    proc_selfname(name, sizeof name);
+    static const char wanted[] = "lastatus";
+    for (size_t i = 0; i < sizeof wanted; ++i)
+        if (name[i] != wanted[i]) return 0;
+    return 1;
 }
 void native_aks_call_detail(uint32_t selector, uint32_t scalar_in_count, uint64_t scalar_in0, int32_t result) {
     int32_t bag = 0;
