@@ -6,22 +6,22 @@
 
 不是虚拟机、远程桌面或模拟器：macOS 的内核直接运行在平板上。
 
-[![最新版本](https://img.shields.io/github/v/release/paigugaijiao/xiaomi-pad-6pro-2-macos?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC)](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos/releases/latest) ![macOS](https://img.shields.io/badge/macOS-27.3_beta-lightgrey) ![设备](https://img.shields.io/badge/liuqin-12_GB-orange) [![许可](https://img.shields.io/badge/license-BSD--2--Clause--Patent-blue)](LICENSE)
+[![最新版本](https://img.shields.io/github/v/release/Dimerry/UniXNU-liuqin?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC)](https://github.com/Dimerry/UniXNU-liuqin/releases/latest) ![macOS](https://img.shields.io/badge/macOS-27.3_beta-lightgrey) ![设备](https://img.shields.io/badge/liuqin-12_GB-orange) [![许可](https://img.shields.io/badge/license-BSD--2--Clause--Patent-blue)](LICENSE)
 
 [支持状态](#支持状态) · [已知问题](#已知问题) · [支持的机型](#支持的机型) · [安装](#安装) · [关于 Mac & Android 双系统](#关于-mac--android-双系统) · [关于更新](#关于更新) · [赞助](#赞助) · [更新历史](#更新历史) · [鸣谢](#鸣谢)
 
 </div>
 
-> **分支说明（`0.4.12` 长期测试版）**
-> 本分支基于上游 [fangjiejiee/xiaomi-pad-6pro-2-macos](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos)（`0.3.0`）融合社区多仓成果并完成真机调优，新增：**120 Hz 高刷新率与 60/120 Hz 菜单栏切换**、**前后双摄像头（Virtual UVC 1.1，已修正后置翻转）**、**SLPI 传感器四向自动旋转与连续自动亮度**、**小米灵感触控笔 2 代（压感 / 倾斜 / 悬停 / 16 ms 平滑拖拽）**、**磁吸充电检测与类 Apple Pencil 顶部悬浮弹窗 (`liuqin-pen-hud`)** 及 **麦克风降噪 / GPU 调优**；另合入 Dimerry 的 PR #34（电源键睡眠唤醒与锁屏触控/背光修复）、**8 GB 低位内存实验**、QcomIris 硬件视频解码和 **FPC1264 触控 ID（指纹解锁）**，并修复首次睡眠唤醒慢与电源键息屏时间不稳定的问题。
-> - 下载地址：[Release `0.4.12`](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.4.12)（同时包含 **12 GB / 8 GB** 配置，兼容华星屏与天马屏）
+> **分支说明（`0.5.27`）**
+> 本分支已合入上游 [fangjiejiee/xiaomi-pad-6pro-2-macos](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos) `0.5.26`（USB 3、内屏 60/120/144 Hz、硬件视频编解码、外接显示器 GPU 复制、合成器优化、天气修复和 16 GB 支持），并保留本分支此前的社区功能与实机调优：**120 Hz 高刷新率与 60/120 Hz 菜单栏切换**、**前后双摄像头与相机调优（CDAF 自动对焦、ISP AE/AWB/LSC）**、**SLPI 传感器四向自动旋转与连续自动亮度**、**小米灵感触控笔 2 代**、**磁吸充电检测与顶部悬浮弹窗 (`liuqin-pen-hud`)**、**麦克风降噪**、**8 GB 低位内存**、QcomIris 硬件视频编解码和 **FPC1264 触控 ID（指纹解锁）**；安装器检查更新会同时检查我们的发布页与上游发布页，可选择更新渠道，连接 Wi-Fi 后可填写 HTTP 代理。
+> - 下载地址：[Release `0.5.27`](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.5.27)（同时包含 **12 GB / 8 GB / 16 GB** 配置，兼容华星屏与天马屏）
 > - 本分支额外参考与移植的全部开源项目均列于文末 [鸣谢](#鸣谢)。
 
 ## 支持状态
 
 ✅ 支持　🟡 部分支持　❌ 暂不支持
 
-以下状态基于 **`0.4.12`（`0.4.11` + 触控 ID / 睡眠唤醒与电源键修复）** 在真机（小米平板 6 Pro，8 GB + 128 GB 天马屏，HyperOS 3 底包）上实测更新；12 GB + 256 GB 华星屏使用同一套代码与既有的 0.4.11 验证基础。基础系统承接自上游 `0.2.6` / `0.3.0`，并合入上游 `0.4.10` 的扩展坞、外接显示器、充电修复，以及 0.4.4 社区硬件功能、Dimerry 的 PR #34 / 8 GB 低位内存、QcomIris 视频硬件解码和 FPC1264 触控 ID 指纹解锁。别的内存、容量和屏幕见[支持的机型](#支持的机型)。记录在 [reports/ram-starts.md](reports/ram-starts.md) 和 [reports/installer-runs.md](reports/installer-runs.md)。
+以下状态基于 **`0.5.27`** 在真机（小米平板 6 Pro，8 GB + 128 GB 天马屏，HyperOS 3 底包）上验证；12 GB + 256 GB 华星屏沿用既有的 0.4.11 / 0.4.12 验证基础。基础系统承接自上游 `0.5.26`（以及 `0.2.6` / `0.3.0` / `0.4.10` 的扩展坞、外接显示器、充电修复），并保留 0.4.4 社区硬件功能、Dimerry 的 PR #34 / 8 GB 低位内存、QcomIris 视频硬件编解码、FPC1264 触控 ID 指纹解锁和相机调优。别的内存、容量和屏幕见[支持的机型](#支持的机型)。记录在 [reports/ram-starts.md](reports/ram-starts.md) 和 [reports/installer-runs.md](reports/installer-runs.md)。
 
 ### 系统与性能
 
@@ -103,11 +103,11 @@
 
 | 内存 | 存储 | 屏幕 | 状态 |
 | --- | --- | --- | --- |
-| 12 GB | 256 GB | 华星屏 | ✅ **`0.4.4` 实机验证**（HyperOS 3 底包，全部新特性均在该机实测通过） |
-| 12 GB | 其他容量 | 华星屏 | 🟡 **社区适配**，`0.4.4` 镜像已包含支持；上游有人在 512 GB 的平板上装好并正常开机（[#19](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/19)） |
-| 12 GB | 不限 | 天马屏 | 🟡 **社区适配**，`0.4.4` 镜像已内置天马屏触控固件（安装器自动识别） |
-| 8 GB | 不限 | 天马屏 / 华星屏 | ⚠️ **当前 `0.4.4` 镜像仅打包了 12 GB 配置**；本分支源码已合入 8 GB 低位内存实验，可自行构建 8 GB 版本（仅单台天马屏单系统验证），否则请先使用上游 [0.3.0](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.3.0) |
-| 16 GB | 不限 | 不限 | 🟡 **社区适配，还没有人试过**，要等带 16 GB 版本的安装包；内存表按一台 16 GB + 512 GB 华星屏平板读出的数据写成（[#40](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/40)），只在电脑上检查过 |
+| 12 GB | 256 GB | 华星屏 | ✅ **`0.5.27` 安装包包含此配置**（设备布局沿用 0.4.11 / 0.4.12 验证基础） |
+| 12 GB | 其他容量 | 华星屏 | 🟡 **社区适配**，`0.5.27` 安装包包含此配置；上游有人在 512 GB 的平板上装好并正常开机（[#19](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/19)） |
+| 12 GB | 不限 | 天马屏 | 🟡 **社区适配**，`0.5.27` 安装包已内置天马屏触控固件（安装器自动识别） |
+| 8 GB | 不限 | 天马屏 / 华星屏 | ✅ **`0.5.27` 安装包包含 8 GB 配置**；8 GB + 128 GB 天马屏已实机验证，华星屏和其他配置为社区适配 |
+| 16 GB | 不限 | 不限 | 🟡 **社区适配，还没有人试过**；`0.5.27` 安装包包含 16 GB 配置，内存表按一台 16 GB + 512 GB 华星屏平板读出的数据写成（[#40](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/40)），只在电脑上检查过 |
 | 其他内存、没见过的屏幕 | | | ❌ 安装程序会提示并停下 |
 
 **社区适配**的意思是：由贡献者按自己的平板写成，项目作者没有这种平板，没有测试过。可能有功能不正常，也可能进不了 macOS。安装程序会先说明，由你决定要不要继续。安装会清空平板，请先备份，准备好小米的官方线刷包；试过以后欢迎提 Issue 说说结果。
@@ -121,7 +121,7 @@
 把下面这段发给能在你的电脑上运行命令的 AI 编程助手（它要遵守的规则在 [docs/AGENT-INSTALL.md](docs/AGENT-INSTALL.md)）：
 
 ```text
-请先完整阅读 https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/blob/main/docs/AGENT-INSTALL.md，逐项向我确认平板型号、内存和容量、屏幕面板、给安卓留多少空间，以及这次是安装、更新还是恢复安卓。确认后再帮我把 macOS 装到小米平板 6 Pro。每次启动平板之前都先问我。
+请先完整阅读 https://github.com/Dimerry/UniXNU-liuqin/blob/main/docs/AGENT-INSTALL.md，逐项向我确认平板型号、内存和容量、屏幕面板、给安卓留多少空间，以及这次是安装、更新还是恢复安卓。确认后再帮我把 macOS 装到小米平板 6 Pro。每次启动平板之前都先问我。
 ```
 
 ### 准备
@@ -130,7 +130,7 @@
 - 一台装有 Google [Platform-Tools](https://developer.android.com/tools/releases/platform-tools)（`fastboot`）的电脑，Windows、macOS 或 Linux 都可以；一根 USB-C 数据线
 - 能上网的 Wi‑Fi：平板从 Apple 的服务器下载约 14 GB 系统文件
 - 充电器；先备份平板上的全部数据，安装会清空它
-- 安装包 [`installer.img`](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos/releases/latest/download/installer.img)（约 99 MB，12 GB 机型），在本仓库的[最新 Release](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos/releases/latest) 里；校验值在同一页的 [`installer.json`](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos/releases/latest/download/installer.json)
+- 安装包 [`installer.img`](https://github.com/Dimerry/UniXNU-liuqin/releases/latest/download/installer.img)（约 115 MB，包含 12 GB / 8 GB / 16 GB 配置），在本仓库的[最新 Release](https://github.com/Dimerry/UniXNU-liuqin/releases/latest) 里；校验值在同一页的 [`installer.json`](https://github.com/Dimerry/UniXNU-liuqin/releases/latest/download/installer.json)
 
 ### 步骤
 
@@ -212,6 +212,7 @@ macOS 自己的“软件更新”装不上，请在系统设置里关掉自动�
 
 | 日期 | 变化 |
 | --- | --- |
+| 2027-01-01 | [0.5.27](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.5.27)（合入上游 0.5.26 + 相机调优 + 双渠道更新器）：合入上游 0.5.26 的 USB 3、内屏 60/120/144 Hz、硬件视频编解码、外接显示器 GPU 复制、合成器优化、天气修复和 16 GB 支持；加入相机调优（CDAF 自动对焦、ISP AE/AWB/LSC）；安装器检查更新同时检查我们的发布页与上游发布页，可选择更新渠道并提示上游版本不含我们的功能，连上 Wi-Fi 后提示填写 HTTP 代理，更新包大小以 MB 显示；修复面板速率先行更新内核预链接失败与 `-Wno-volatile` 主机检查 |
 | 2027-01-01 | [0.4.12](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.4.12)（触控 ID + 睡眠/电源键修复）：新增 FPC1264 侧边指纹录入、匹配与锁屏指纹解锁（AKS BioUnlock）；修复 `loginwindow` Metal 缓存目录不可写导致的首次唤醒约 5 秒黑屏，锁屏准备降至约 1–2 秒；统一桌面/锁屏电源键息屏响应；缓存目录启动任务按当前用户动态授权，新安装数据卷预置通用权限 |
 | 2026-12-31 | [0.4.11](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.4.11)（硬件视频解码）：合入 QcomIris 驱动、SM8475 视频时钟与 apps SMMU、VPU 固件 `vpu20_4v.mbn` 和 VideoToolbox paravirtual 解码；默认开放 H.264 / HEVC / VP9，AV1 保持关闭 |
 | 2026-12-31 | [0.4.10](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.4.10)：接扩展坞可以用鼠标、键盘、2.4G 接收器和硬盘，12 GB 的平板还能接显示器。内屏可以换分辨率，不再闪。充电时系统电量会跟着涨，离充满的时间也对了。MiPadTools 的读数可以常驻菜单栏。有的平板快充一直不到 20 W，这一版换了认固件的办法，还没有在那样的平板上试过 |

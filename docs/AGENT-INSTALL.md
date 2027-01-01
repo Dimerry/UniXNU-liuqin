@@ -33,7 +33,7 @@
 
 ## 3. 步骤
 
-1. 从本仓库的[最新 Release](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest) 下载 `installer.img` 和 `installer.json`，核对 SHA-256 和 `installer.json` 里的一致。
+1. 从本仓库的[最新 Release](https://github.com/Dimerry/UniXNU-liuqin/releases/latest) 下载 `installer.img` 和 `installer.json`，核对 SHA-256 和 `installer.json` 里的一致。
 2. 请用户让平板进 fastboot，然后只读核对：`fastboot devices` 有一台，`product: liuqin`，`unlocked: yes`。有一项不符就停。
 3. 征得同意后运行 `fastboot boot installer.img`。
 4. 请用户说平板上显示什么，按[安装说明](INSTALL.md#3-在平板上操作)的表格带用户点：给安卓留空间、语言和地区、macOS 管理员（默认账户，或者自己设置用户名和密码）、Wi‑Fi。出现“社区适配的版本”就把那一页的意思再说一遍，由用户自己决定；出现“没有适合这台平板的版本”就停下，不要找办法绕过去。到“最后确认”这一页停一下，再提醒一次会清空什么，由用户自己点。密码由用户在平板上自己输入，不要让用户发到聊天里。

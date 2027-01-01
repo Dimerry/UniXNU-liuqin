@@ -7,7 +7,7 @@
   // The device name is the device tree's /product product-name (board.toml).
   device: { symbol: "ipad.landscape" },
   platform: {
-    github: "fangjiejiee/xiaomi-pad-6pro-2-macos",
+    github: "Dimerry/UniXNU-liuqin",
     // The VERSION of the installed release (scripts/build-wifi-userspace.py). Without one the app does not look for newer ones.
     directory: "/Library/Application Support/xiaomi-pad-6pro-2-macos",
     upgrade: "docs/INSTALL.md#更新",

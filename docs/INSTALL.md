@@ -34,7 +34,7 @@
 - 任何一台能运行 `fastboot` 的电脑：Windows、macOS 或 Linux。程序在 Google 的 [Platform-Tools](https://developer.android.com/tools/releases/platform-tools) 里，解压就能用
 - 一根能传数据的 USB-C 线
 - 能上网的 Wi‑Fi（无密码、WPA2 或 WPA3 个人网络）。平板从 Apple 的服务器（`updates.cdn-apple.com`、`wkms-public.apple.com`）下载约 14 GB
-- 安装包 [`installer.img`](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest/download/installer.img)，约 110 MB，在本仓库的[最新 Release](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest) 里。文件名里多出 `(1)` 之类的，改回 `installer.img`
+- 安装包 [`installer.img`](https://github.com/Dimerry/UniXNU-liuqin/releases/latest/download/installer.img)，约 110 MB，在本仓库的[最新 Release](https://github.com/Dimerry/UniXNU-liuqin/releases/latest) 里。文件名里多出 `(1)` 之类的，改回 `installer.img`
 - 对应机型的小米线刷包，留着当退路
 
 ## 安装
@@ -43,7 +43,7 @@
 
 把 Platform-Tools 解压，把 `installer.img` 放进解压出来的 `platform-tools` 文件夹，在这个文件夹里打开终端：Windows 在文件夹的地址栏输入 `powershell` 按回车；macOS 和 Linux 在终端里 `cd` 过去。下面的命令都在这里运行，Windows PowerShell 把 `fastboot` 写成 `.\fastboot`，macOS 和 Linux 写成 `./fastboot`。
 
-核对下载的文件，结果应该和同一个 Release 里 [`installer.json`](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest/download/installer.json) 的 `sha256` 一样：
+核对下载的文件，结果应该和同一个 Release 里 [`installer.json`](https://github.com/Dimerry/UniXNU-liuqin/releases/latest/download/installer.json) 的 `sha256` 一样：
 
 ```sh
 # Windows
