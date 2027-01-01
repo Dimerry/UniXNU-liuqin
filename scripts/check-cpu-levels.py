@@ -311,5 +311,10 @@ with tempfile.TemporaryDirectory(prefix='liuqin-cpu-levels-') as folder:
     # The two that touch registers are the model's.
     governor, count = re.subn(r'^(uint32_t rd32|void wr32)\(.*?^}\n', '', governor, flags=re.S | re.M)
     assert count == 2
-    run(STUBS + governor + MODEL, 'governor.cpp', folder,
-        ['-std=c++20', '-Wno-unused-variable', '-Wno-address', '-Wno-missing-field-initializers', '-Wno-attributes', '-Wno-volatile', '-Wno-unused-function'], [], ['no-l3'], ['no-volts'])
+    cxxflags = ['-std=c++20', '-Wno-unused-variable', '-Wno-address', '-Wno-missing-field-initializers', '-Wno-attributes', '-Wno-unused-function']
+    # -Wno-volatile is GCC's; clang does not know it and rejects it under -Werror.
+    probe = subprocess.run([os.environ.get('CXX', 'c++'), '-Werror', '-Wno-volatile', '-x', 'c++', '-fsyntax-only', '-'],
+                           input='', text=True, capture_output=True)
+    if probe.returncode == 0:
+        cxxflags.append('-Wno-volatile')
+    run(STUBS + governor + MODEL, 'governor.cpp', folder, cxxflags, [], ['no-l3'], ['no-volts'])
