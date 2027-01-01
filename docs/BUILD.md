@@ -133,16 +133,17 @@ tools/env/bin/python3 source/scripts/liuqin-usb-log.py --output start.log --seco
 | --- | --- |
 | 屏幕（华星、天马） | 触摸固件不一样，用错会左右颠倒。安装包里两份都有，安装程序按检测到的屏幕写进开机选择页、安装环境的设备树和内核参数（`touch-fw=`）。不用另外构建 |
 | 存储 | 安装程序按实际容量划分区、选数据卷的大小。不用另外构建 |
-| 内存（12 GB、8 GB） | 引导固件的内存表和内核的内存窗口是编译进去的，所以每种内存要构建一次，放进同一个安装包 |
+| 内存（12 GB、8 GB、16 GB） | 引导固件的内存表和内核的内存窗口是编译进去的，所以每种内存要构建一次，放进同一个安装包 |
 
-带 8 GB 版本的安装包，先照常做 12 GB 的 `pack`，再加一次：
+带 8 GB、16 GB 版本的安装包，先照常做 12 GB 的 `pack`，再各加一次：
 
 ```sh
 scripts/build-mac.sh pack 0.1.5
 LIUQIN_RAM_GB=8 scripts/build-mac.sh pack 0.1.5
+LIUQIN_RAM_GB=16 scripts/build-mac.sh pack 0.1.5
 ```
 
-第二条把 8 GB 版本作为和 12 GB 版本的差别存进 `pack/0.1.5/memory-8/`，安装包大约多几 MB。只做第一条也可以，8 GB 的平板会看到“没有适合这台平板的版本”。支持哪些机型写在 `installer.json` 的 `models` 里，平板检查更新时先看它再下载。
+后两条把 8 GB、16 GB 版本作为和 12 GB 版本的差别存进 `pack/0.1.5/memory-8/` 和 `memory-16/`，安装包每种大约多几 MB。只做第一条也可以，别的内存的平板会看到“没有适合这台平板的版本”。支持哪些机型写在 `installer.json` 的 `models` 里，平板检查更新时先看它再下载。
 
 `LIUQIN_RAM_GB=8` 也能用在 `boot` 和 `system` 前面，做从 Mac 启动用的 8 GB + 128 GB 天马屏镜像；`scripts/package.sh` 的 `--ram 8gb` 是同一件事。它在 `build/liuqin-device-8gb` 生成一个临时设备目录，合并 `variants/8gb.toml`（`touch-fw=1`、128 GB `userdata`、`data_gib=80`、4 GiB owned window）和 `variants/8gb/MemoryMapLib.c`，默认文件不变。对应的检查用同一个环境变量：`LIUQIN_RAM_GB=8 python3 scripts/check-low-memory.py`。
 
@@ -151,6 +152,8 @@ LIUQIN_RAM_GB=8 scripts/build-mac.sh pack 0.1.5
 8 GB 各种屏幕和存储容量共用一份内存表。在原有 8 MiB 预留之外，再保留 `[0x837C00000, 0x83AF00000)` 和 `[0x83B500000, 0x83D300000)`，少交给系统 81 MiB。一台 8 GB + 128 GB 华星屏平板在第一段的 `0x839700000` 发生异常，见[社区实测](../reports/ram-starts.md#8-gb-华星屏社区实测)。两段都要留：[#20](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/20) 里读出的同一台平板的内存节点缺 `[0x839700000, 0x839D00000)` 和 `[0x83BB00000, 0x840000000)`，后一处从第二段中间开始。一台 8 GB + 128 GB 天马屏平板（HyperOS 3.0.7）的内存节点和它完全一样。Bootloader 不报的位置每个系统版本不同，所以从 `0x837400000` 到 `0x840000000` 整段都不用。`scripts/check-liuqin.py` 检查这完整 140 MiB 保留区。12 GB 的内存表不变。
 
 **本地实验布局（基于 PR #20）：** 低于 4 GiB 的五段原始合计 1,055 MiB，其中 `0xF4000000` 起 64 MiB 留给外接显示器的两块缓冲区，实际交给系统的为 991 MiB；涉及原 PIL、OEM VM 和 MTE 预留。仅在上述一台 8 GB + 128 GB 华星屏平板上验证过启动。尚未排除固件或 DMA 占用，冲突可能造成崩溃或数据损坏；不要据此推断天马屏或其他容量也安全。`LIUQIN_RAM_GB=8 python3 scripts/check-low-memory.py` 检查原始描述符边界、扣除板级预留后的范围和驱动源码中的固定地址；`LIUQIN_RAM_GB=12` 应为 1,065 MiB。静态检查无法判定运行时内存归属。
+
+16 GB 的内存表（`variants/16gb/MemoryMapLib.c`）按一台 16 GB + 512 GB 华星屏平板的 `/proc/iomem` 写成（[#40](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/40)），没有在平板上试过。低位和 12 GB 的一样；高位到 `0xB80000000`，共 14 GiB。这台平板的安卓没有把 `[0x835300000, 0x835900000)` 和 `[0x837700000, 0x840000000)` 列成内存。Bootloader 不报的位置每个系统版本不同，所以从 `0x834000000` 到 `0x840000000` 整段都不用，共 192 MiB。和 12 GB 的区别只有内存，所以 `LIUQIN_RAM_GB=16` 只用来做安装包：`boot` 和 `system` 会按 256 GB 的存储去做。
 
 ## 默认配置
 

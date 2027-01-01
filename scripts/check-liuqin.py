@@ -63,6 +63,9 @@ def main():
     if ram_gb == '8':
         # Keep the entire tested reservation, including the DarwinFlush fault at 0x839700000.
         required.append(('8 GB high DRAM before High Main', 0x837400000, 0x08c00000))
+    if ram_gb == '16':
+        # What a 16 GB + 512 GB CSOT tablet's Android does not list as System RAM in the high bank (issue #40).
+        required += [('hypervisor memory at 0x835300000', 0x835300000, 0x600000), ('hypervisor memory at 0x837700000', 0x837700000, 0x8900000)]
     for name, base, size in required:
         end = base + size
         overlapping = [(row_name, a, s, attrs) for row_name, a, s, attrs in rows
@@ -104,6 +107,8 @@ def main():
                    touch_fw='touch-fw=0', panel='CSOT'),
         '8': dict(high_end=0x980000000, high_main=0x840000000, userdata=113596411904,
                   touch_fw='touch-fw=1', panel='Tianma'),
+        '16': dict(high_end=0xB80000000, high_main=0x840000000, userdata=241556238336,
+                   touch_fw='touch-fw=0', panel='CSOT'),
     }
     if ram_gb not in layouts:
         errors.append(f'unsupported LIUQIN_RAM_GB value: {ram_gb}')

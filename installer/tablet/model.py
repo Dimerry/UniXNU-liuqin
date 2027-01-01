@@ -29,7 +29,8 @@ def said(places=PLACES):
 class Model:
     def __init__(self, memory, storage, text):
         """MEMORY and STORAGE in bytes, as Linux sees them; TEXT is what said() gives."""
-        self.memory = 12 if 10 * GIB < memory <= 12 * GIB else 8 if 6 * GIB < memory <= 8 * GIB else None      # Linux has some less than there is
+        # Linux has some less than there is: 14.0 GiB of 16 in the installer (issue #40).
+        self.memory = next((size for size, least in ((8, 6), (12, 10), (16, 13)) if least * GIB < memory <= size * GIB), None)
         self.seen = memory
         self.storage = min((64, 128, 256, 512, 1024), key=lambda size: abs(size * 10 ** 9 - storage))
         found = re.search(r'dsi_display0\s*=\s*"?([^\s":]+)', text)      # such as qcom,mdss_dsi_m81_42_02_0b_dualdsi_dsc_lcd_video:

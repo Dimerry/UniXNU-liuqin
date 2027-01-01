@@ -14,6 +14,7 @@
 #
 # LIUQIN_RAM_GB=8 in front of a step builds for the 8 GB tablet (default: 12 GB). pack then adds that build to the pack/VERSION there is, so
 # that one installer.img has both and the tablet takes its own; boot and system take the 128 GB storage and the Tianma panel with it.
+# LIUQIN_RAM_GB=16 does the same for the 16 GB tablet, for pack only: boot and system would take it for one with 256 GB of storage.
 # Everything goes into the folder that holds this checkout. Nothing here touches the tablet, and nothing outside that folder is
 # written, except disk images in the system's temporary folder. What it makes holds Apple's files and your account: keep it to yourself.
 set -euo pipefail
@@ -37,13 +38,15 @@ ram_gb() {
   case "${LIUQIN_RAM_GB:-12}" in
     12|12gb|12GB) echo 12 ;;
     8|8gb|8GB) echo 8 ;;
-    *) die "unsupported LIUQIN_RAM_GB '${LIUQIN_RAM_GB:-}': expected 12 or 8" ;;
+    16|16gb|16GB) echo 16 ;;
+    *) die "unsupported LIUQIN_RAM_GB '${LIUQIN_RAM_GB:-}': expected 12, 8 or 16" ;;
   esac
 }
 
 variant_device() {
-  if [ "$(ram_gb)" = 8 ]; then
-    "$T/env/bin/python3" "$DEVICE/scripts/liuqin_variant.py" --ram 8 --prepare "$DEVICE/build/liuqin-device-8gb"
+  local ram; ram=$(ram_gb)
+  if [ "$ram" != 12 ]; then
+    "$T/env/bin/python3" "$DEVICE/scripts/liuqin_variant.py" --ram "$ram" --prepare "$DEVICE/build/liuqin-device-${ram}gb"
   else
     echo "$DEVICE"
   fi
@@ -263,5 +266,5 @@ case "${1:-}" in
   tools|sources|images|driver|system) [ $# = 1 ] || die "$1 takes nothing else"; "$1"; echo "STEP $1 DONE" ;;
   boot) shift; boot "$@"; echo "STEP boot DONE" ;;
   pack) [ $# = 2 ] || die "pack takes a version"; pack "$2"; echo "STEP pack DONE" ;;
-  *) sed -n '2,18s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 2 ;;
+  *) sed -n '2,19s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac

@@ -4,6 +4,7 @@
 The repository's default board.toml is the 12 GB + 256 GB CSOT tablet. The
 8 GB + 128 GB Tianma tablet differs in its memory map, userdata geometry,
 kernel touch-fw argument and payload ADT window; `LIUQIN_RAM_GB=8` selects it.
+`LIUQIN_RAM_GB=16` selects a 16 GB tablet, which differs in its memory map only.
 `--prepare DIR` writes a device-tree overlay (symlinks plus the variant board
 and MemoryMapLib.c) that can be passed to `unixnu -D` without changing the
 tracked default configuration. In an installer.img only the memory comes from
@@ -19,7 +20,7 @@ import tomllib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-VARIANTS = {'8': 'variants/8gb.toml'}
+VARIANTS = {'8': 'variants/8gb.toml', '16': 'variants/16gb.toml'}
 MEMORY_MAP = 'firmware/Platforms/Xiaomi/liuqinPkg/Library/MemoryMapLib/MemoryMapLib.c'
 
 
@@ -27,8 +28,8 @@ def ram(ram=None):
     value = str(ram if ram is not None else os.environ.get('LIUQIN_RAM_GB', '12')).strip().lower()
     if value.endswith('gb'):
         value = value[:-2]
-    if value not in ('12', '8'):
-        raise SystemExit(f"liuqin variant: LIUQIN_RAM_GB must be 12 or 8, got {value!r}")
+    if value != '12' and value not in VARIANTS:
+        raise SystemExit(f"liuqin variant: LIUQIN_RAM_GB must be 12, 8 or 16, got {value!r}")
     return value
 
 
@@ -62,8 +63,8 @@ def board_for(repo=REPO, ram_gb=None):
 def memory_map_path(repo=REPO, ram_gb=None):
     repo = Path(repo)
     ram_gb = ram(ram_gb)
-    if ram_gb == '8':
-        return repo / 'variants/8gb/MemoryMapLib.c'
+    if ram_gb in VARIANTS:
+        return repo / f'variants/{ram_gb}gb/MemoryMapLib.c'
     return repo / MEMORY_MAP
 
 
@@ -179,7 +180,7 @@ def prepare(repo, ram_gb, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--ram', help='RAM variant: 12 (default) or 8; defaults to LIUQIN_RAM_GB or 12')
+    parser.add_argument('--ram', help='RAM variant: 12 (default), 8 or 16; defaults to LIUQIN_RAM_GB or 12')
     parser.add_argument('--prepare', type=Path, metavar='DIR', help='write the variant device overlay and print its path')
     parser.add_argument('--data-gib', action='store_true', help="print the variant's payload data size")
     args = parser.parse_args()
