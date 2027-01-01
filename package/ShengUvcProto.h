@@ -16,11 +16,27 @@ constexpr uint16_t kUsbVendorId      = 0x2717u; // Xiaomi
 constexpr uint16_t kUsbProductFront  = 0x8475u;
 constexpr uint16_t kUsbProductRear   = 0x8476u;
 
-constexpr uint32_t kFrameWidth       = 1280u;
-constexpr uint32_t kFrameHeight      = 720u;
-constexpr uint32_t kFrameBytes       = kFrameWidth * kFrameHeight * 2u; // 1,843,200 B YUY2
+struct FrameSpec {
+    uint16_t width;
+    uint16_t height;
+    uint32_t bytes;
+    uint32_t interval100;
+};
+constexpr FrameSpec kFrameSpecs[2] = {
+    {1280u, 720u, 1280u * 720u * 2u, 333333u},   // 30 fps
+    {1920u, 1080u, 1920u * 1080u * 2u, 833333u}, // 12 fps: 398 Mbps, fits USB 2.0 High-Speed
+};
+constexpr uint32_t kFrameWidth       = kFrameSpecs[0].width;
+constexpr uint32_t kFrameHeight      = kFrameSpecs[0].height;
+constexpr uint32_t kFrameBytes       = kFrameSpecs[0].bytes;
+constexpr uint32_t kMaxFrameBytes    = kFrameSpecs[1].bytes;
 constexpr uint32_t kMaxPayloadBytes  = 65536u;
-constexpr uint32_t kFrameInterval100 = 333333u;   // 30 fps in 100 ns units
+constexpr uint32_t kFrameInterval100 = kFrameSpecs[0].interval100;
+
+inline constexpr const FrameSpec &frameSpec(uint8_t frameIndex)
+{
+    return kFrameSpecs[(frameIndex == 2u) ? 1u : 0u];
+}
 constexpr uint32_t kClockHz          = 48000000u; // 48 MHz UVC clock
 constexpr uint32_t kHeaderBytes      = 12u;
 
@@ -76,18 +92,18 @@ inline constexpr uint8_t kDeviceQualDesc[10] = {
     10, 0x06, 0x00, 0x02, 0xEF, 0x02, 0x01, 64, 1, 0
 };
 
-// Complete UVC 1.1 Bulk-IN Configuration Descriptor (182 bytes exact):
+// Complete UVC 1.1 Bulk-IN Configuration Descriptor (212 bytes exact):
 //   Config(9) + IAD(8)
 //   + VC Ifc0(9) + VC_HEADER(13) + VC_INPUT_TERM(18) + VC_PROC_UNIT(11) + VC_OUT_TERM(9)
 //     + EP 0x82 Intr(7) + CS_EP Intr(5)
-//   + VS Ifc1 alt0(9) + VS_INPUT_HDR(14) + VS_FMT_UNCOMP YUY2(27) + VS_FRAME 1280x720(30)
+//   + VS Ifc1 alt0(9) + VS_INPUT_HDR(14) + VS_FMT_UNCOMP YUY2(27) + VS_FRAME 1280x720(30) + VS_FRAME 1920x1080(30)
 //     + VS_COLORFORMAT(6) + EP 0x81 Bulk(7)
 //   VC CS total = 13 + 18 + 11 + 9 = 51 (0x33)
-//   VS CS total = 14 + 27 + 30 + 6 = 77 (0x4D)
-//   Total       = 17 + 72 + 93 = 182 (0x00B6)
-inline constexpr uint8_t kConfigDesc[182] = {
+//   VS CS total = 14 + 27 + 30 + 30 + 6 = 107 (0x6B)
+//   Total       = 17 + 72 + 123 = 212 (0x00D4)
+inline constexpr uint8_t kConfigDesc[212] = {
     // Configuration Descriptor (9)
-    9, 0x02, 182, 0,
+    9, 0x02, 212, 0,
     2,          // bNumInterfaces
     1,          // bConfigurationValue
     0,          // iConfiguration
@@ -152,10 +168,10 @@ inline constexpr uint8_t kConfigDesc[182] = {
     // --- Interface 1: VideoStreaming (VS) Bulk-IN ---
     9, 0x04, 1, 0, 1, 0x0E, 0x02, 0x00, 0,
 
-    // CS_INTERFACE: VS_INPUT_HEADER (14), wTotalLength = 77 (0x004D)
+    // CS_INTERFACE: VS_INPUT_HEADER (14), wTotalLength = 107 (0x006B)
     14, 0x24, 0x01,
     1,          // bNumFormats = 1
-    77, 0x00,   // wTotalLength = 77
+    107, 0x00,  // wTotalLength = 107
     0x81,       // bEndpointAddress = 0x81 (Bulk-IN)
     0x00,       // bmInfo
     3,          // bTerminalLink = 3
@@ -168,7 +184,7 @@ inline constexpr uint8_t kConfigDesc[182] = {
     // CS_INTERFACE: VS_FORMAT_UNCOMPRESSED YUY2 (27)
     27, 0x24, 0x04,
     1,          // bFormatIndex = 1
-    1,          // bNumFrameDescriptors = 1
+    2,          // bNumFrameDescriptors = 2
     // GUID YUY2: 32595559-0000-0010-8000-00AA00389B71
     0x59, 0x55, 0x59, 0x32, 0x00, 0x00, 0x10, 0x00,
     0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
@@ -190,6 +206,19 @@ inline constexpr uint8_t kConfigDesc[182] = {
     0x15, 0x16, 0x05, 0x00, // dwDefaultFrameInterval = 333,333 (0x00051615)
     1,                      // bFrameIntervalType = 1 discrete interval
     0x15, 0x16, 0x05, 0x00, // dwFrameInterval(1) = 333,333
+
+    // CS_INTERFACE: VS_FRAME_UNCOMPRESSED 1920x1080 @ 12fps (30)
+    30, 0x24, 0x05,
+    2,                      // bFrameIndex = 2
+    0x00,                   // bmCapabilities
+    0x80, 0x07,             // wWidth = 1920 (0x0780)
+    0x38, 0x04,             // wHeight = 1080 (0x0438)
+    0x00, 0x00, 0xBB, 0x17, // dwMinBitRate = 398,131,200 bps
+    0x00, 0x00, 0xBB, 0x17, // dwMaxBitRate = 398,131,200 bps
+    0x00, 0x48, 0x3F, 0x00, // dwMaxVideoFrameBufferSize = 4,147,200 (0x003F4800)
+    0x35, 0xB7, 0x0C, 0x00, // dwDefaultFrameInterval = 833,333 (12 fps)
+    1,                      // bFrameIntervalType = 1 discrete interval
+    0x35, 0xB7, 0x0C, 0x00, // dwFrameInterval(1) = 833,333
 
     // CS_INTERFACE: VS_COLORFORMAT (6) - matches BT.601 coefficients in QcomCamIsp
     6, 0x24, 0x0D,
@@ -257,12 +286,12 @@ inline UvcProbeCommit defaultProbeCommit()
     return p;
 }
 
-inline uint32_t computeChunkSize(uint32_t frameOff, uint32_t reqLen, bool *isEof)
+inline uint32_t computeChunkSize(uint32_t frameOff, uint32_t reqLen, uint32_t frameBytes, bool *isEof)
 {
     const uint32_t maxChunk = (reqLen > kHeaderBytes) ? (reqLen - kHeaderBytes) : 0u;
-    const uint32_t rem = (frameOff < kFrameBytes) ? (kFrameBytes - frameOff) : 0u;
+    const uint32_t rem = (frameOff < frameBytes) ? (frameBytes - frameOff) : 0u;
     const uint32_t payload = (rem < maxChunk) ? rem : maxChunk;
-    if (isEof) *isEof = (frameOff + payload >= kFrameBytes);
+    if (isEof) *isEof = (frameOff + payload >= frameBytes);
     return payload;
 }
 

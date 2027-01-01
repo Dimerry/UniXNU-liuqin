@@ -13,6 +13,7 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #include <math.h>
+#include <notify.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <time.h>
@@ -244,8 +245,7 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
         [LiuqinColor(226, 235, 245, 0.85) setFill];
         [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x + 7.5, y + 5.5, s - 15.0, 2.2) xRadius:1.0 yRadius:1.0] fill];
     } else if (_iconKind == LiuqinIconFlip || _iconKind == LiuqinIconFlipV) {
-        // Horizontal mirror/flip: two mirrored wedges across a dashed vertical axis, one filled
-        // and one outlined, the familiar photo-editor mirror symbol.
+        // Clean symmetric flip glyph: dashed axis with two matching wedges. No active/selected styling.
         CGContextRef cg = NSGraphicsContext.currentContext.CGContext;
         CGContextSaveGState(cg);
         if (_iconKind == LiuqinIconFlipV) {
@@ -253,31 +253,26 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
             CGContextRotateCTM(cg, M_PI_2);
             CGContextTranslateCTM(cg, -20.0, -20.0);
         }
-        NSColor *ink = self.active ? LiuqinColor(77, 194, 224, 1.0) : LiuqinColor(214, 224, 236, self.pressed ? 0.65 : 0.90);
+        NSColor *ink = LiuqinColor(214, 224, 236, self.pressed ? 0.65 : 0.90);
         CGContextSetLineCap(cg, kCGLineCapRound);
         CGContextSetLineJoin(cg, kCGLineJoinRound);
-        // Dashed vertical mirror line.
-        CGContextSetStrokeColorWithColor(cg, [ink colorWithAlphaComponent:0.55].CGColor);
-        CGContextSetLineWidth(cg, 1.4);
-        const CGFloat dash[2] = {3.0, 2.6};
+        CGContextSetStrokeColorWithColor(cg, [ink colorWithAlphaComponent:0.45].CGColor);
+        CGContextSetLineWidth(cg, 1.2);
+        const CGFloat dash[2] = {2.2, 2.8};
         CGContextSetLineDash(cg, 0.0, dash, 2);
-        CGContextMoveToPoint(cg, 20.0, 9.5);
-        CGContextAddLineToPoint(cg, 20.0, 30.5);
+        CGContextMoveToPoint(cg, 20.0, 8.5);
+        CGContextAddLineToPoint(cg, 20.0, 31.5);
         CGContextStrokePath(cg);
         CGContextSetLineDash(cg, 0.0, NULL, 0);
-        // Left, outlined half.
-        CGContextSetStrokeColorWithColor(cg, ink.CGColor);
-        CGContextSetLineWidth(cg, 1.8);
-        CGContextMoveToPoint(cg, 17.2, 13.4);
-        CGContextAddLineToPoint(cg, 10.6, 20.0);
-        CGContextAddLineToPoint(cg, 17.2, 26.6);
-        CGContextAddLineToPoint(cg, 17.2, 13.4);
-        CGContextStrokePath(cg);
-        // Right, filled half.
         CGContextSetFillColorWithColor(cg, ink.CGColor);
-        CGContextMoveToPoint(cg, 22.8, 13.4);
-        CGContextAddLineToPoint(cg, 29.4, 20.0);
-        CGContextAddLineToPoint(cg, 22.8, 26.6);
+        CGContextMoveToPoint(cg, 15.6, 13.2);
+        CGContextAddLineToPoint(cg, 8.8, 20.0);
+        CGContextAddLineToPoint(cg, 15.6, 26.8);
+        CGContextClosePath(cg);
+        CGContextFillPath(cg);
+        CGContextMoveToPoint(cg, 24.4, 13.2);
+        CGContextAddLineToPoint(cg, 31.2, 20.0);
+        CGContextAddLineToPoint(cg, 24.4, 26.8);
         CGContextClosePath(cg);
         CGContextFillPath(cg);
         CGContextRestoreGState(cg);
@@ -815,6 +810,24 @@ static void liuqin_cam_sysctl_set(const char *name, int v)
 
 #pragma mark - App
 
+static BOOL LiuqinReadPrefBool(CFStringRef domain, CFStringRef key)
+{
+    CFPreferencesAppSynchronize(domain);
+    CFPropertyListRef value = CFPreferencesCopyAppValue(key, domain);
+    BOOL result = NO;
+    if (value) {
+        if (CFGetTypeID(value) == CFBooleanGetTypeID()) result = CFBooleanGetValue((CFBooleanRef)value);
+        else if (CFGetTypeID(value) == CFNumberGetTypeID()) { int n = 0; CFNumberGetValue((CFNumberRef)value, kCFNumberIntType, &n); result = n != 0; }
+        CFRelease(value);
+    }
+    return result;
+}
+static void LiuqinWritePrefBool(CFStringRef domain, CFStringRef key, BOOL value)
+{
+    CFPreferencesSetAppValue(key, value ? kCFBooleanTrue : kCFBooleanFalse, domain);
+    CFPreferencesAppSynchronize(domain);
+}
+
 @interface LiuqinCameraApp : NSObject <NSApplicationDelegate, NSWindowDelegate, AVCaptureVideoDataOutputSampleBufferDelegate>
 @end
 
@@ -830,7 +843,8 @@ static void liuqin_cam_sysctl_set(const char *name, int v)
     double _focusX, _focusY;
     LiuqinSidebarView *_sidebar;
     NSTextField *_cameraLabel;
-    LiuqinTextButton *_cameraButton;
+    LiuqinTextButton *_rearCameraButton;
+    LiuqinTextButton *_frontCameraButton;
     NSTextField *_rowLabels[7];
     LiuqinSlider *_sliders[5];
     NSTextField *_valueLabels[5];
@@ -863,6 +877,9 @@ static void liuqin_cam_sysctl_set(const char *name, int v)
     LiuqinVideoRecorder *_recorder;
     atomic_bool _previewActive;
     BOOL _statusHidden;
+    BOOL _rotationLockedByCamera;
+    BOOL _rotationWasLockedOrg;
+    BOOL _rotationWasLockedProc;
 }
 
 - (instancetype)init {
@@ -888,8 +905,11 @@ static void liuqin_cam_sysctl_set(const char *name, int v)
         _wbGreenRed = t.wb_green_red;
         _mirror = t.flip_h >= 0.5f;
         _rearFlip = t.rear_flip >= 0.5f;
-        _usingFront = [[NSUserDefaults standardUserDefaults] boolForKey:@"cameraFront"];
+        _usingFront = NO;
         _statusHidden = YES;
+        _rotationLockedByCamera = NO;
+        _rotationWasLockedOrg = NO;
+        _rotationWasLockedProc = NO;
     }
     return self;
 }
@@ -939,8 +959,6 @@ static void liuqin_cam_sysctl_set(const char *name, int v)
     _wbSlider.doubleValue = _wbAuto ? 0.0 : _wbBalance * 100.0;
     _wbAutoButton.active = _wbAuto;
     _rgSlider.doubleValue = _wbGreenRed * 100.0;
-    _flipButton.active = _mirror;
-    if (_rearFlipButton) _rearFlipButton.active = _rearFlip;
     [self refreshValueLabels];
 }
 - (void)setValuesFromTuning:(LiuqinTuning)t apply:(BOOL)apply {
@@ -1003,14 +1021,12 @@ static void liuqin_cam_sysctl_set(const char *name, int v)
 - (void)toggleMirror:(id)sender {
     (void)sender;
     _mirror = !_mirror;
-    _flipButton.active = _mirror;
     [self applyTuningToSysctl];
     [self showToast:_mirror ? @"水平镜像已开启" : @"水平镜像已关闭"];
 }
 - (void)toggleRearFlip:(id)sender {
     (void)sender;
     _rearFlip = !_rearFlip;
-    _rearFlipButton.active = _rearFlip;
     [self applyTuningToSysctl];
     [self showToast:_rearFlip ? @"后摄垂直翻转已开启" : @"后摄垂直翻转已关闭"];
 }
@@ -1124,11 +1140,13 @@ static void liuqin_cam_sysctl_set(const char *name, int v)
     const CGFloat sw = sidebarW, sh = h;
     const CGFloat margin = 14.0, sliderX = 76.0, valueW = 50.0;
     const CGFloat theValueX = sw - margin - valueW;
-    const CGFloat rowY0 = sh - 70.0;
     const CGFloat rowStep = 54.0;
+    const CGFloat cameraRowY = sh - 44.0;
+    const CGFloat rowY0 = cameraRowY - rowStep;
 
-    _cameraLabel.frame = NSMakeRect(margin, sh - 36.0, 58, 20);
-    _cameraButton.frame = NSMakeRect(sliderX, sh - 38.0, MIN(180.0, sw - sliderX - 10.0), 24);
+    _cameraLabel.frame = NSMakeRect(margin, cameraRowY, 58, 20);
+    _rearCameraButton.frame = NSMakeRect(sliderX, cameraRowY - 2.0, 100.0, 24.0);
+    _frontCameraButton.frame = NSMakeRect(sliderX + 108.0, cameraRowY - 2.0, 100.0, 24.0);
 
     {
         const CGFloat rowY = rowY0;
@@ -1153,11 +1171,13 @@ static void liuqin_cam_sysctl_set(const char *name, int v)
         _valueLabels[i].frame = NSMakeRect(theValueX, rowY, valueW, 20);
     }
 
-    const CGFloat cx = sw / 2.0;
-    _rearFlipButton.frame = NSMakeRect(cx - 148.0, 114, 40, 40);
-    _flipButton.frame = NSMakeRect(cx - 96.0, 114, 40, 40);
-    _shutter.frame = NSMakeRect(cx - 38.0, 96, 76, 76);
-    _recordDot.frame = NSMakeRect(cx + 36.0, 138, 36, 36);
+    const CGFloat leftX = 18.0;
+    _rearFlipButton.frame = NSMakeRect(leftX, 114, 40, 40);
+    _flipButton.frame = NSMakeRect(leftX + 48.0, 114, 40, 40);
+    const CGFloat groupW = 76.0 + 16.0 + 36.0;
+    const CGFloat groupX = sw - 18.0 - groupW;
+    _shutter.frame = NSMakeRect(groupX, 96, 76, 76);
+    _recordDot.frame = NSMakeRect(groupX + 76.0 + 16.0, 138, 36, 36);
     _saveButton.frame = NSMakeRect(sw - margin - 40.0, 16, 40, 40);
     _resetButton.frame = NSMakeRect(sw - margin - 40.0 - 10.0 - 40.0, 16, 40, 40);
     _toast.frame = NSMakeRect(12, 214, MAX(80.0, sw - 24.0), 32);
@@ -1193,22 +1213,34 @@ static void liuqin_cam_sysctl_set(const char *name, int v)
 - (void)windowDidEnterFullScreen:(NSNotification *)notification { (void)notification; [self layoutUI]; }
 - (void)windowDidExitFullScreen:(NSNotification *)notification { (void)notification; [self layoutUI]; }
 
-- (void)updateCameraButtonTitle {
-    if (!_cameraButton) return;
-    _cameraButton.title = _usingFront ? @"前置摄像头" : @"后置摄像头";
-    _cameraButton.active = _usingFront;
+- (void)refreshCameraButtons {
+    if (_rearCameraButton) _rearCameraButton.active = !_usingFront;
+    if (_frontCameraButton) _frontCameraButton.active = _usingFront;
 }
-- (void)switchCameraTapped:(id)sender {
-    (void)sender;
-    _usingFront = !_usingFront;
-    [[NSUserDefaults standardUserDefaults] setBool:_usingFront forKey:@"cameraFront"];
-    [self updateCameraButtonTitle];
+- (void)switchCameraAfterSelectionChange {
     if (atomic_load(&_wantRecording)) {
         atomic_store(&_wantRecording, false);
         [_timerOverlay stop];
         _recordDot.recording = NO;
     }
+    atomic_store(&_previewActive, false);
+    _latest = nil;
+    [self showStatus:@"正在切换摄像头…"];
     [self refreshCameras];
+}
+- (void)selectRearCamera:(id)sender {
+    (void)sender;
+    if (!_usingFront) return;
+    _usingFront = NO;
+    [self refreshCameraButtons];
+    [self switchCameraAfterSelectionChange];
+}
+- (void)selectFrontCamera:(id)sender {
+    (void)sender;
+    if (_usingFront) return;
+    _usingFront = YES;
+    [self refreshCameraButtons];
+    [self switchCameraAfterSelectionChange];
 }
 
 - (void)buildUI {
@@ -1265,12 +1297,17 @@ static void liuqin_cam_sysctl_set(const char *name, int v)
 
     _cameraLabel = [self makeLabel:@"摄像头" font:LiuqinChineseFont(13.0, NSFontWeightMedium) color:LiuqinColor(234, 239, 246, 1.0)];
     [_sidebar addSubview:_cameraLabel];
-    _cameraButton = [[LiuqinTextButton alloc] initWithFrame:NSMakeRect(76, kContentH - 108, 150, 24) title:@"后置摄像头"];
-    _cameraButton.target = self;
-    _cameraButton.action = @selector(switchCameraTapped:);
-    _cameraButton.toolTip = @"切换前置 / 后置摄像头";
-    [_sidebar addSubview:_cameraButton];
-    [self updateCameraButtonTitle];
+    _rearCameraButton = [[LiuqinTextButton alloc] initWithFrame:NSMakeRect(76, kContentH - 46, 100, 24) title:@"后置"];
+    _rearCameraButton.target = self;
+    _rearCameraButton.action = @selector(selectRearCamera:);
+    _rearCameraButton.toolTip = @"后置摄像头";
+    [_sidebar addSubview:_rearCameraButton];
+    _frontCameraButton = [[LiuqinTextButton alloc] initWithFrame:NSMakeRect(184, kContentH - 46, 100, 24) title:@"前置"];
+    _frontCameraButton.target = self;
+    _frontCameraButton.action = @selector(selectFrontCamera:);
+    _frontCameraButton.toolTip = @"前置摄像头";
+    [_sidebar addSubview:_frontCameraButton];
+    [self refreshCameraButtons];
 
     {
         NSTextField *label = [self makeLabel:@"白平衡" font:LiuqinChineseFont(13.0, NSFontWeightMedium) color:LiuqinColor(234, 239, 246, 1.0)];
@@ -1351,27 +1388,25 @@ static void liuqin_cam_sysctl_set(const char *name, int v)
     _saveButton.toolTip = @"设为摄像头默认参数（对所有调用该摄像头的 App 生效）";
     [_sidebar addSubview:_saveButton];
 
-    _flipButton = [[LiuqinIconButton alloc] initWithFrame:NSMakeRect(58, 114, 40, 40) kind:LiuqinIconFlip];
+    _flipButton = [[LiuqinIconButton alloc] initWithFrame:NSMakeRect(66, 114, 40, 40) kind:LiuqinIconFlip];
     _flipButton.target = self;
     _flipButton.action = @selector(toggleMirror:);
-    _flipButton.active = _mirror;
-    _flipButton.toolTip = @"左右翻转（水平镜像）";
+    _flipButton.toolTip = @"左右翻转";
     [_sidebar addSubview:_flipButton];
 
-    _rearFlipButton = [[LiuqinIconButton alloc] initWithFrame:NSMakeRect(6, 114, 40, 40) kind:LiuqinIconFlipV];
+    _rearFlipButton = [[LiuqinIconButton alloc] initWithFrame:NSMakeRect(18, 114, 40, 40) kind:LiuqinIconFlipV];
     _rearFlipButton.target = self;
     _rearFlipButton.action = @selector(toggleRearFlip:);
-    _rearFlipButton.active = _rearFlip;
-    _rearFlipButton.toolTip = @"后摄垂直翻转";
+    _rearFlipButton.toolTip = @"上下翻转（后摄）";
     [_sidebar addSubview:_rearFlipButton];
 
-    _shutter = [[LiuqinShutterView alloc] initWithFrame:NSMakeRect(116, 96, 76, 76)];
+    _shutter = [[LiuqinShutterView alloc] initWithFrame:NSMakeRect(161, 96, 76, 76)];
     _shutter.target = self;
     _shutter.action = @selector(takePhoto:);
     _shutter.toolTip = @"拍照";
     [_sidebar addSubview:_shutter];
 
-    _recordDot = [[LiuqinRecordDot alloc] initWithFrame:NSMakeRect(190, 138, 36, 36)];
+    _recordDot = [[LiuqinRecordDot alloc] initWithFrame:NSMakeRect(253, 138, 36, 36)];
     _recordDot.target = self;
     _recordDot.action = @selector(toggleRecording:);
     _recordDot.recording = NO;
@@ -1394,9 +1429,27 @@ static void liuqin_cam_sysctl_set(const char *name, int v)
     [NSApp activateIgnoringOtherApps:YES];
 }
 
+- (void)lockRotationForCamera {
+    if (_rotationLockedByCamera) return;
+    _rotationWasLockedOrg = LiuqinReadPrefBool(CFSTR("org.liuqin.rotated"), CFSTR("Locked"));
+    _rotationWasLockedProc = LiuqinReadPrefBool(CFSTR("liuqin-rotated"), CFSTR("Locked"));
+    _rotationLockedByCamera = YES;
+    LiuqinWritePrefBool(CFSTR("org.liuqin.rotated"), CFSTR("Locked"), YES);
+    LiuqinWritePrefBool(CFSTR("liuqin-rotated"), CFSTR("Locked"), YES);
+    notify_post("org.liuqin.rotated.changed");
+    [_toast showMessage:@"已锁定屏幕旋转" duration:3.0];
+}
+- (void)restoreRotationAfterCamera {
+    if (!_rotationLockedByCamera) return;
+    _rotationLockedByCamera = NO;
+    LiuqinWritePrefBool(CFSTR("org.liuqin.rotated"), CFSTR("Locked"), _rotationWasLockedOrg);
+    LiuqinWritePrefBool(CFSTR("liuqin-rotated"), CFSTR("Locked"), _rotationWasLockedProc);
+    notify_post("org.liuqin.rotated.changed");
+}
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
     [self buildUI];
+    [self lockRotationForCamera];
     [self applyTuningToSysctl];
     [self requestCameraAccess];
 }
@@ -1462,7 +1515,9 @@ static NSArray<AVCaptureDevice *> *liuqinDiscoverCameras(void) {
     if (!_session) {
         _session = [AVCaptureSession new];
         _ciContext = [CIContext context];
-        if ([_session canSetSessionPreset:AVCaptureSessionPreset1280x720]) {
+        if ([_session canSetSessionPreset:AVCaptureSessionPreset1920x1080]) {
+            _session.sessionPreset = AVCaptureSessionPreset1920x1080;
+        } else if ([_session canSetSessionPreset:AVCaptureSessionPreset1280x720]) {
             _session.sessionPreset = AVCaptureSessionPreset1280x720;
         }
         _output = [AVCaptureVideoDataOutput new];
@@ -1544,6 +1599,7 @@ static NSArray<AVCaptureDevice *> *liuqinDiscoverCameras(void) {
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
+    [self restoreRotationAfterCamera];
     atomic_store(&_wantRecording, false);
     AVCaptureSession *session = _session;
     dispatch_queue_t q = _sessionQueue;
