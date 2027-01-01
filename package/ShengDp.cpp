@@ -31,6 +31,7 @@ extern "C" {
 int qcom_i2c5_xfer(uint8_t addr, uint8_t reg, uint8_t *val, int is_write) __attribute__((weak_import));
 int qcom_dp_phy_power(void) __attribute__((weak_import));   // the rail and the performance level the PHY and the link need; 0 they are on
 int qcom_qmp_set_dp_mode(bool dpActive, bool fourLane, bool reverse) __attribute__((weak_import));
+void qcom_usb_fast_pairs(bool isFree, bool reverse) __attribute__((weak_import));
 void sheng_ext_vblank_frame(uint32_t lines, uint32_t frame_ns) __attribute__((weak_import));
 void sheng_ext_vblank_enable(bool on) __attribute__((weak_import));
 uint32_t sheng_ext_vblank_count(void) __attribute__((weak_import));
@@ -1582,7 +1583,7 @@ bool teardownDpLocked(ShengDpState *st, bool reverse, bool sendSinkD3) {
     phyPowerOff(st, false);
     dispccDisableAuxClk(st);
     (void)fsaConfigure(st, false, reverse);
-    // The PHY lets go of the lanes. USB runs on the USB 2 pair with its own PHY and does not notice.
+    // The PHY lets go of the lanes; USB 3 on the other two keeps them.
     if (&qcom_qmp_set_dp_mode) (void)qcom_qmp_set_dp_mode(false, false, reverse);
     clearSinkInfo(st);
     st->appliedActive = false;
@@ -2057,6 +2058,9 @@ uint32_t sheng_dp_altmode_receive(const uint8_t *data, uint32_t length, uint8_t 
     uint64_t pending = __atomic_load_n(&gAltMail, __ATOMIC_ACQUIRE);
     while (!__atomic_compare_exchange_n(&gAltMail, &pending, sheng_dp_altmode_pack(&ev, pending), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
     __atomic_fetch_add(&gAltCount, 1u, __ATOMIC_RELAXED);
+    int reverse = 0;
+    const bool pairs = sheng_dp_altmode_usb3_pairs(&ev, &reverse) != 0;
+    if (&qcom_usb_fast_pairs) qcom_usb_fast_pairs(pairs, reverse != 0);
     if (!out) return 0u;
     __atomic_fetch_add(&gPanAckSent, 1u, __ATOMIC_RELAXED);
     return sheng_dp_altmode_encode_pan_ack(out, ev.port_idx);
