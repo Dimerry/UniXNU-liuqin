@@ -98,18 +98,20 @@ static void the_fast_pairs() {
     uint64_t wait = 0;
     QcomFastPairs p;
     const auto start = [&](uint64_t now) {p.used = p.usable(); p.usedReverse = p.reverse; p.startedAt = now;};
-    CHECK(p.say(true, true, 100) && !p.say(true, true, 200) && p.changedAt == 100);
+    CHECK(p.usable());                                                             // nothing said: the plug is tried both ways
+    CHECK(p.say(p.kFree, true, 100) && !p.say(p.kFree, true, 200) && p.changedAt == 100);
     start(1100);
     CHECK(p.used && p.usedReverse && !p.restart(1200, &wait) && !wait);
-    CHECK(p.say(false, false, 5000) && !p.restart(5000, &wait) && wait == 500);   // unplugged, or a display: the role may go first
+    CHECK(p.say(p.kTaken, false, 5000) && !p.restart(5000, &wait) && wait == 500);
     CHECK(p.restart(5500, &wait));
     start(5500);
     CHECK(!p.used && !p.restart(6000, &wait) && !wait);
-    CHECK(p.say(true, false, 9000) && !p.restart(9100, &wait) && wait == 400 && p.restart(9500, &wait));   // word that came late
+    CHECK(p.say(p.kFree, false, 9000) && !p.restart(9100, &wait) && wait == 400 && p.restart(9500, &wait));   // word that came late
     start(9500);
-    p.say(false, false, 20000); start(20500);
-    CHECK(p.say(true, false, 30000) && !p.restart(40000, &wait) && !wait);         // not under a disk in use
+    p.say(p.kTaken, false, 20000); start(20500);
+    CHECK(p.say(p.kFree, false, 30000) && !p.restart(40000, &wait) && !wait);         // not under a disk in use
     start(41000);
+    CHECK(p.used && p.say(p.kUnknown, false, 41000) && !p.restart(50000, &wait));  // unplugged: the role ends by itself
     p.claimed = true;
     CHECK(p.restart(41001, &wait));                                                // the display waits: at once
     start(41100);

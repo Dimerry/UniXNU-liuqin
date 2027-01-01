@@ -731,7 +731,7 @@ void forceHostThread(void *seconds, wait_result_t) {
     thread_terminate(current_thread());
 }
 QcomFastPairs gPairs;       // under gRoleLock
-struct {uint32_t starts, failed, restarts, status, masterBefore; int error;} gPairStats;
+struct {uint32_t starts, failed, restarts, status, masterBefore, ports2[2], ports3[2], link[2]; int error;} gPairStats;   // [1]: the plug turned
 // The display side needs the pairs USB 3 has, or has them now.
 void claimPairs(bool claimed) {
     if (!gRoleLock) return;
@@ -941,7 +941,8 @@ void hostWords(bool host) {
         volatile uint32_t *at = gGlobals.va + w.offset / 4;
         const uint32_t all = w.bits | w.field;
         if (host && (mask >> i & 1u)) {
-            w.before = *at & all; w.saved = true;
+            if (!w.saved) w.before = *at & all;   // the host role may start again
+            w.saved = true;
             *at = (*at & ~w.field) | w.bits;
         } else if (!host && w.saved) {
             *at = (*at & ~all) | w.before; w.saved = false;
@@ -955,39 +956,66 @@ unsigned usb3Level() {
     PE_parse_boot_argn("usb3", &level, sizeof level);
     return level;
 }
-// USB 3 for the host role that is about to start, if the cable's pairs are free. Without it the role runs as USB 2.
-bool superSpeedForHost() {
-    IOLockLock(gRoleLock);
-    const bool usable = gPairs.usable() && usb3Level(), reverse = gPairs.reverse;
-    IOLockUnlock(gRoleLock);
-    int error = 0;
-    if (usable) {
-        ++gPairStats.starts;
-        error = superSpeedStart(reverse);
-        if (error) {superSpeedStop(); ++gPairStats.failed;}
-        gPairStats.error = error;
-        IOLog("[usb host] USB 3 PHY, plug %s: %d, status %x\n", reverse ? "turned" : "straight", error, gPairStats.status);
+// Whether the partner answers on the SuperSpeed port, with the core freshly in the host role and nobody else on it. The plug the wrong way
+// round shows no receiver there. A device that gave up on USB 3 before the PHY ran tries it again after a reset on the USB 2 pair (USB 3.2,
+// 7.5.4). The controller has to run for its ports, so it gets an event ring of its own for the while, and a reset after it.
+bool partnerLinks(unsigned way) {
+    volatile uint32_t *const cap = gXhciRegs.va, *const op = cap + (cap[0] & 0xffu) / 4, *const usb2 = op + 0x400 / 4, *const usb3 = op + 0x410 / 4;
+    const uint32_t runtime = cap[0x18 / 4] & ~31u, sizes = cap[0x08 / 4], pads = (sizes >> 27 & 31u) | (sizes >> 21 & 31u) << 5;
+    if ((cap[1] >> 24) < 2 || runtime > kXhciBytes - 0x40 || pads > 64 || !(op[2] & 1u)) return false;
+    op[0] = 1u << 1; barrier();
+    if (!waitBits(op, 1u << 1, 0, 100) || !waitBits(op + 1, 1u << 11, 0, 100)) return false;
+    // Page 0: the device context array, the list of scratch pages at 0x400, the ring's segment table at 0x800 and the ring at 0xc00.
+    IOBufferMemoryDescriptor *memory = IOBufferMemoryDescriptor::withOptions(
+        (IOOptionBits)kIODirectionInOut | (IOOptionBits)kIOMemoryPhysicallyContiguous, 4096 * (1 + pads), 4096);
+    if (!memory) return false;
+    if (memory->prepare() != kIOReturnSuccess) {memory->release(); return false;}
+    uint64_t *const page = static_cast<uint64_t *>(memory->getBytesNoCopy());
+    const uint64_t pa = memory->getPhysicalSegment(0, nullptr, 0);
+    bzero(page, 4096 * (1 + pads));
+    if (pads) page[0] = pa + 0x400;
+    for (uint32_t i = 0; i < pads; ++i) page[0x400 / 8 + i] = pa + 4096ull * (1 + i);
+    page[0x800 / 8] = pa + 0xc00;
+    page[0x800 / 8 + 1] = 64;
+    barrier();
+    const auto set64 = [](volatile uint32_t *at, uint64_t value) {at[1] = (uint32_t)(value >> 32); barrier(); at[0] = (uint32_t)value; barrier();};
+    volatile uint32_t *const ring = cap + (runtime + 0x20) / 4;
+    op[0x38 / 4] = 0;
+    set64(op + 0x30 / 4, pa);
+    ring[2] = 1; barrier();
+    set64(ring + 6, pa + 0xc00);
+    set64(ring + 4, pa + 0x800);
+    op[0] = 1u; barrier();
+    const auto linked = [&](unsigned ms) {
+        for (unsigned i = 0; i < ms; i += 5) {
+            if ((usb3[0] & 3u) == 3u) return true;   // connected and enabled: trained
+            IOSleep(5);
+        }
+        return (usb3[0] & 3u) == 3u;
+    };
+    bool ok = linked(200);
+    if (!ok && (usb2[0] & 1u)) {
+        usb2[0] = (usb2[0] & ~(0xfe0000u | 2u)) | 1u << 4; barrier();
+        for (unsigned i = 0; i < 100 && (usb2[0] & 1u << 4); i += 5) IOSleep(5);
+        ok = linked(400);
     }
-    IOLockLock(gRoleLock);
-    gPairs.used = usable && !error;
-    gPairs.usedReverse = reverse;
-    gPairs.startedAt = nowMs();
-    if (error) gPairs.failed = true;
-    const bool used = gPairs.used;
-    IOLockUnlock(gRoleLock);
-    return used;
+    gPairStats.ports2[way] = usb2[0];
+    gPairStats.ports3[way] = usb3[0];
+    gPairStats.link[way] = gGlobals.va[0x164 / 4];
+    op[0] = 0; barrier();
+    const bool halted = waitBits(op + 1, 1u, 1u, 100);
+    op[0] = 1u << 1; barrier();
+    IODelay(1000);
+    const bool clean = waitBits(op, 1u << 1, 0, 100) && waitBits(op + 1, 1u << 11, 0, 100);
+    // A controller that still runs may write to the pages: they stay.
+    if (halted || clean) {memory->complete(); memory->release();}
+    return ok && clean;
 }
-// __dwc3_set_mode: a core soft reset between the roles, then the port capability. The PHY and its repeater start anew for the role before
-// it, and the PHY's own reset is held during it, in the order UniXNU/QcomDwc3 uses.
-void setCoreRole(int role) {
-    const bool host = role == kRoleHost;
-    if (gCoreRole == role && !host) return;   // the host role starts again to change its pairs
+// __dwc3_set_mode: a core soft reset between the roles, then the port capability. The PHY's own reset is held during it, in the order
+// UniXNU/QcomDwc3 uses.
+void resetCore(bool host, bool superSpeed) {
     volatile uint32_t *gctl = gGlobals.va + 0x110 / 4, *phy = gGlobals.va + 0x200 / 4;
-    QcomDwc3Nub::route(nullptr);
-    vbusOverride(false);
-    if (!phyForRole(host)) ++gHostStats.repeaterErrors;
-    gSuperSpeed = host && superSpeedForHost();
-    if (gSuperSpeed) selectPipeClock(); else selectUtmiClock();
+    if (superSpeed) selectPipeClock(); else selectUtmiClock();
     *gctl = *gctl | 1u << 11;
     *phy = *phy | 1u << 31;
     barrier();
@@ -1001,23 +1029,63 @@ void setCoreRole(int role) {
     *phy = *phy & ~(1u << 6 | 1u << 8);
     gGlobals.va[0x2c0 / 4] = gGlobals.va[0x2c0 / 4] & ~(1u << 17);
     barrier();
-    hostWords(host);
     // dwc3_core_init for a port of 5 Gbit/s on a controller for 10: DWC3_LLUCTL_FORCE_GEN1.
-    if (gSuperSpeed && usb3Level() == 1 && (gGlobals.va[0x120 / 4] >> 16) == 0x3331u && (gLinkRegs.va || mapRegion(gLinkRegs, kCore + 0xd000, 0x1000))) {
+    if (superSpeed && usb3Level() == 1 && (gGlobals.va[0x120 / 4] >> 16) == 0x3331u && (gLinkRegs.va || mapRegion(gLinkRegs, kCore + 0xd000, 0x1000))) {
         gLinkRegs.va[0x24 / 4] = gLinkRegs.va[0x24 / 4] | 1u << 10;
         barrier();
     }
     *gctl = (*gctl & ~(3u << 12)) | (host ? 1u : 2u) << 12;
     barrier();
-    if (host) {
-        IOSleep(20);
-        // USBSTS.CNR: the controller's registers are not to be written before it is clear.
-        const volatile uint32_t *status = gXhciRegs.va + (gXhciRegs.va[0] & 0xffu) / 4 + 1;
-        unsigned ms = 0;
-        while (ms < 1000 && (*status & 1u << 11)) {IOSleep(5); ms += 5;}
-        gHostStats.cnrMs = ms;
-        gHostStats.curmod = gGlobals.va[0x118 / 4] & 3u;   // GSTS: 1 is host
+    if (!host) return;
+    IOSleep(20);
+    // USBSTS.CNR: the controller's registers are not to be written before it is clear.
+    const volatile uint32_t *status = gXhciRegs.va + (gXhciRegs.va[0] & 0xffu) / 4 + 1;
+    unsigned ms = 0;
+    while (ms < 1000 && (*status & 1u << 11)) {IOSleep(5); ms += 5;}
+    gHostStats.cnrMs = ms;
+    gHostStats.curmod = gGlobals.va[0x118 / 4] & 3u;   // GSTS: 1 is host
+}
+// The core in the host role with USB 3, if the cable has the pairs for it. True when it is there; else the caller resets the core for USB 2.
+bool superSpeedHost() {
+    IOLockLock(gRoleLock);
+    const bool usable = gPairs.usable() && usb3Level(), said = gPairs.pairs == QcomFastPairs::kFree;
+    bool reverse = said && gPairs.reverse;
+    IOLockUnlock(gRoleLock);
+    bool up = false;
+    int error = 0;
+    for (unsigned i = 0; usable && !up && !error && i < (said ? 1u : 2u); ++i) {
+        if (i) reverse = !reverse;
+        ++gPairStats.starts;
+        error = superSpeedStart(reverse);
+        if (!error) {
+            resetCore(true, true);
+            up = said || partnerLinks(reverse);
+            if (!up) selectUtmiClock();
+        }
+        if (!up) superSpeedStop();
+        IOLog("[usb host] USB 3 PHY, plug %s%s: %d, status %x, ports %x %x, link %x, %s\n", reverse ? "turned" : "straight", said ? "" : " (tried)", error,
+              gPairStats.status, gPairStats.ports2[reverse], gPairStats.ports3[reverse], gPairStats.link[reverse], up ? "used" : "left");
     }
+    if (error) ++gPairStats.failed;
+    gPairStats.error = error;
+    IOLockLock(gRoleLock);
+    gPairs.used = up;
+    gPairs.usedReverse = reverse;
+    gPairs.startedAt = nowMs();
+    if (error) gPairs.failed = true;
+    IOLockUnlock(gRoleLock);
+    return up;
+}
+// The PHY and its repeater start anew for the role before the core does.
+void setCoreRole(int role) {
+    const bool host = role == kRoleHost;
+    if (gCoreRole == role && !host) return;   // the host role starts again to change its pairs
+    QcomDwc3Nub::route(nullptr);
+    vbusOverride(false);
+    if (!phyForRole(host)) ++gHostStats.repeaterErrors;
+    gSuperSpeed = host && superSpeedHost();
+    if (!gSuperSpeed) resetCore(host, false);
+    hostWords(host);
     gCoreRole = role;
     gDeviceStackAllowed = role == kRoleDevice;
 }
@@ -1243,14 +1311,14 @@ extern "C" void qcom_dwc3_vbus(int online) {
     cableChanged();
 }
 // What the DisplayPort notification says of the cable's fast pairs; from the battery service's thread.
-extern "C" void qcom_usb_fast_pairs(bool isFree, bool reverse) {
+extern "C" void qcom_usb_fast_pairs(int pairs, bool reverse) {
     IOLock *lock = __atomic_load_n(&gRoleLock, __ATOMIC_ACQUIRE);
     if (!lock) {   // before the roles start, on the one thread that calls this
-        (void)gPairs.say(isFree, reverse, nowMs());
+        (void)gPairs.say(pairs, reverse, nowMs());
         return;
     }
     IOLockLock(lock);
-    if (gPairs.say(isFree, reverse, nowMs())) IOLockWakeup(lock, &gRoles, false);
+    if (gPairs.say(pairs, reverse, nowMs())) IOLockWakeup(lock, &gRoles, false);
     IOLockUnlock(lock);
 }
 extern "C" void qcom_dwc3_host_load(int result) {native_usb_stats[46] = (uint32_t)result << 16;}
@@ -1406,15 +1474,17 @@ extern "C" size_t qcom_dwc3_format_diag(char *out, size_t capacity) {
         "cable: ucsi=%x connector=%08x connected=%d usb=%d partner=%d vbus=%d\n"
         "host: starts=%u failed=%u stuck=%u mode=%u cnr_ms=%u power=%u power_ms=%u repeater_errors=%u\n"
         "xhci: command=%x status=%x ports=%08x/%08x params=%08x interrupts=%u\n"
-        "usb3: free=%d turned=%d used=%d clock=%d starts=%u failed=%u error=%d restarts=%u phy=%x master=%x fastest=%u\n"
+        "usb3: pairs=%d turned=%d used=%d clock=%d starts=%u failed=%u error=%d restarts=%u phy=%x master=%x fastest=%u\n"
+        "tries: straight=%x/%x/%x turned=%x/%x/%x\n"
         "rings: looks=%u fast=%u moved=%u doorbells=%u iman1=%x\n"
         "devices: %u: %08x %08x %08x %08x %08x %08x %08x %08x last=%08x\n",
         name(gRoles.applied), name(gRoles.wanted), name(gCoreRole), s[45], gRoles.barred ? 1u : 0u, (int)s[0], s[21], s[46] >> 16,
         s[40], gUcsi.status, gUcsi.connected, gUcsi.usb, gUcsi.partner, gVbusOn,
         h.starts, h.failed, h.stuck, h.curmod, h.cnrMs, s[46] >> 8 & 255u, h.powerWaitMs, h.repeaterErrors,
         s[47], s[48], s[49], s[50], s[51], s[11],
-        gPairs.free, gPairs.reverse, gPairs.used, gSuperSpeed, gPairStats.starts, gPairStats.failed, gPairStats.error, gPairStats.restarts,
+        gPairs.pairs, gPairs.used ? gPairs.usedReverse : gPairs.reverse, gPairs.used, gSuperSpeed, gPairStats.starts, gPairStats.failed, gPairStats.error, gPairStats.restarts,
         gPairStats.status, gPairStats.masterBefore, h.fastest,
+        gPairStats.ports2[0], gPairStats.ports3[0], gPairStats.link[0], gPairStats.ports2[1], gPairStats.ports3[1], gPairStats.link[1],
         h.polls, h.fastPolls, h.progress, h.doorbells, h.iman,
         h.deviceCount, h.devices[0], h.devices[1], h.devices[2], h.devices[3], h.devices[4], h.devices[5], h.devices[6], h.devices[7], s[53]);
     return n <= 0 ? 0 : (size_t)n < capacity ? (size_t)n + 1 : capacity;

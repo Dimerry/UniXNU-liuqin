@@ -128,7 +128,7 @@ static void test_altmode_wire(void)
     msg[13] = 1u; msg[14] = SHENG_DP_MUX_DP4LN; msg[20] = (uint8_t)(SHENG_DP_PIN_E | (1u << 6));
     CHECK(sheng_dp_altmode_decode(msg, sizeof(msg), &ev) == SHENG_DP_ALT_NOTIFY && ev.pin_assign == SHENG_DP_PIN_E);
     CHECK(sheng_dp_altmode_is_dp_active(&ev, &four_lane, &rev) == 1 && four_lane == 1 && rev == 1);
-    CHECK(sheng_dp_altmode_usb3_pairs(&ev, &rev) == 0);
+    CHECK(sheng_dp_altmode_usb3_pairs(&ev, &rev) == -1);
     const uint8_t pins[4] = {SHENG_DP_PIN_C, SHENG_DP_PIN_E, SHENG_DP_PIN_D, SHENG_DP_PIN_F}, wide[4] = {1u, 1u, 0u, 0u};
     msg[14] = SHENG_DP_MUX_NO_CONN;
     for (unsigned i = 0; i < 4u; ++i) {
