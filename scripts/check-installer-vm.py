@@ -103,8 +103,10 @@ def _asked(self, page, **fields):
 setup.Ui.ask = _asked
 apple.official = lambda url: url
 if os.path.exists('/latest'):
-    setup.LATEST = open('/latest').read()
-    setup.RELEASE = setup.LATEST + 'release'
+    base = open('/latest').read().rstrip('/') + '/'
+    for source in setup.RELEASES:
+        source['latest'] = base + source['id'] + '/'
+        source['release'] = source['latest'] + 'release'
 archive = apple.Archive.__init__
 apple.Archive.__init__ = lambda self, stream, total, key=None, workers=4: archive(self, stream, total, bytes(range(32)), workers)
 net.reach = lambda: None
@@ -637,6 +639,8 @@ def online(args, work, other=True):
         if other:
             tablet.wait('你想做什么', 240)
             tablet.tap('检查更新')
+        tablet.wait('选择要更新的版本', 240)
+        tablet.tap(f'我们的版本 {version}')
         tablet.wait(f'有新版本 {version}', 240)
         expect(other or tablet.pages < 5, 'the first page was shown although macOS had asked for the update')
         tablet.picture('7-newer')

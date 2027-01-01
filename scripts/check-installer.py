@@ -641,7 +641,10 @@ def pages():
         one, ui, _ = home(*tablet, 'back')
         ui.show = lambda *_, **__: None
         one.network, one.image = lambda: None, lambda *_: (_ for _ in ()).throw(AssertionError('downloaded'))
-        one.web = lambda *_, models=models: json.dumps(dict(version='1.3.0', size=5, sha256='', **(dict(models=models) if models else {}))).encode()
+        def web(name, most, source, models=models):
+            version = '1.3.0' if source['id'] == 'ours' else '0'
+            return json.dumps(dict(version=version, size=5, sha256='', **(dict(models=models) if models and source['id'] == 'ours' else {}))).encode()
+        one.web = web
         refused(one.newer, f'{tablet} went on', setup.Back)
         expect([seen[0] for seen in ui.seen] == [title], f'{tablet}, {models}: {ui.seen}')
     print('PASS: a tablet without a build is told so and nothing goes on; one that contributors adapted is called that first')
@@ -888,7 +891,7 @@ def releases(folder):
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), GitHub)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     place = f'http://127.0.0.1:{server.server_port}/'
-    setup.RELEASE, setup.LATEST = place + 'api', place + 'site-'
+    source = dict(setup.RELEASES[0], release=place + 'api', latest=place + 'site-')
 
     class Work:
         def report(self, *_, **__):
@@ -896,16 +899,16 @@ def releases(folder):
 
     def fetched(path):
         one = setup.Installer(None, None, None)
-        expect(one.web('installer.json', 99) == b'{"version": "0.2.0"}', 'the newest version was not found')
+        expect(one.web('installer.json', 99, source) == b'{"version": "0.2.0"}', 'the newest version was not found')
         waited, apple.time.sleep = apple.time.sleep, lambda seconds: None
         try:
-            apple.persistent(lambda: one.download('installer.img', path, len(image), Work()))
+            apple.persistent(lambda: one.download('installer.img', path, len(image), Work(), source))
             if path.name == 'again':      # the address it led to stops to hold
                 GitHub.broken = {'files'}
                 path.write_bytes(image[:99])
-                refused(lambda: one.download('installer.img', path, len(image), Work()), 'the old address held')
+                refused(lambda: one.download('installer.img', path, len(image), Work(), source), 'the old address held')
                 GitHub.broken = set()
-                apple.persistent(lambda: one.download('installer.img', path, len(image), Work()))
+                apple.persistent(lambda: one.download('installer.img', path, len(image), Work(), source))
         finally:
             apple.time.sleep = waited
         expect(path.read_bytes() == image, 'the download differs')
@@ -917,19 +920,95 @@ def releases(folder):
     expect(got == first + ' files-installer.img asset-installer.img files-installer.img files-installer.img files-installer.img', f'asked for {got}')
     left, digest = folder / 'left', hashlib.sha256(image).hexdigest()
     left.write_bytes(bytes(len(image)))      # an earlier download, whole but damaged
-    setup.Installer(None, None, None).image(left, len(image), digest, Work())
+    setup.Installer(None, None, None).image(left, len(image), digest, Work(), source)
     expect(left.read_bytes() == image, 'the download before this one was kept')
-    refused(lambda: setup.Installer(None, None, None).image(left, len(image), '0' * 64, Work()), 'a damaged download was accepted', (apple.Invalid,))
+    refused(lambda: setup.Installer(None, None, None).image(left, len(image), '0' * 64, Work(), source), 'a damaged download was accepted', (apple.Invalid,))
     asked.clear()
     for broken in ('api', 'asset'):
         GitHub.broken = {broken}
         got = fetched(folder / broken)[0]
         expect(got.count('site-') == 2 and got.count('files-installer.img') == 3, f'asked for {got}')
     GitHub.broken = {'api', 'site'}
-    refused(lambda: setup.Installer(None, None, None).web('installer.json', 99), 'nothing answered, and nobody noticed')
+    refused(lambda: setup.Installer(None, None, None).web('installer.json', 99, source), 'nothing answered, and nobody noticed')
     server.shutdown()
     server.server_close()
     print("PASS: the newest release is found by GitHub's interface or its website and fetched in pieces")
+
+
+def updates():
+    """Checking updates looks at our release and the upstream one; both can be chosen, and upstream says what it leaves out."""
+    class Ui:
+        def __init__(self, *answers):
+            self.answers, self.seen = list(answers), []
+            self.status, self.page = '', ''
+            self.program = type('', (), dict(stdout=None))()
+
+        def show(self, *_, **__):
+            pass
+
+        def choose(self, title, text='', items=(), **more):
+            self.seen.append((title, text, [(item['id'], item['title'], item.get('text', '')) for item in items], more.get('note', '')))
+            answer = self.answers.pop(0)
+            if answer == 'back':
+                raise setup.Back
+            return answer
+
+    class Tablet:
+        def __init__(self, version):
+            self.model = model.Model(12 * GIB - GIB // 2, 256 * 10 ** 9, PANEL.format(CSOT))
+            self.present = type('', (), dict(about={'version': version}))
+            self.battery = lambda: None
+
+    def run(version, answers, infos):
+        ui = Ui(*answers)
+        one = setup.Installer(ui, Tablet(version), None)
+        one.network = lambda: None
+        one.proxy = lambda: None
+        chosen = []
+
+        def web(name, most, source):
+            info = infos[source['id']]
+            if isinstance(info, Exception):
+                raise info
+            return json.dumps(info).encode()
+
+        def image(path, size, digest, work, source):
+            chosen.append(source['id'])
+            expect(digest == 'ab' * 32 and size == 5000000, 'the chosen release was not used')
+
+        one.web = web
+        one.image = image
+        one.run = lambda path: (_ for _ in ()).throw(setup.Back)
+        refused(one.newer, 'the update did not stop after downloading', setup.Back)
+        return ui, chosen
+
+    def info(version, **more):
+        return dict(version=version, size=5000000, sha256='ab' * 32, changes=version + ' 的更新', models=dict(memory=[12], touch=[0, 1]), **more)
+
+    # Both are newer: the page lets one choose the source, and upstream carries the warning.
+    ui, chosen = run('0.4.12', ['go:ours', 'go'], dict(ours=info('0.4.13'), upstream=info('0.5.26')))
+    title, text, items, note = ui.seen[0]
+    expect(title == '选择要更新的版本' and [one[0] for one in items] == ['go:ours', 'go:upstream'], f'the source choices are {ui.seen}')
+    expect([one[1] for one in items] == ['我们的版本 0.4.13', '上游 fangjiejiee 版本 0.5.26'], f'the source titles are {items}')
+    expect('手动刷入' in items[1][2] and '现在 0.4.12' in note, f'the upstream warning or current version is missing: {ui.seen[0]}')
+    expect(ui.seen[1][0] == '有新版本 0.4.13' and '0.4.13 的更新' in ui.seen[1][1] and '上游' not in ui.seen[1][1] and chosen == ['ours'],
+           f'our update page is {ui.seen}')
+    ui, chosen = run('0.4.12', ['go:upstream', 'go'], dict(ours=info('0.4.13'), upstream=info('0.5.26')))
+    expect('上游 fangjiejiee 不带我们的版本' in ui.seen[1][1] and '手动刷入' in ui.seen[1][1] and '0.5.26 的更新' in ui.seen[1][1] and chosen == ['upstream'],
+           f'the upstream update page is {ui.seen}')
+    # Only the upstream one is newer: still offered, with the warning.
+    ui, chosen = run('0.4.12', ['go'], dict(ours=info('0.4.12'), upstream=info('0.5.26')))
+    expect([page[0] for page in ui.seen] == ['有新版本 0.5.26'] and '手动刷入' in ui.seen[0][1] and chosen == ['upstream'], f'the upstream page is {ui.seen}')
+    # Neither is newer.
+    ui, chosen = run('0.5.26', ['back'], dict(ours=info('0.4.12'), upstream=info('0.5.26')))
+    expect(ui.seen[0][0] == '已经是最新版本' and not chosen, f'the up-to-date page is {ui.seen}')
+    # One source fails: the other is still offered, and the page says which was not checked.
+    ui, chosen = run('0.4.12', ['go'], dict(ours=info('0.4.13'), upstream=OSError('down')))
+    expect('未能检查：上游 fangjiejiee 版本' in ui.seen[0][1] and chosen == ['ours'], f'the partial check is {ui.seen}')
+    # Nothing can be checked: the retry page appears.
+    ui, chosen = run('0.4.12', ['back'], dict(ours=OSError('down'), upstream=OSError('down')))
+    expect(ui.seen[0][0] == '检查更新没有成功' and not chosen, f'the failed check page is {ui.seen}')
+    print('PASS: updates check our release and the upstream one, can choose either, and warn before leaving for upstream')
 
 
 def main():
@@ -943,6 +1022,7 @@ def main():
         crowded()
         passwords()
         releases(folder)
+        updates()
         tablets()
         pages()
         accounts()

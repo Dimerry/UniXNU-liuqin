@@ -38,10 +38,19 @@ import start_image  # noqa: E402
 import system  # noqa: E402
 from disk import GIB, Refused, need  # noqa: E402
 
-# The newest release, by GitHub's interface and by its website. From some networks in China the website answers only now and then, while the
-# interface and the server that holds the files always do; the interface answers 60 questions an hour from one address.
-RELEASE = 'https://api.github.com/repos/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest'
-LATEST = 'https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest/download/'
+# The newest releases, by GitHub's interface and by its website. From some networks in China the website answers only now and then, while the
+# interface and the server that holds the files always do; the interface answers 60 questions an hour from one address. Ours comes first.
+OURS, UPSTREAM = 'Dimerry/UniXNU-liuqin', 'fangjiejiee/xiaomi-pad-6pro-2-macos'
+RELEASES = (
+    dict(id='ours', title='我们的版本', brief='本分支发布，包含我们的功能和修复', warning='',
+         release=f'https://api.github.com/repos/{OURS}/releases/latest',
+         latest=f'https://github.com/{OURS}/releases/latest/download/'),
+    dict(id='upstream', title='上游 fangjiejiee 版本', brief='不带我们的版本；更新后回到我们的版本需手动刷入',
+         warning='注意：上游 fangjiejiee 不带我们的版本，不包含本分支的功能和修复。更新到上游以后，再想更新回我们的版本，'
+                 '需要用电脑下载我们的 installer.img 并在平板上手动刷入。',
+         release=f'https://api.github.com/repos/{UPSTREAM}/releases/latest',
+         latest=f'https://github.com/{UPSTREAM}/releases/latest/download/'),
+)
 LEAST_MACOS = 24          # GiB for the user's data
 WIPE = 16 << 20
 INITRD = Path('/sys/firmware/initrd')
@@ -271,7 +280,7 @@ class Installer:
         self.ui, self.tablet, self.pack, self.wifi = ui, tablet, pack, None
         self.online = False
         self.told = False      # that this tablet's build is the work of contributors
-        self.files, self.places = {}, {}      # of the newest release: name -> address, and where that led
+        self.files, self.places = {}, {}      # per release source: name -> address, and (source, name) -> where that led
 
     # ---- pages
 
@@ -737,16 +746,21 @@ class Installer:
         have = self.tablet.present.about.get('version') or '0'
         while True:
             self.ui.show('list', title='正在检查更新…', text='', items=[])
-            try:
-                info = json.loads(self.web('installer.json', 1 << 16))
-                version, size, digest = info['version'], int(info['size']), info['sha256']
-                newer = number_of(version) > number_of(have)
+            found, failed = [], []
+            for source in RELEASES:
+                try:
+                    info = json.loads(self.web('installer.json', 1 << 16, source))
+                    version, size, digest = info['version'], int(info['size']), info['sha256']
+                    number_of(version)
+                    found.append((source, info))
+                except (OSError, http.client.HTTPException, ValueError, KeyError) as error:
+                    print('update:', source['id'], type(error).__name__, error, flush=True)
+                    failed.append((source, error))
+            if found:
                 break
-            except (OSError, http.client.HTTPException, ValueError, KeyError) as error:
-                print('update:', type(error).__name__, error, flush=True)
-                if isinstance(error, urllib.error.HTTPError) and error.code == 404:
-                    self.message('没有找到新版本', '项目的发布页现在打不开，或者还没有发布过。', back=True)
-                    return
+            if failed and all(isinstance(error, urllib.error.HTTPError) and error.code == 404 for _, error in failed):
+                self.message('没有找到新版本', '项目的发布页现在打不开，或者还没有发布过。', back=True)
+                return
             choice = self.ui.choose('检查更新没有成功', '连不上 GitHub。换个网络，或者填一个 HTTP 代理再试。\n也可以在电脑上下载新的 installer.img，用 fastboot 启动它来更新。',
                                     [dict(id='again', kind='main', title='再试一次'), dict(id='network', title='换一个网络'),
                                      dict(id='proxy', title='填写 HTTP 代理', text=net.proxy())], back=True)
@@ -757,58 +771,76 @@ class Installer:
                     self.wifi.leave()
                 self.online = False      # also when no other one is chosen
                 self.network()
-        if not newer:
+        candidates = [(source, info) for source, info in found if number_of(info['version']) > number_of(have)]
+        if not candidates:
             self.message('已经是最新版本', f'现在是 {have}。', back=True)
             return
+        failed_note = '未能检查：' + '、'.join(source['title'] for source, _ in failed) + '。' if failed else ''
+        if len(candidates) > 1:
+            items = [dict(id='go:' + source['id'], kind='main' if source['id'] == 'ours' else 'plain',
+                          title=f'{source["title"]} {info["version"]}', text=source['brief']) for source, info in candidates]
+            choice = self.ui.choose('选择要更新的版本', '检查上游和我们的发布页，有一个以上的新版本，请选择要从哪个来源更新。', items,
+                                    note=(failed_note + ' ' if failed_note else '') + f'现在 {have}。', back=True)
+            source, info = next((source, info) for source, info in candidates if 'go:' + source['id'] == choice)
+        else:
+            source, info = candidates[0]
+        version, size, digest = info['version'], int(info['size']), info['sha256']
         lacks = self.tablet.model.lacks(info.get('models') or model.BEFORE)
         if lacks:
-            self.message('新版本不适合这台平板', f'有新版本 {version}，但是{lacks}。\n这台平板是 {self.tablet.model}。没有下载，平板上什么都没有改。', back=True)
+            self.message('新版本不适合这台平板', f'有新版本 {version}（{source["title"]}），但是{lacks}。\n这台平板是 {self.tablet.model}。没有下载，平板上什么都没有改。', back=True)
             return
-        self.ui.choose(f'有新版本 {version}', info.get('changes', ''), [dict(id='go', kind='main', title='下载并更新', text=f'下载 {size / 1e6:.0f} MB，接着更新。你的文件、软件和设置都保留。')], back=True)
+        text = info.get('changes', '')
+        if source['warning']:
+            text = (text + '\n\n' if text else '') + source['warning']
+        if failed_note:
+            text = (text + '\n\n' if text else '') + failed_note
+        self.ui.choose(f'有新版本 {version}', text, [dict(id='go', kind='main', title='下载并更新', text=f'下载 {size / 1e6:.0f} MB，接着更新。你的文件、软件和设置都保留。')], back=True)
         work = Work(self.ui, '正在下载新版本', ['下载安装程序'], [1], 0, self.stop, '断网会自动重试。')
         work.next()
         path = Path('/run/installer.img')
-        self.image(path, size, digest, work)
+        self.image(path, size, digest, work, source)
         self.run(path)
 
-    def open(self, name, **headers):
-        """A file of the newest release."""
+    def open(self, name, source, **headers):
+        """A file of the newest release of SOURCE."""
+        sid = source['id']
         for _ in range(2):      # now and then a connection does not come about
             try:
-                if not self.files:
-                    with net.fetch(RELEASE) as reply:
-                        self.files = {one['name']: one['url'] for one in json.load(reply)['assets']}
-                return net.fetch(self.files[name], Accept='application/octet-stream', **headers)
+                if sid not in self.files:
+                    with net.fetch(source['release']) as reply:
+                        self.files[sid] = {one['name']: one['url'] for one in json.load(reply)['assets']}
+                return net.fetch(self.files[sid][name], Accept='application/octet-stream', **headers)
             except (OSError, http.client.HTTPException, ValueError, KeyError) as error:
-                print("GitHub's interface:", type(error).__name__, error, flush=True)
+                print(f"GitHub's interface ({sid}):", type(error).__name__, error, flush=True)
                 if isinstance(error, (urllib.error.HTTPError, ValueError, KeyError)):
                     break
-        return net.fetch(LATEST + name, **headers)
+        return net.fetch(source['latest'] + name, **headers)
 
-    def web(self, name, most):
-        self.files = {}      # a release that came out since is seen
-        with self.open(name) as reply:
+    def web(self, name, most, source):
+        self.files.pop(source['id'], None)      # a release that came out since is seen
+        with self.open(name, source) as reply:
             return reply.read(most)
 
-    def image(self, path, size, digest, work):
+    def image(self, path, size, digest, work, source):
         """The new installer, whole. What an attempt before this one left is not gone on with: it may be damaged, or of another release."""
         path.unlink(missing_ok=True)
-        apple.persistent(lambda: self.download('installer.img', path, size, work))
+        apple.persistent(lambda: self.download('installer.img', path, size, work, source))
         with open(path, 'rb') as file:
             if hashlib.file_digest(file, 'sha256').hexdigest() != digest:
                 raise apple.Invalid('the download is damaged')
 
-    def download(self, name, path, size, work):
+    def download(self, name, path, size, work, source):
+        key = (source['id'], name)
         have = path.stat().st_size if path.exists() else 0
-        part, place = {'Range': f'bytes={have}-'} if have else {}, self.places.get(name)
+        part, place = {'Range': f'bytes={have}-'} if have else {}, self.places.get(key)
         try:
-            reply = net.fetch(place, Accept='application/octet-stream', **part) if place else self.open(name, **part)
+            reply = net.fetch(place, Accept='application/octet-stream', **part) if place else self.open(name, source, **part)
         except urllib.error.HTTPError as error:
             if place:      # where the file's address led holds for less than an hour
-                del self.places[name]
+                del self.places[key]
                 raise OSError('that address of the file does not hold any more') from error
             raise
-        self.places[name] = reply.geturl()
+        self.places[key] = reply.geturl()
         with reply, open(path, 'ab' if reply.status == 206 else 'wb') as out:
             while data := reply.read(1 << 18):
                 out.write(data)
