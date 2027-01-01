@@ -11,6 +11,7 @@ Usage:
       [--vendor-config DIR] [--odm-config DIR] [--persist-registry DIR] [--soc0 DIR]
 """
 import argparse
+import re
 import struct
 from pathlib import Path
 
@@ -69,6 +70,14 @@ def main() -> None:
         reg_bytes = args.sns_reg_config.read_bytes()
         entries["/vendor/etc/sensors/sns_reg_config"] = reg_bytes
         entries["/mnt/vendor/persist/sensors/registry/sns_reg_config"] = reg_bytes
+        # sensorspd checks this NUL-terminated version stamp before configuring the
+        # registry; without it it takes the slow registry-creation path and misses
+        # the persist files below on every start.
+        match = re.search(rb"(?m)^version=(\d+)\s*$", reg_bytes)
+        if match:
+            entries["/mnt/vendor/persist/sensors/registry/sns_reg_version"] = b"version=" + match.group(1) + b"\0"
+        for name in ("sensors_list.txt", "file1", "file2", "temp.json"):
+            entries.setdefault(f"/mnt/vendor/persist/sensors/registry/{name}", b"")
 
     blob = pack_zsf1(entries)
     args.out.parent.mkdir(parents=True, exist_ok=True)
