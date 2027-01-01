@@ -46,4 +46,34 @@ struct QcomPortRoles {
         return applied;
     }
 };
+/* USB 3 in the host role: whether the cable's fast pairs are free for it, and which way the plug is in. The DisplayPort notification says both.
+ * A display on all four pairs leaves USB the USB 2 pair alone. To change it the host role starts again, which takes every device off the port
+ * for a moment: always when the pairs are taken away, but to gain USB 3 only right after the plug, not under a disk in use. */
+struct QcomFastPairs {
+    static constexpr uint64_t kSettleMs = 500;    /* an unplugged cable says it here first and to the role a moment later */
+    static constexpr uint64_t kGainMs = 5000;
+    bool free = false, reverse = false;           /* what the cable says now, since changedAt */
+    uint64_t changedAt = 0;
+    bool used = false, usedReverse = false;       /* what the host role runs with, since startedAt */
+    uint64_t startedAt = 0;
+    bool claimed = false;                         /* the display side waits for the pairs */
+    bool failed = false;                          /* the PHY did not start: USB 2 until the peripheral was unplugged */
+
+    bool say(bool isFree, bool isReverse, uint64_t now) {
+        if (free == isFree && (!isFree || reverse == isReverse)) return false;
+        free = isFree; reverse = isReverse; changedAt = now;
+        return true;
+    }
+    bool usable() const {return free && !failed && !claimed;}
+    /* Whether the host role has to start again. wait: ask again after so many ms, 0 for not before the next word. */
+    bool restart(uint64_t now, uint64_t *wait) const {
+        *wait = 0;
+        if (used && claimed) return true;
+        const bool lost = used && (!free || reverse != usedReverse), gain = !used && usable();
+        if (!lost && !gain) return false;
+        if (gain && changedAt > startedAt + kGainMs) return false;
+        if (now < changedAt + kSettleMs) {*wait = changedAt + kSettleMs - now; return false;}
+        return true;
+    }
+};
 #endif
