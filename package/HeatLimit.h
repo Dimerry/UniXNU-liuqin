@@ -3,7 +3,8 @@
  * Nothing on this tablet lowers a clock for heat by itself: on 2026-12-26 a music player's animation kept the processor at 94 to 96
  * degrees for minutes, cores 4 to 6 at their highest 2745 MHz and the GPU around 800 MHz. The temperature is looked at four times a
  * second. It is held at 85 degrees, not at the 90 (GPU 85) where Linux starts on this chip: the tablet has no fan and is held in the
- * hand. jcs66/UniXNU-liuqin-ipados27 has a limit too (package/ThermalCap.h), in steps of a fifth of the levels. */
+ * hand. Core 7 keeps six tenths of its clock while a limit is in effect (heat_limit_allowed). jcs66/UniXNU-liuqin-ipados27 has a limit
+ * too (package/ThermalCap.h), in steps of a fifth of the levels. */
 #ifndef LIUQIN_HEAT_LIMIT_H
 #define LIUQIN_HEAT_LIMIT_H
 
@@ -55,6 +56,13 @@ static inline unsigned heat_limit_top(const uint32_t *freq, unsigned low, unsign
 static inline int32_t heat_limit_by(unsigned i, const int32_t mc[4])
 {
     return i != 1 && i != 2 ? mc[i] : mc[1] > mc[2] ? mc[1] : mc[2];
+}
+
+/* What a part may use of the limit PM. Core 7 keeps six tenths of its clock: what everything on the screen waits for runs there, and one core
+ * at that clock costs little beside the three others and the GPU. The alarm still takes it all. */
+static inline uint32_t heat_limit_allowed(unsigned part, uint32_t pm)
+{
+    return part == 2 && pm >= HEAT_LEAST && pm < 600 ? 600 : pm;
 }
 
 /* The limits of macOS's Low Power Mode: 0 to 3 as native_heat_limit_pm. The small cores do the work for less, so they keep all they have; the

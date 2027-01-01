@@ -52,7 +52,7 @@ int main(void) {
     struct run r = play(&s, 95, 95, 1, 600);
     printf("95 degrees without a limit: %.1f at most later, %.0f per mille in the mean, %u at least, %.1f changes a minute\n", r.end,
            r.mean_pm, r.least, r.changes / 5.0);
-    check(r.end <= 87 && r.mean_pm >= 700 && r.least >= HEAT_LEAST && r.changes <= 5 * 30, "held near 85 without falling to the least");
+    check(r.end <= HEAT_CPU_MC / 1000 + 2 && r.mean_pm >= 700 && r.least >= HEAT_LEAST && r.changes <= 5 * 30, "held near the limit without falling to the least");
     r = play(&s, 60, 60, 0.3, 60);
     check(s.pm == HEAT_FULL, "everything again when it is cool");
 
@@ -62,6 +62,9 @@ int main(void) {
     r = play(&s, 90, 130, 1, 600);
     printf("130 degrees without a limit: %.1f at most later, %u per mille at least\n", r.end, r.least);
     check(r.end < 95, "a load that would pass the alarm stays below it");
+
+    check(heat_limit_allowed(2, 400) == 600 && heat_limit_allowed(2, 700) == 700 && heat_limit_allowed(2, 0) == 0 && heat_limit_allowed(1, 400) == 400 &&
+          heat_limit_allowed(3, 400) == 400, "core 7 keeps six tenths until the alarm");
 
     // Look by look.
     s = (struct heat_limit){HEAT_FULL, 0};

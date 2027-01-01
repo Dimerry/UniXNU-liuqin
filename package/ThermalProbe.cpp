@@ -208,7 +208,8 @@ void heatThread(void *, wait_result_t) {
         for (unsigned i = 0; i < 4; ++i) mc[i] = native_thermal_now[group[i]];
         for (unsigned i = 0; i < 4; ++i) {
             heat_limit_next(&limit[i], i < 3 ? HEAT_CPU_MC : HEAT_GPU_MC, heat_limit_by(i, mc));
-            native_heat_limit_pm[i] = saver && heat_limit_saver(i) < limit[i].pm ? heat_limit_saver(i) : limit[i].pm;
+            const uint32_t allowed = heat_limit_allowed(i, limit[i].pm);
+            native_heat_limit_pm[i] = saver && heat_limit_saver(i) < allowed ? heat_limit_saver(i) : allowed;
             now |= limit[i].pm != HEAT_FULL;
         }
         // The first and the last, and one a minute between them.
