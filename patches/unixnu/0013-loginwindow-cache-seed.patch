@@ -1,0 +1,47 @@
+diff --git a/scripts/make-macos-data-seed.py b/scripts/make-macos-data-seed.py
+index 4fa17ea..a265f56 100644
+--- a/scripts/make-macos-data-seed.py
++++ b/scripts/make-macos-data-seed.py
+@@ -68,6 +68,7 @@ SETUP_SKIP_ITEMS = ['Accessibility', 'AdditionalPrivacySettings', 'Appearance',
+                     'OSShowcase', 'Privacy', 'Restore', 'Safety', 'ScreenTime', 'Siri', 'SoftwareUpdate', 'TermsOfAddress', 'TextSize',
+                     'TOS', 'TouchIDPrompt', 'UnlockWithWatch', 'Wallpaper', 'Welcome']
+ READONLY = ('Library/Apple', 'Library/Application Support/Apple', 'Library/Documentation', 'Library/WebServer')
++ROOT_CACHE = 'private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/C'
+ 
+ 
+ def main():
+@@ -165,6 +166,26 @@ def link_template_directories(mount):
+         os.lchown(path, st.st_uid, st.st_gid)
+ 
+ 
++def add_loginwindow_cache(mount):
++    """Make root's per-user cache directory usable by loginwindow's Metal compiler.
++
++    loginwindow looks up root's _CS_DARWIN_USER_CACHE_DIR before automatic login changes its euid to the user.
++    Its Metal cache then goes to .../C/com.apple.loginwindow/com.apple.metal; root's C is normally 0700, so
++    the user cannot create it (errno 13, shaders recompiled at every lock). The first local user is UID 501
++    (GID 20); the org.unixnu.loginwindow-cache boot job follows auto-login/console user changes afterward.
++    """
++    cache = mount / ROOT_CACHE
++    cache.mkdir(parents=True, exist_ok=True)
++    os.chown(cache, 0, 0)
++    os.chmod(cache, 0o711)
++    for relative in ('com.apple.loginwindow', 'com.apple.loginwindow/com.apple.metal',
++                     'com.apple.loginwindow/com.apple.metalfe'):
++        path = cache / relative
++        path.mkdir(exist_ok=True)
++        os.chown(path, 501, 20)
++        path.chmod(0o755)
++
++
+ def remove_volume_logs(mount):
+     """The host's fseventsd and Spotlight state of a scratch volume. fseventsd may still be writing its log as it is removed
+     ("Directory not empty"), so it is told to stop first (no_log) and the removal is retried."""
+@@ -357,6 +378,7 @@ def build(parser, args, os_mount):
+         # The scratch volume takes the whole template (about 0.8 GiB); the seed's own image only the result.
+         with new_volume(work / 'scratch.cdr', '2g') as scratch:
+             copy_template(template, scratch)
++            add_loginwindow_cache(scratch)
+             if args.skip_setup:
+                 done = scratch / 'private/var/db/.AppleSetupDone'
+                 done.touch()

@@ -64,12 +64,13 @@ static inline bool lid_backlight_wake_ready(bool counted, uint32_t frames_at_wak
 }
 
 // And it stays dark until the lock screen is there, so that nobody sees the desktop without the password. macOS locks when the display goes to
-// sleep, but its loginwindow then builds the lock screen for 3.6 s, most of them for shaders it compiles anew each time, and has it up after 3.9
-// to 4.1 s (0.1.19, 2026-12-29, twice). Woken before that, the tablet showed the desktop until then. Nothing tells the kernel when the lock
-// screen is up, so the panel waits LOCK_BUILD_MS from the lock's start. The clock stands still while the processor sleeps, as loginwindow does.
-// The start is the sleep's announcement, or what the kernel is told of the session (IOConsoleUsers, CGSSessionScreenIsLocked). Somebody who wants
-// no password after a sleep is not kept waiting for ever: a time awake without a lock (LOCK_AWAKE_MS or longer) says so, until the screen locks.
-#define LID_BACKLIGHT_LOCK_BUILD_MS 4700u
+// sleep, but its loginwindow then builds the lock screen; without a usable Metal cache that took 4-5 s (shaders compiled anew each time) and
+// has it up after 4.7 s. With the root cache directory usable by the console user (org.unixnu.loginwindow-cache) it is up after 1.5 s.
+// Nothing tells the kernel when the lock screen is up, so the panel waits LOCK_BUILD_MS from the lock's start, 2 s now with margin for the cached
+// build. The clock stands still while the processor sleeps, as loginwindow does. The start is the sleep's announcement, or what the kernel is told
+// of the session (IOConsoleUsers, CGSSessionScreenIsLocked). Somebody who wants no password after a sleep is not kept waiting for ever: a time awake
+// without a lock (LOCK_AWAKE_MS or longer) says so, until the screen locks.
+#define LID_BACKLIGHT_LOCK_BUILD_MS 2000u
 #define LID_BACKLIGHT_LOCK_TIMEOUT_MS 5000u   // from the wake, whatever is missing
 #define LID_BACKLIGHT_LOCK_AWAKE_MS 10000u
 struct lid_backlight_lock {
