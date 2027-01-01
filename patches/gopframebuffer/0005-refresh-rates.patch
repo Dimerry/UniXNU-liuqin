@@ -14,7 +14,8 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
 +static volatile unsigned gRateHz;
 +// The change of the panel's own rate; answers with the rate to make pictures at.
 +extern "C" unsigned liuqin_panel_set(unsigned hz) __attribute__((weak_import));
- extern "C" __attribute__((weak)) unsigned native_legacy_refresh_hz(void) {
+-extern "C" __attribute__((weak)) unsigned native_legacy_refresh_hz(void) {
++extern "C" unsigned native_legacy_refresh_hz(void) {
 +    if(gRateHz)return gRateHz;
      unsigned hz=0;PE_parse_boot_argn("vsync",&hz,sizeof(hz));return hz;
  }
