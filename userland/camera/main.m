@@ -269,7 +269,7 @@ static NSString *defaultsPath(void) {
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)s { return YES; }
 @end
 
-int main(int argc, const char * argv[]) {
+int main(void) {
     @autoreleasepool {
         NSApplication *app = [NSApplication sharedApplication];
         AppDelegate *d = [AppDelegate new];

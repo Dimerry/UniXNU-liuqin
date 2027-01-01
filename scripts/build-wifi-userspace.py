@@ -114,6 +114,9 @@ cache_job = {'Label': 'org.unixnu.loginwindow-cache', 'RunAtLoad': True, 'UserNa
              'ProgramArguments': ['/bin/sh', '-c', loginwindow_cache]}
 (out / 'daemons/LaunchDaemons/org.unixnu.loginwindow-cache.plist').write_bytes(plistlib.dumps(cache_job))
 liuqin_osk.stage(out, out / 'bin', out / 'daemons', args.page_size)
+camera = Path(__file__).resolve().parents[1] / 'userland/camera'
+if (camera / 'build.sh').is_file():
+    subprocess.run(['bash', str(camera / 'build.sh'), str(out)], check=True)
 rotate_dir = Path(__file__).resolve().parents[1] / 'userland/rotate'
 if (rotate_dir / 'liuqin-rotated.m').is_file():
     rot_bin = out / 'bin/liuqin-rotated'
