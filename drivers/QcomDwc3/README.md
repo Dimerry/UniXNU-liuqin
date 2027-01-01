@@ -45,5 +45,5 @@ The controller has one interrupt line, that of interrupter 0. Apple's driver use
 | State | Features |
 | --- | --- |
 | Working | Enumeration as `05ac:12ab` at 10 Gbps on a USB 3 cable and 480 Mbps on a USB 2 cable, re-enumeration, Trust dialog, pairing with a Mac, lockdown sessions and service start |
-| Partial | Host mode: Apple's xHCI stack runs and completes commands on the Pad 6S Pro; on liuqin it compiles and its host tests pass (`scripts/check-usb-host.py`), and it has not been on a tablet |
-| Not tested | USB 3 in the host role on the SM8475 (host tests only), sustained transfers, app installation, the reverse cable orientation on USB 3 |
+| Partial | Host mode: Apple's xHCI stack runs and completes commands on the Pad 6S Pro; on liuqin a dock with a disk, a mouse and a keyboard works, at USB 2 since 0.4.10 and with USB 3 since 0.5.26 (a disk at 5 Gbps beside a display on two pairs; a 2.4G receiver at full speed with the USB 3 half running) |
+| Not tested | The other way round of the plug with USB 3 in the host role, a display on all four pairs beside USB 3, sustained transfers, app installation, the reverse cable orientation on USB 3 |
