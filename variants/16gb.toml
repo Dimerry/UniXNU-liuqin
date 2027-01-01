@@ -1,0 +1,12 @@
+# Optional 16 GB variant for liuqin, for the installer: scripts/liuqin_variant.py merges these values into a temporary
+# device tree when LIUQIN_RAM_GB=16 (or --ram 16gb). Only the memory differs from board.toml. The storage and the panel stay
+# those of the 256 GB CSOT tablet; in an installer.img the installer finds both on the tablet.
+#
+# payload.adt's owned_memory_size stays 6 GiB: it is what DarwinBoot falls back to. The window it takes first is measured from
+# the firmware's memory map (variants/16gb/MemoryMapLib.c), 14 GiB from 0x800000000.
+
+["board"]
+"description" = "Xiaomi Pad 6 Pro (liuqin, SM8475, 16GB)"
+
+["firmware"."defines"]
+"LIUQIN_RAM_GB" = "16"

@@ -195,6 +195,7 @@ nir_def *exponentialLessOne(nir_builder *b, nir_def *x) {
 nir_def *exponentOf(nir_builder *b, nir_def *x) {
     return nir_bcsel(b, nir_feq_imm(b, x, 0), like(b, x, -INFINITY), nir_i2fN(b, nir_iadd_imm(b, nir_frexp_exp(b, x), -1), x->bit_size));
 }
+nir_def *maximum(nir_builder *b, nir_def *x, nir_def *y) { return nir_fmax(b, precise::keptFromZero(b, x), precise::keptFromZero(b, y)); }
 nir_def *remainder(nir_builder *b, nir_def *x, nir_def *y) { return nir_fsub(b, x, nir_fmul(b, y, nir_fround_even(b, nir_fdiv(b, x, y)))); }
 nir_def *median(nir_builder *b, nir_def **x, nir_def *(*least)(nir_builder *, nir_def *, nir_def *), nir_def *(*greatest)(nir_builder *, nir_def *, nir_def *)) {
     return greatest(b, least(b, greatest(b, x[0], x[1]), x[2]), least(b, x[0], x[1]));
@@ -522,9 +523,9 @@ const std::unordered_map<std::string_view, Emit> &table() {
         {"acosh", A(inverseHyperbolicCosine(b, x[0]))}, {"atanh", A(inverseHyperbolicTangent(b, x[0]))},
         {"pow", A(power(b, x[0], x[1], nir_fpow(b, nir_fabs(b, x[0]), x[1])))}, {"powr", A(nir_fpow(b, x[0], x[1]))}, {"fmod", A(nir_fsub(b, x[0], nir_fmul(b, x[1], nir_ftrunc(b, nir_fdiv(b, x[0], x[1])))))},
         {"fdim", A(nir_fmax(b, nir_fsub(b, x[0], x[1]), like(b, x[0], 0)))}, {"copysign", A(nir_copysign(b, x[0], x[1]))}, {"ldexp", A(nir_ldexp(b, x[0], x[1]))},
-        {"fmin", N(nir_fmin(b, x[0], x[1]))}, {"fmax", N(nir_fmax(b, x[0], x[1]))}, {"minnum", N(nir_fmin(b, x[0], x[1]))}, {"maxnum", N(nir_fmax(b, x[0], x[1]))},
-        {"fmin3", N(nir_fmin(b, nir_fmin(b, x[0], x[1]), x[2]))}, {"fmax3", N(nir_fmax(b, nir_fmax(b, x[0], x[1]), x[2]))},
-        {"fmedian3", N(median(b, x, nir_fmin, nir_fmax))}, {"clamp", N(nir_fmin(b, nir_fmax(b, x[0], x[1]), x[2]))}, {"mix", A(nir_flrp(b, x[0], x[1], x[2]))},
+        {"fmin", N(nir_fmin(b, x[0], x[1]))}, {"fmax", N(maximum(b, x[0], x[1]))}, {"minnum", N(nir_fmin(b, x[0], x[1]))}, {"maxnum", N(maximum(b, x[0], x[1]))},
+        {"fmin3", N(nir_fmin(b, nir_fmin(b, x[0], x[1]), x[2]))}, {"fmax3", N(maximum(b, maximum(b, x[0], x[1]), x[2]))},
+        {"fmedian3", N(median(b, x, nir_fmin, nir_fmax))}, {"clamp", N(nir_fmin(b, maximum(b, x[0], x[1]), x[2]))}, {"mix", A(nir_flrp(b, x[0], x[1], x[2]))},
         {"fma", A(nir_ffma_weak(b, x[0], x[1], x[2]))}, {"fmuladd", A(nir_ffma_weak(b, x[0], x[1], x[2]))}, {"dot", A(nir_fdot(b, x[0], x[1]))},
         {"sincos", sineAndCosine}, {"frexp", fractionAndExponent},
         {"mad", A(nir_ffma_weak(b, x[0], x[1], x[2]))}, {"hypot", A(hypotenuse(b, x[0], x[1]))}, {"cbrt", A(nir_copysign(b, nir_fpow(b, nir_fabs(b, x[0]), like(b, x[0], 1.0 / 3)), x[0]))},

@@ -29,6 +29,7 @@ extern bool refuseSubmit;
 
 // The display: the frames the compositor will be handed one after another, and how each came back. After the last there is no display.
 extern GpuScreen screen;                               // no width: there is none
+extern uint64_t external;                              // bytes of the external display's memory; then it is this one, not the panel
 extern std::vector<GpuFrame> frames;
 extern std::vector<GpuFrameDone> shown;
 extern uint64_t frameBytes;                            // of a frame's memory, else its rows

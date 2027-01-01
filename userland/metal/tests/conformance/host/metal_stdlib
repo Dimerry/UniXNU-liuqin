@@ -19,6 +19,7 @@ using ushort = unsigned short;
 using uint = unsigned;
 using ulong = unsigned long;
 using half = _Float16;
+constexpr half operator""h(long double value) { return half(value); }
 
 template <class T, int n> using vec = T __attribute__((ext_vector_type(n)));
 template <class T> struct shape { using scalar = T; static constexpr int size = 1; };

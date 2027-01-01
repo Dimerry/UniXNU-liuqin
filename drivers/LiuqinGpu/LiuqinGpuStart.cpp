@@ -6,6 +6,9 @@
 #include <kern/thread.h>
 #include <mach/vm_param.h>
 
+/* package/CpuFreqProbe.cpp: both governors hear of the work. */
+extern "C" void liuqin_gpu_work(void) __attribute__((weak_import));
+
 namespace {
 enum : uint32_t {LooksPerSecond=1000/LiuqinGpuWatchdog::LookMs,DescribeLooks=60*LooksPerSecond};
 enum : uint32_t {HangReported=1,HangRing=2};           /* the GPU says it stands still; the ring takes nothing any more */
@@ -90,6 +93,8 @@ IOReturn LiuqinGpuStart(const LiuqinGpuBoard &board,IOService *accelerator,bool 
 
     GpuInfo info{};
     info.chip_id=board.chip_id;info.flags=GpuInfoCached;
+    unsigned passes=0;
+    if(PE_parse_boot_argn("gpu-passes",&passes,sizeof passes) && passes)info.flags|=GpuInfoLogsPasses|(passes==2?GpuInfoTriesDrawing:0);
     info.gmem_base=board.gmem_base;info.gmem_bytes=board.gmem_bytes;info.uche_trap_base=board.uche_trap_base;
     info.highest_bank_bit=board.highest_bank_bit;info.ubwc_swizzle=board.ubwc_swizzle;info.ubwc_version=board.ubwc_version;
     info.macrotile_mode=board.macrotile_mode;
@@ -101,7 +106,7 @@ IOReturn LiuqinGpuStart(const LiuqinGpuBoard &board,IOService *accelerator,bool 
     config.services.acquire=[](void *) -> IOReturn {return kIOReturnSuccess;};
     config.services.release=[](void *) {};
     config.services.awake=[](void *) {return true;};
-    config.services.placed=[](void *) {};
+    config.services.placed=[](void *) {if(&liuqin_gpu_work)liuqin_gpu_work();};
     config.services.polled=[](void *) {return false;};
     config.services.ring_failed=[](void *self) {hung(static_cast<LiuqinGpu *>(self),HangRing);};
     config.services.log=log;

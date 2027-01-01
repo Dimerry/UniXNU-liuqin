@@ -61,6 +61,13 @@ volatile uint32_t native_thermal_lmh[3][8];
 volatile int32_t native_thermal_limit[3][8];
 // Idle time of a CPU since boot in mach units (the kernel helper the governor uses).
 uint64_t sheng_cpu_idle_mach(int cpu) __attribute__((weak_import));
+// The scheduler keeps threads of default priority and below off core 7 while this is set (patches/xnu-12377).
+extern volatile uint32_t sheng_sched_low_power __attribute__((weak_import));
+// Its utility and background threads may wake an A710 core once every A510 is taken (liuqin-background-spill.patch).
+extern volatile uint32_t sheng_edge_bg_spill __attribute__((weak_import));
+extern volatile uint32_t sheng_edge_df_spill __attribute__((weak_import));
+// CpuFreqProbe.cpp: which rules are in use (kern.sched_profile), 0 for those of 0.4.10.
+extern volatile int32_t liuqin_sched_rules __attribute__((weak_import));
 void sheng_thermal_probe(void);
 void sheng_thermal_sample(void);
 unsigned sheng_thermal_row(unsigned index, char *row, unsigned size);
@@ -184,7 +191,7 @@ void sampleDomains() {
 
 void heatThread(void *, wait_result_t) {
     static const uint8_t group[4] = {THERMAL_GROUP_CPU_D0, THERMAL_GROUP_CPU_D1, THERMAL_GROUP_CPU_D2, THERMAL_GROUP_GPU};
-    heat_limit limit[4] = {{HEAT_FULL, 0}, {HEAT_FULL, 0}, {HEAT_FULL, 0}, {HEAT_FULL, 0}};
+    heat_limit limit[4] = {{HEAT_FULL, 0}, {HEAT_FULL, 0}, {HEAT_FULL, 0}, {HEAT_FULL, 0}}, yield = {HEAT_FULL, 0}, hard = {HEAT_FULL, 0};
     bool limited = false, saver = false;
     unsigned looks = 0;
     for (;;) {
@@ -198,21 +205,30 @@ void heatThread(void *, wait_result_t) {
             saver = !saver;
             IOLog("liuqin heat: Low Power Mode %s\n", saver ? "on" : "off");
         }
+        const bool rules = &liuqin_sched_rules && liuqin_sched_rules != 0;
+        if (&sheng_sched_low_power) sheng_sched_low_power = saver && rules;
+        if (&sheng_edge_bg_spill) sheng_edge_bg_spill = !saver && rules;
+        if (&sheng_edge_df_spill) sheng_edge_df_spill = !saver && rules;
         bool now = false;
         int32_t mc[4];
         for (unsigned i = 0; i < 4; ++i) mc[i] = native_thermal_now[group[i]];
+        heat_limit_next(&yield, HEAT_YIELD_MC, mc[3]);
+        heat_limit_next(&hard, HEAT_GPU_HARD_MC, mc[3]);
         for (unsigned i = 0; i < 4; ++i) {
             heat_limit_next(&limit[i], i < 3 ? HEAT_CPU_MC : HEAT_GPU_MC, heat_limit_by(i, mc));
-            native_heat_limit_pm[i] = saver && heat_limit_saver(i) < limit[i].pm ? heat_limit_saver(i) : limit[i].pm;
-            now |= limit[i].pm != HEAT_FULL;
+            uint32_t allowed = heat_limit_allowed(i, limit[i].pm);
+            if (rules && i == 3) allowed = heat_limit_gpu(allowed, hard.pm);
+            if (rules && heat_limit_yield(i, yield.pm) < allowed) allowed = heat_limit_yield(i, yield.pm);
+            native_heat_limit_pm[i] = saver && heat_limit_saver(i) < allowed ? heat_limit_saver(i) : allowed;
+            now |= native_heat_limit_pm[i] != (saver ? heat_limit_saver(i) : (uint32_t)HEAT_FULL);
         }
         // The first and the last, and one a minute between them.
         if (now == limited && (!now || ++looks < 60000 / HEAT_PERIOD_MS)) continue;
         limited = now;
         looks = 0;
         IOLog("liuqin heat: %d %d %d mC, GPU %d mC: limits %u %u %u and %u per mille\n", native_thermal_now[group[0]],
-              native_thermal_now[group[1]], native_thermal_now[group[2]], native_thermal_now[group[3]], limit[0].pm, limit[1].pm,
-              limit[2].pm, limit[3].pm);
+              native_thermal_now[group[1]], native_thermal_now[group[2]], native_thermal_now[group[3]], native_heat_limit_pm[0],
+              native_heat_limit_pm[1], native_heat_limit_pm[2], native_heat_limit_pm[3]);
     }
 }
 

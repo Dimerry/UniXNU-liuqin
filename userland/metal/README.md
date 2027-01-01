@@ -21,13 +21,13 @@ Left out: Mesa 0024, which lets a job of another hardware ring in between two di
 | | OnePlus Pad 2 Pro | here |
 |---|---|---|
 | Chip | Adreno 830, `0x44050001` | Adreno 730, `0x07030002`; Mesa has its hardware's differences |
-| How a frame gets to the panel | The display controller reads the compositor's surface, compressed | The panel shows one place in memory, on its side. A thread in WindowServer (`backend/screen.cc`) takes each frame from the display driver, waits for the job that draws it, and turns it with a compute shader (`turn()` in `backend/builtin_shaders.cc`) |
-| Compressed surfaces | The compositor's | None (`SurfacePixels.h`): the CPU copies a frame when the GPU cannot, and reads plain rows |
+| How a frame gets to the panel | The display controller reads the compositor's surface, compressed | The panel shows one place in memory, on its side. A thread in WindowServer (`backend/screen.cc`) takes each frame from the display driver, waits for the job that draws it, and turns it with a compute shader (`turn()` in `backend/builtin_shaders.cc`). A second thread copies the frames of an external display, upright, into one of that display's two buffers (`package/ExternalFrames.h`) |
+| Compressed surfaces | The compositor's and the layers of programs | The layers of programs. The compositor's frames are plain rows (`SurfacePixels.h`): the CPU copies a frame when the GPU cannot, and reads those |
 | Indirect command buffers of draws | Packets that the third level of command buffers runs | The Adreno 730 has two levels. Its CP firmware (`a730_sqe.fw`, read with Mesa's disassembler) takes a call from the second for the level of draw states, which these draws need. The packets are an entry of the pass's own stream (Mesa 0027), and the registers in `shader_abi.h` are those of this GPU |
 | The time when a command buffer ends | After `CP_BARRIER` | After the wait alone, as Turnip does it before the 8xx: the CP of the 730 does not know that packet and stands still at it. The backend's test refuses the packets that this CP refuses |
 | Build | Linux, their own toolchain | A Mac with Xcode, `scripts/build-turnip-metal.py` |
 
-The display driver hands frames out with `patches/gopframebuffer/0002`; what the GPU refuses or fails to turn, it copies with the CPU, as before.
+The display driver hands frames out with `patches/gopframebuffer/0002`; what the GPU refuses or fails to turn, it copies with the CPU, as before. `package/ShengExternalDisplay.cpp` does the same with an external display's, and waits a quarter of a second for the GPU.
 
 ## Build and pack
 
@@ -39,13 +39,17 @@ python3 scripts/build-turnip-metal.py WORK
 
 `LIUQIN_TURNIP_METAL=WORK/TurnipMetal.bundle` in the environment of `scripts/package.sh` puts the result into the image, in `/Library/GPUBundles` beside the `m2v` plug-in. The kernel names the one macOS loads.
 
+Each kind of pass of the compositor is drawn the way that took less of the GPU's time, straight into memory or in tile memory: `driver/DrawingChoice.h` tries both a few times and now and then again, sooner when the way in use takes another time than it did. Mesa patch 0030 lets the driver ask for one of them.
+
+With `gpu-passes=1` in the boot arguments the driver also measures the compositor (`driver/PassLog.mm`): every half minute WindowServer logs what its passes and compute jobs took, as `Adreno passes: …`, with the slowest command buffer's passes apart, and for the slowest of them what each shader took: the draws of one encoder in 23 are timed one by one. With `gpu-passes=2`, after the first 30 seconds it draws ten seconds as Turnip wants, ten straight into memory and ten in tile memory, in turn, so the desktop is uneven. It ends after forty minutes. Each line also names the large textures its pass reads, their size, pixel format and layout (`rows`, `tiled`, `compressed`, `copied`). Read it with `log show --info --predicate 'eventMessage CONTAINS "Adreno passes"'`.
+
 ## Tests
 
 - `scripts/check-metal-driver.py`: waits between encoders, the end of command buffers, events, pipeline variants, the conformance program's own parts.
 - `tests/backend/run.py` (`METAL_MESA_SOURCE`, a Mesa checkout, and `OUT`): the backend against a kernel in memory, and the turning shader, whose every pixel is compared in the three frame formats.
 - `tests/compiler/check_libraries.py`, on the Mac that built the driver: compiles every function of Metal libraries for the tablet's GPU. Of the 25,570 vertex, fragment and compute functions in macOS 27.3's libraries (`26C5035r`) 21,423 compile, all 33 of SkyLight's among them. The rest want tiles, ray tracing, instructions of newer Apple GPUs, or something the compiler service puts in before. For the libraries of macOS 26.5 the Adreno 830 gives the same answers but for 16 functions that build ray tracing structures. One function (`MIBox_Transpose` of MPSImage) fails Mesa's own check of its registers, on both GPUs.
 - `tests/driver_contract.py`, with the shared cache of macOS 27.3 (`26C5035r`) and the linked `TurnipMetal`: every method the system's Metal requires of the driver's objects is there, inherited, or refused by name, with the argument types the system uses, and everything the driver imports exists.
-- The rest of `tests/compiler` came along and was not run here.
+- `tests/compiler`, on Linux with Mesa's software driver: every test passed on 1 January 2027. `test_read_ahead.py` covers `compiler/read_ahead.cpp`, which lets parameters that only some pixels need be read once for a draw.
 - `tests/conformance`: run on the tablet in start 29. Of 232 results 227 passed. One failure, a draw that reads what the draw before it wrote, was the missing blocks in the touch keyboard and in web icons; Mesa patch 0029 mends it, and the owner saw both drawn right in start 31. Of four in the SIMD-group operations three are real faults and not mended yet. Not run again since. Of 21 pictures compared with a Mac's, 20 were the same.
 
 ## Licences

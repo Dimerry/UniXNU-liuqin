@@ -185,6 +185,16 @@ CASE("arithmetic.conversions") {
     });
 }
 
+CASE("arithmetic.halves-beside-zero") {
+    // Shaders keep the alpha they divide by from zero with a half that is no normal number. Taken for zero, it makes the colour of what is
+    // transparent infinite, and that times the alpha NaN. min(y, 0.0f) is a zero that the compiler does not know.
+    run({
+        {"uint(as_type<ushort>(0.25h / max(half(min(y, 0.0f)), 0x1p-16h) * half(min(y, 0.0f))))", WANTED(0)},
+        {"uint(0.25h / max(half(min(y, 0.0f)), 0x1p-16h) > 0x1p11h)", WANTED(1)},
+        {"uint(0.25h / max(half(min(y, 0.0f)), 0x1p-16h) < 0x1p15h)", WANTED(1)},
+    });
+}
+
 CASE("arithmetic.control-flow") {
     // Loops with every way out, a switch that falls through, and values that differ from thread to thread all along.
     id<MTLComputePipelineState> state = kernel(@R"metal(

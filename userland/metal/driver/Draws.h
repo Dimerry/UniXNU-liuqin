@@ -67,6 +67,7 @@ private:
     void bindVertexBuffers();
     void writeArguments(BoundArguments &bound, const StageInterface &function, shader::Stage stage, const shader::TessellationFactors *_Nullable factors);
     bool prepare(const Topology &topology);
+    void notePictures(const shader::Arguments &arguments);
     bool prepareToExecute(AdrenoIndirectCommands *commands, AdrenoRenderPipeline *_Nullable pipeline);
 
     Recording &_recording;

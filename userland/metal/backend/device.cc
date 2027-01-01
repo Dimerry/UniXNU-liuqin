@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include "device.h"
+#include "tu_cmd_buffer.h"
 
 namespace adreno {
 
@@ -70,6 +71,8 @@ static State *make(io_service_t accelerator) {
         .maxBufferBytes = std::min(info.max_bo_bytes, uint64_t(1) << 32),   // shaders add 32-bit offsets
         .linearTextureAlignment = 64,                  // fdl6_layout_image, explicit_layout
         .cachedMemory = bool(info.flags & GpuInfoCached),
+        .logsPasses = bool(info.flags & GpuInfoLogsPasses),
+        .triesDrawing = bool(info.flags & GpuInfoTriesDrawing),
     };
     return d;
 }
@@ -83,6 +86,10 @@ void note(const char *text) {
     GpuNote line = {};
     strlcpy(line.text, text, sizeof(line.text));
     kernel::call(GpuMethodNote, line);
+}
+
+void setDrawing(Drawing drawing) {
+    tu_asked_render_mode = drawing == Drawing::Memory ? TU_ASKED_SYSMEM : drawing == Drawing::Tiles ? TU_ASKED_GMEM : TU_ASKED_NOTHING;
 }
 
 uint64_t hostTime(const Device *, uint64_t timestamp) {

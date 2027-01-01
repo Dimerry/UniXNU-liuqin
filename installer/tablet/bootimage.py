@@ -84,7 +84,7 @@ class Pack:
 
 def models_of(info):
     """The tablets a pack is for, as model.Model.lacks() takes them."""
-    return dict(memory=[info['memory'], *map(int, info.get('variants', {}))], touch=list(range(len(TOUCH_NAMES))))
+    return dict(memory=[info['memory'], *sorted(map(int, info.get('variants', {})))], touch=list(range(len(TOUCH_NAMES))))
 
 
 def touch_argument(volume, touch):

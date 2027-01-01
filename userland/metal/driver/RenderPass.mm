@@ -208,6 +208,48 @@ VkRect2D RenderPass::inWholeBlocks(VkRect2D area, const adreno::Device *gpu) con
              std::min(_height, (bottom + block.height - 1) / block.height * block.height) - y}};
 }
 
+std::string RenderPass::describe(const VkRect2D &area, std::span<PassPart *const> parts) const {
+    uint32_t draws = 0;
+    const char *name = nullptr;
+    for (const PassPart *part : parts) {
+        draws += part->drawCount;
+        name = part->name ?: name;
+    }
+    std::string pictures;
+    for (const PassPart *part : parts)
+        for (const std::string &one : part->pictures)
+            if (pictures.size() < 400) pictures += "; reads " + one;
+    char text[256];
+    int length = snprintf(text, sizeof text, "%ux%u of %ux%u, %u samples, %u draws, %s", area.extent.width, area.extent.height, _width, _height,
+                          _samples, draws, name ?: "none");
+    for (uint32_t i = 0; i < _colors && length < int(sizeof text); i++) {
+        const Attachment &one = _color[i];
+        if (!one.texture) continue;
+        length += snprintf(text + length, sizeof text - length, "; format %lu%s load %lu store %lu", one.texture->_shape.pixelFormat,
+                           one.texture.isMemoryless ? " memoryless" : one.texture->_memory->_surface ? " surface" : "", one.load, one.store);
+    }
+    return text + pictures;
+}
+
+// What passes have in common that take about as long as each other, drawn the same way. Their pictures are others in every frame, and while
+// a window grows so is their size: areas count as one up to a quarter more.
+uint64_t RenderPass::kindOf(const VkRect2D &area, std::span<PassPart *const> parts) const {
+    uint64_t kind = 0xcbf29ce484222325;
+    const auto add = [&](uint64_t value) { kind = (kind ^ value) * 0x100000001b3, kind ^= kind >> 32; };
+    const uint64_t texels = uint64_t(area.extent.width) * area.extent.height;
+    add(uint64_t(std::bit_width(texels)) << 2 | (texels << 2 >> std::max(std::bit_width(texels) - 1, 0) & 3));
+    add(_samples);
+    uint32_t draws = 0;
+    for (const PassPart *part : parts) {
+        draws += part->drawCount;
+        for (const char *c = part->name ?: ""; *c; c++) add(uint8_t(*c));
+    }
+    add(std::bit_width(draws));
+    for (const Attachment *one : {&_color[0], &_color[1], &_color[2], &_color[3], &_depth, &_stencil})
+        add(one->texture ? uint64_t(one->texture->_shape.pixelFormat) << 16 | one->load << 8 | one->store << 1 | one->texture.isMemoryless : 0);
+    return kind;
+}
+
 void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) {
     if (recording.failure()) return;
     if (NSString *problem = problemWithResolves()) return recording.fail([@"render pass: " stringByAppendingString:problem]);
@@ -270,10 +312,31 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
             .pDepthAttachment = _depth.texture ? &depth : nullptr,
             .pStencilAttachment = _stencil.texture ? &stencil : nullptr,
         };
+        PassLog::Pass timed = {};
+        std::optional<adreno::Drawing> drawing = recording.drawing();
+        if (!drawing) {
+            timed.kind = kindOf(rendering.renderArea, parts);
+            const DrawingChoice::Chosen chosen = drawingChoice().next(timed.kind);
+            timed.way = chosen.way;
+            timed.measured = chosen.measure;
+            drawing = chosen.way == DrawingChoice::Tiles ? adreno::Drawing::Tiles : adreno::Drawing::Memory;
+        }
+        for (PassPart *part : parts) std::ranges::move(part->timedDraws, std::back_inserter(timed.draws));
+        if (!timed.draws.empty()) drawing = adreno::Drawing::Memory, timed.measured = false;       // each tile would write the times again
+        adreno::setDrawing(*drawing);
+        Slice ticks = {};
+        if ((recording.logsPasses() || timed.measured) && (ticks = recording.upkeep.allocate(2 * sizeof(uint64_t))).contents)
+            adreno::writeTimestamp(commands, ticks.address, true);
         vkCmdBeginRendering(commands, &rendering);
         for (PassPart *part : parts)
             if (part->commandsMatter()) vkCmdExecuteCommands(commands, 1, &part->commands);
         vkCmdEndRendering(commands);
+        if (ticks.contents) {
+            adreno::writeTimestamp(commands, ticks.address + sizeof(uint64_t), true);
+            timed.ticks = static_cast<const uint64_t *>(ticks.contents);
+            if (recording.logsPasses()) timed.what = (*drawing == adreno::Drawing::Tiles ? PassLog::inTiles : "") + describe(rendering.renderArea, parts);
+            recording.timed(std::move(timed));
+        }
         targets.writeBack(recording);
         for (PassPart *part : parts) part->copies.writeBack(recording);
     }

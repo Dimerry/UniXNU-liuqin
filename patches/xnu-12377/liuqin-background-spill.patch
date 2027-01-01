@@ -1,0 +1,83 @@
+Utility and background threads go to a sleeping A710 core once every A510 is taken. After a start the four A510 stood
+full with such threads queued behind them while A710 cores slept: placement keeps those buckets on the E cluster, and a
+P core steals from it only at the moment it runs out of work itself. Set and cleared while the system runs
+(kern.sched_profile, Low Power Mode) by package/ThermalProbe.cpp.
+
+Applies after sheng-edge-prime-cpu.patch and zzzzzzzzzzz-sheng-edge-matrix.patch. Has not run on hardware.
+
+diff --git a/osfmk/kern/sched_clutch.c b/osfmk/kern/sched_clutch.c
+index a54c14f..e3585b6 100644
+--- a/osfmk/kern/sched_clutch.c
++++ b/osfmk/kern/sched_clutch.c
+@@ -5923,6 +5923,53 @@ sheng_edge_allow_gold_spill_to_e(processor_set_t p_pset, thread_t thread)
+ }
+ #endif
+ 
++#if __AMP__
++/*
++ * liuqin: utility and background threads prefer the four A510 cores, and nothing but a P core that happens to run out of work
++ * came to take what queued up there: an A710 core that slept already slept on. With this set (kern.sched_profile 1 and 2, not
++ * in Low Power Mode) such a thread goes to a sleeping A710 core as soon as every A510 is taken. The X2 stays free for what the
++ * user waits for, as sched_pick_idle_cpu() has it. sheng_edge_bg_spills counts the threads placed so.
++ */
++extern volatile uint32_t sheng_edge_bg_spill;
++extern volatile uint32_t sheng_edge_bg_spills;
++volatile uint32_t sheng_edge_bg_spill = 0;
++volatile uint32_t sheng_edge_bg_spills = 0;
++
++static processor_set_t
++sheng_edge_bg_spill_pset(processor_set_t e_pset, thread_t thread)
++{
++	if (sheng_edge_bg_spill == 0 ||
++	    e_pset->pset_type != PSET_AMP_E ||
++	    thread->sched_pri >= BASEPRI_RTQUEUES ||
++	    thread->th_sched_bucket < TH_BUCKET_SHARE_UT) {
++		return PROCESSOR_SET_NULL;
++	}
++	const int e_cpus = pset_available_cpu_count(e_pset);
++	const uint32_t e_depth = os_atomic_load(&e_pset->pset_runnable_depth[TH_BUCKET_SHARE_BG], relaxed);
++	if (e_cpus <= 0 || e_depth < (uint32_t)e_cpus) {
++		return PROCESSOR_SET_NULL;
++	}
++	for (uint32_t pset_id = 0; pset_id < sched_num_psets; pset_id++) {
++		processor_set_t cand = pset_array[pset_id];
++		if (cand == PROCESSOR_SET_NULL || cand->pset_type != PSET_AMP_P || !pset_is_recommended(cand) ||
++		    sheng_edge_ep_bg_keep_active(cand)) {
++			continue;
++		}
++		uint64_t idle_map = os_atomic_load(&cand->cpu_state_map[PROCESSOR_IDLE], relaxed) &
++		    os_atomic_load(&cand->recommended_bitmask, relaxed);
++		if (sheng_edge_prime_cpu >= 0 && sheng_edge_prime_cpu < 64) {
++			idle_map &= ~(1ULL << sheng_edge_prime_cpu);
++		}
++		/* No more of them than cores, whatever the racy map says: the UI's own threads come first here. */
++		if (idle_map != 0 &&
++		    os_atomic_load(&cand->pset_runnable_depth[TH_BUCKET_SHARE_BG], relaxed) < (uint32_t)pset_available_cpu_count(cand)) {
++			return cand;
++		}
++	}
++	return PROCESSOR_SET_NULL;
++}
++#endif
++
+ static bool
+ sched_edge_thread_avoid_processor(processor_t processor, thread_t thread, ast_t reason)
+ {
+@@ -6593,6 +6640,17 @@ sched_edge_migrate_candidate(processor_set_t _Nullable preferred_pset, thread_t
+ 			selected_pset = best_e;
+ 		}
+ 	}
++	/* Only where a thread is placed: the callers that just ask must not take a running thread off its core for it. */
++	if (switch_pset_locks &&
++	    selected_pset == preferred_pset &&
++	    !shared_rsrc_thread &&
++	    !SCHED_CLUTCH_THREAD_PSET_BOUND(thread)) {
++		processor_set_t spill = sheng_edge_bg_spill_pset(preferred_pset, thread);
++		if (spill != PROCESSOR_SET_NULL) {
++			selected_pset = spill;
++			os_atomic_inc(&sheng_edge_bg_spills, relaxed);
++		}
++	}
+ #endif
+ 
+ migrate_candidate_available_check:

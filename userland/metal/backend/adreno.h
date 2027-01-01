@@ -14,6 +14,8 @@ struct Limits {
     uint64_t workingSetBytes, maxBufferBytes;
     uint32_t linearTextureAlignment;                   // bytes, of address and row
     bool cachedMemory;                                 // Storage::Cached exists
+    bool logsPasses;                                   // the kernel wants PassLog.h
+    bool triesDrawing;                                 // and every way of drawing in turn
 };
 
 struct Device {
@@ -25,6 +27,10 @@ struct Device {
 
 // The process's device, opened on the first call; null when the kernel has none.
 Device *open(io_service_t accelerator);
+// How the render passes that this thread ends from here on are drawn: as Turnip finds best, straight into memory, or in tile memory where they
+// fit. Turnip's own choice was wrong for much of what the compositor draws (reports/installer-runs.md, 0.5.12), see driver/DrawingChoice.h.
+enum class Drawing : uint8_t { Own, Memory, Tiles };
+void setDrawing(Drawing);
 // A line for the kernel's log, of which each process has a few.
 void note(const char *text);
 
@@ -47,7 +53,7 @@ bool allocate(Device *, VkDeviceSize bytes, VkDeviceSize alignment, Storage, All
 // KERN_SUCCESS, or why the kernel refused.
 kern_return_t importSurface(Device *, uint32_t surfaceID, Allocation *);
 kern_return_t importFrame(Device *, uint64_t sequence, Allocation *);   // of screen.cc, as is the next
-kern_return_t importScreen(Device *, Allocation *);
+kern_return_t importScreen(Device *, uint32_t id, Allocation *);           // a GpuScreenId
 kern_return_t importPages(Device *, void *pages, VkDeviceSize bytes, Allocation *);
 void free(Device *, const Allocation &);
 enum class Purgeable : uint8_t { Keep, Volatile, Empty };
@@ -171,10 +177,11 @@ uint64_t gpuTime(const Device *, uint64_t hostTime);                    // the t
 constexpr uint64_t timestampsPerSecond = 19200000;
 bool lost(const Device *);
 
-// ---- the panel, for the compositor
+// ---- the screens, for the compositor
 
-// Puts each frame the compositor shows on the panel, a quarter turned. Returns when it cannot, or no longer; the display driver then does.
-void showFrames(Device *);
+// Puts each frame the compositor shows on the panel, a quarter turned, or on the external display. Returns when it cannot, or no longer;
+// the display driver then does.
+void showFrames(Device *, bool external);
 
 // ---- windows of OpenGL, which the window server's library opens in this process: GpuWindow in gpu_abi.h
 

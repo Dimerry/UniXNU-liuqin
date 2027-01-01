@@ -102,7 +102,10 @@ aarch64-linux-gnu-strip --strip-debug linux-apfs-rw/apfs.ko
 | --- | --- |
 | `scripts/check-installer.py --core UniXNU --seed pack/0.1.5/seed` | 各种内存、存储和屏幕的检测与拒绝，两种内存的版本放在一个安装包里；分区表（含损坏的和不认识的）、断线续传、文件损坏、每一种大小的数据卷；用内核自己的代码读结果 |
 | `scripts/check-start-stage.py`、`scripts/check-start-menu.py`、`scripts/check-start-touch.py` | 选择页在 QEMU 里用按键和触摸启动三种系统，按键和手指的各种顺序，触摸芯片的模型收到完整固件并报出手指的位置 |
+| `scripts/check-cpu-levels.py`、`scripts/check-gpu-levels.py`、`scripts/check-heat-limit.py` | 处理器、三级缓存、显卡的升降频规则和过热限频。前两个在寄存器和负载的模型上跑真正的调频代码；电压是假设的，省多少电要在平板上量（`scripts/compare-sched.sh`） |
+| `scripts/check-video.py` | 硬件编解码：时钟和内存映射在寄存器模型上运行；QcomIris 自己的全部测试按这颗芯片的设置再跑一遍，包括 2880×1800 的编码。第一次会下载固定版本的源码 |
 | `scripts/check-copy-wait.py` | 内屏上由处理器复制的画面（分辨率和屏幕不同时）：显卡画完才复制，最多等 0.25 秒，不影响显卡自己的复制 |
+| `scripts/check-panel-rate.py` | 内屏的刷新率：在模型上量出 60、90、120、144 Hz（量的时候被打断也不会认错），显示没有供电时不碰寄存器；切到 144 Hz 和各种出错时退回 120 Hz（接口、链路和时钟的模型）；在系统设置里换刷新率时驱动做什么 |
 | `scripts/check-sheng-dp-host.py`、`scripts/check-sheng-dp-pipe-host.py` | 外接显示器：EDID、时序、链路参数和各处接线；显示控制器的寄存器模型拒绝 SM8475 没有的地址，并确认不碰内屏在用的部分 |
 | `scripts/check-installer-vm.py installer.img …` | 整个 `installer.img` 在一台虚拟平板里：别的内存和屏幕会被拒绝或标成社区适配（`--memory 8 --panel tm` 换一台虚拟平板走完全部步骤）；点触屏安装、中途断电、继续、从选择页进安装程序、联网更新、恢复安卓；`install-single look-single restore-single` 是 0 GB 的单系统。约 8 分钟 |
 
@@ -133,22 +136,25 @@ tools/env/bin/python3 source/scripts/liuqin-usb-log.py --output start.log --seco
 | --- | --- |
 | 屏幕（华星、天马） | 触摸固件不一样，用错会左右颠倒。安装包里两份都有，安装程序按检测到的屏幕写进开机选择页、安装环境的设备树和内核参数（`touch-fw=`）。不用另外构建 |
 | 存储 | 安装程序按实际容量划分区、选数据卷的大小。不用另外构建 |
-| 内存（12 GB、8 GB） | 引导固件的内存表和内核的内存窗口是编译进去的，所以每种内存要构建一次，放进同一个安装包 |
+| 内存（12 GB、8 GB、16 GB） | 引导固件的内存表和内核的内存窗口是编译进去的，所以每种内存要构建一次，放进同一个安装包 |
 
-带 8 GB 版本的安装包，先照常做 12 GB 的 `pack`，再加一次：
+带 8 GB、16 GB 版本的安装包，先照常做 12 GB 的 `pack`，再各加一次：
 
 ```sh
 scripts/build-mac.sh pack 0.1.5
 LIUQIN_RAM_GB=8 scripts/build-mac.sh pack 0.1.5
+LIUQIN_RAM_GB=16 scripts/build-mac.sh pack 0.1.5
 ```
 
-第二条把 8 GB 版本作为和 12 GB 版本的差别存进 `pack/0.1.5/memory-8/`，安装包大约多几 MB。只做第一条也可以，8 GB 的平板会看到“没有适合这台平板的版本”。支持哪些机型写在 `installer.json` 的 `models` 里，平板检查更新时先看它再下载。
+后两条把 8 GB、16 GB 版本作为和 12 GB 版本的差别存进 `pack/0.1.5/memory-8/` 和 `memory-16/`，安装包每种大约多几 MB。只做第一条也可以，别的内存的平板会看到“没有适合这台平板的版本”。支持哪些机型写在 `installer.json` 的 `models` 里，平板检查更新时先看它再下载。
 
 `LIUQIN_RAM_GB=8` 也能用在 `boot` 和 `system` 前面，做从 Mac 启动用的 8 GB + 128 GB 天马屏镜像；`scripts/package.sh` 的 `--ram 8gb` 是同一件事。它在 `build/liuqin-device-8gb` 生成一个临时设备目录，合并 `variants/8gb.toml`（`touch-fw=1`、128 GB `userdata`、`data_gib=80`、4 GiB owned window）和 `variants/8gb/MemoryMapLib.c`，默认文件不变。对应的检查用同一个环境变量：`LIUQIN_RAM_GB=8 python3 scripts/check-low-memory.py`。
 
 8 GB 的内存表来自 [#6](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/6)，跟着一台 8 GB 平板的 Bootloader 给出的内存节点走；[#10](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/10) 的另一份没有采用。天马屏在安装时换固件的做法来自 [#8](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/8)。这些都没有在项目自己的平板上试过。
 
 8 GB 各种屏幕和存储容量共用一份内存表。在原有 8 MiB 预留之外，再保留 `[0x837C00000, 0x83AF00000)` 和 `[0x83B500000, 0x83D300000)`，少交给系统 81 MiB。一台 8 GB + 128 GB 华星屏平板在第一段的 `0x839700000` 发生异常，见[社区实测](../reports/ram-starts.md#8-gb-华星屏社区实测)。两段都要留：[#20](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/20) 里读出的同一台平板的内存节点缺 `[0x839700000, 0x839D00000)` 和 `[0x83BB00000, 0x840000000)`，后一处从第二段中间开始。一台 8 GB + 128 GB 天马屏平板（HyperOS 3.0.7）的内存节点和它完全一样。Bootloader 不报的位置每个系统版本不同，所以从 `0x837400000` 到 `0x840000000` 整段都不用。`scripts/check-liuqin.py` 会检查该页是否保留。12 GB 的内存表不变。
+
+16 GB 的内存表（`variants/16gb/MemoryMapLib.c`）按一台 16 GB + 512 GB 华星屏平板的 `/proc/iomem` 写成（[#40](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/40)），没有在平板上试过。低位和 12 GB 的一样；高位到 `0xB80000000`，共 14 GiB。这台平板的安卓没有把 `[0x835300000, 0x835900000)` 和 `[0x837700000, 0x840000000)` 列成内存。Bootloader 不报的位置每个系统版本不同，所以从 `0x834000000` 到 `0x840000000` 整段都不用，共 192 MiB。和 12 GB 的区别只有内存，所以 `LIUQIN_RAM_GB=16` 只用来做安装包：`boot` 和 `system` 会按 256 GB 的存储去做。
 
 ## 默认配置
 
@@ -164,7 +170,7 @@ LIUQIN_RAM_GB=8 scripts/build-mac.sh pack 0.1.5
 | 页大小 | CPU 16 KiB，显卡 4 KiB；`liuqin_macos_4k_defconfig` 是 4 KiB 的备用配置，没有在平板上试过 | |
 | 存储、USB、触摸驱动的芯片参数 | SM8475 / 1800×2880 | 官方驱动写的是平板 6S Pro（SM8550）的值。存储、USB 取自 [jcs66/UniXNU-liuqin-ipados27](https://github.com/jcs66/UniXNU-liuqin-ipados27)（同型号真机）；`scripts/check-liuqin.py` 会拦截改回去的情况 |
 | 显卡驱动 | `gpu_backend = "m2v"` 是退路；镜像里另带 TurnipMetal，启动参数 `gpu-turnip=1` 时用它。`scripts/build-mac.sh` 编译过显卡驱动就会加上这个参数，第 21 次启动起一直在用 | 移植自 [yzddmr6/onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos) |
-| 画面 | 每帧由显卡转 90 度后显示（`dpu-scanout=0`、`fb-gpu=1`），固定 60 Hz | |
+| 画面 | 每帧由显卡转 90 度后显示（`dpu-scanout=0`、`fb-gpu=1`）。启动时量出屏幕真实的刷新率（启动程序留下的，应为 120 Hz），系统设置里可选 60 Hz 和这个值；时序寄存器和原厂 120 Hz 完全一致时还能选 144 Hz，这时才真正改屏幕的时序。`vsync=120` 是第一次用的值，`panel-144=0` 去掉 144 | 原厂设备树 `m81_42_02_0b`、`m81_36_02_0a`：默认 120 Hz；144 Hz 的时序取自原厂驱动，见 `package/LiuqinPanelRate.h` |
 | 设备编号 | `unique_chip_id = "required"`。安装程序按每台平板自己的序列号算出一个；从 Mac 启动时 `build-mac.sh boot` 第一次随机生成，存在 `seed-backup/chip-id`，以后一直用它 | 不要提交，也不要用公开的默认值 `00000001`：用它的机器硬件 UUID 都一样 |
 | 启动镜像 | 头部 v4，不超过 192 MiB（启动分区的大小） | |
 | 内核参数 | 总长不能超过 1000 字节；新行为尽量写成代码里的默认值（`package/BootWatchdogPolicy.c`） | |

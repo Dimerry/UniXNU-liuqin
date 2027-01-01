@@ -93,7 +93,35 @@ static void without_the_log_port() {
     CHECK(step(r, 2000, &wait) == kRoleDevice);
 }
 
+// USB 3's pairs: a stick, a dock that turns to a display, the display that asks, a PHY that does not start.
+static void the_fast_pairs() {
+    uint64_t wait = 0;
+    QcomFastPairs p;
+    const auto start = [&](uint64_t now) {p.used = p.usable(); p.usedReverse = p.reverse; p.startedAt = now;};
+    CHECK(p.usable());                                                             // nothing said: the plug is tried both ways
+    CHECK(p.say(p.kFree, true, 100) && !p.say(p.kFree, true, 200) && p.changedAt == 100);
+    start(1100);
+    CHECK(p.used && p.usedReverse && !p.restart(1200, &wait) && !wait);
+    CHECK(p.say(p.kTaken, false, 5000) && !p.restart(5000, &wait) && wait == 500);
+    CHECK(p.restart(5500, &wait));
+    start(5500);
+    CHECK(!p.used && !p.restart(6000, &wait) && !wait);
+    CHECK(p.say(p.kFree, false, 9000) && !p.restart(9100, &wait) && wait == 400 && p.restart(9500, &wait));   // word that came late
+    start(9500);
+    p.say(p.kTaken, false, 20000); start(20500);
+    CHECK(p.say(p.kFree, false, 30000) && !p.restart(40000, &wait) && !wait);         // not under a disk in use
+    start(41000);
+    CHECK(p.used && p.say(p.kUnknown, false, 41000) && !p.restart(50000, &wait));  // unplugged: the role ends by itself
+    p.claimed = true;
+    CHECK(p.restart(41001, &wait));                                                // the display waits: at once
+    start(41100);
+    CHECK(!p.used && !p.restart(60000, &wait));
+    p.claimed = false; p.failed = true; p.changedAt = p.startedAt;
+    CHECK(!p.restart(60000, &wait) && !p.usable());
+}
+
 int main() {
+    the_fast_pairs();
     roles_of_what_is_on_the_cable();
     a_dock_beside_the_log_port();
     a_dock_that_changes_sides();

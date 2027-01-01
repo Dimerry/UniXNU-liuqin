@@ -153,7 +153,8 @@
   "wifi=1",
   "bluetooth=1",
   "board-clock=3",
-  "vsync=60",
+  # The refresh rate macOS starts with, at most the panel's own; 60 Hz and that one are in System Settings (patches/gopframebuffer/0005).
+  "vsync=120",
   "vsync-fixed=1",
   "ca-triple-buffer=1",
   "ca-free-wakeup=1",
@@ -213,6 +214,8 @@
 "wifi_tool" = "scripts/build-wifi-userspace.py"
 "wifi_target" = "macos27"
 "wifi_bin_prefix" = "bin"
+# The video processor's firmware, read by drivers/LiuqinVideo at the first video.
+"firmware_tools" = ["scripts/stage-liuqin-video-firmware.py"]
 
 ["payload"."install"]
 "title" = "Initialize macOS Data and boot"

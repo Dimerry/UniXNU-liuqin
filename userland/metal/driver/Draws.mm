@@ -4,6 +4,7 @@
 #import "States.h"
 
 #include <algorithm>
+#include <string>
 
 namespace {
 
@@ -26,6 +27,7 @@ const Draws::Topology Draws::patches = {VK_PRIMITIVE_TOPOLOGY_PATCH_LIST, false}
 Draws::Draws(Recording &recording, RenderPass &pass, PassPart &part, Upkeep &upkeep)
     : upkeep(upkeep), _recording(recording), _pass(pass), _part(part) {
     _commands = _part.commands = pass.beginPart(recording.device->_gpu);
+    _part.timesDraws = recording.logsPasses() && PassLog::timesDraws();
     upkeep.retain(_commands);
     const MTLViewport whole = {0, 0, double(pass.width()), double(pass.height()), 0, 1};
     setViewports(&whole, 1);
@@ -214,6 +216,17 @@ void Draws::bindVertexBuffers() {
     adreno::bindVertexBuffers(_commands, first, {buffers + first, count}, strides + first);
 }
 
+// The textures of half a million texels and more, once each: what slow passes have in common.
+void Draws::notePictures(const shader::Arguments &arguments) {
+    _fragment->forEachTexture(arguments, [&](AdrenoTexture *__unsafe_unretained texture, bool) {
+        const TextureShape &shape = texture->_shape;
+        if (shape.width * shape.height < 500000) return;
+        std::string text = std::to_string(shape.width) + "x" + std::to_string(shape.height) + " f" + std::to_string(shape.pixelFormat) + " " +
+                           [texture layoutName] + (texture->_codes ? " coded" : "") + (texture->_memory->_surface ? " surface" : "");
+        if (std::ranges::find(_part.pictures, text) == _part.pictures.end()) _part.pictures.push_back(std::move(text));
+    });
+}
+
 // Everything a draw needs besides itself; false when it cannot be drawn.
 bool Draws::prepare(const Topology &topology) {
     if (!_pipeline) {
@@ -229,6 +242,7 @@ bool Draws::prepare(const Topology &topology) {
             _bound = fitting->_pipeline;
         }
         writeArguments(_fragment, fitting->_fragment, shader::Stage::Fragment, nullptr);
+        if (_recording.logsPasses()) notePictures(fitting->_fragment.arguments);
     }
     if (_pipelineChanged || _vertex.changed()) {
         if (_vertex->coded(_pipeline->_vertex.arguments)) {
@@ -260,6 +274,13 @@ bool Draws::prepare(const Topology &topology) {
     }
     _part.drawn = join(_part.drawn, _scissor);
     _part.draws = true;
+    _part.drawCount++;
+    _part.name = _pipeline->_fragmentName;
+    if (_part.timesDraws)
+        if (const Slice start = upkeep.allocate(sizeof(uint64_t)); start.contents) {
+            adreno::writeTimestamp(_commands, start.address, true);
+            _part.timedDraws.push_back({_part.name, _scissor.extent.width, _scissor.extent.height, static_cast<const uint64_t *>(start.contents)});
+        }
     return true;
 }
 

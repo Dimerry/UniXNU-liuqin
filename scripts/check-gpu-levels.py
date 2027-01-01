@@ -72,6 +72,11 @@ int main(void) {
         check(r.mean >= 860, "a game that needs the clock gets it");
     }
     check(lq_gpu_level_for(kMHz, kTop, LQ_GPU_INPUT_MHZ) == 9, "input asks for 710 MHz");
+    // Without work the GPU goes below its floor, with the new rules alone; input counts only beside work.
+    check(!lq_gpu_rests(0, false, 10000000000ull) && !lq_gpu_rests(1, true, 10000000000ull) && !lq_gpu_rests(1, false, 499999999ull) &&
+          lq_gpu_rests(1, false, 500000000ull) && (int)LQ_GPU_REST_LEVEL < (int)kFloor, "rest");
+    check(lq_gpu_input_counts(0, false, 10000000000ull) && lq_gpu_input_counts(1, true, 0) && lq_gpu_input_counts(2, false, 79999999ull) &&
+          !lq_gpu_input_counts(1, false, 80000000ull), "input");
     printf("PASS: %u GPU level checks\n", checks);
     return 0;
 }

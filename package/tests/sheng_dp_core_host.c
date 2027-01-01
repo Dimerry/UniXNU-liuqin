@@ -113,10 +113,22 @@ static void test_altmode_wire(void)
     CHECK(sheng_dp_altmode_is_dp_active(&ev, &four_lane, &rev) == 1);
     CHECK(four_lane == 0 && rev == 0);
 
+    // USB 3's share of the fast pairs: beside two lanes of a display, alone, and none beside four, unplugged or without the orientation.
+    for (int mux = SHENG_DP_MUX_NO_CONN; mux <= 4; ++mux) {
+        struct ShengDpAltmodeEvent usb = ev;
+        usb.mux_ctrl = (uint8_t)mux; usb.orientation = SHENG_DP_ORI_REVERSE; usb.svid = 0u; usb.pin_assign = 0u;
+        rev = 0;
+        CHECK(sheng_dp_altmode_usb3_pairs(&usb, &rev) == (mux == SHENG_DP_MUX_USB3_ONLY || mux == SHENG_DP_MUX_USB3_DP) && rev == 1);
+        usb.orientation = SHENG_DP_ORI_NONE;
+        CHECK(sheng_dp_altmode_usb3_pairs(&usb, &rev) == 0);
+    }
+    CHECK(sheng_dp_altmode_usb3_pairs(&ev, &rev) == 1 && rev == 0);
+
     // A cable or adapter to DisplayPort alone (pins E, 4 lanes), and either kind without a word in mux_ctrl.
     msg[13] = 1u; msg[14] = SHENG_DP_MUX_DP4LN; msg[20] = (uint8_t)(SHENG_DP_PIN_E | (1u << 6));
     CHECK(sheng_dp_altmode_decode(msg, sizeof(msg), &ev) == SHENG_DP_ALT_NOTIFY && ev.pin_assign == SHENG_DP_PIN_E);
     CHECK(sheng_dp_altmode_is_dp_active(&ev, &four_lane, &rev) == 1 && four_lane == 1 && rev == 1);
+    CHECK(sheng_dp_altmode_usb3_pairs(&ev, &rev) == -1);
     const uint8_t pins[4] = {SHENG_DP_PIN_C, SHENG_DP_PIN_E, SHENG_DP_PIN_D, SHENG_DP_PIN_F}, wide[4] = {1u, 1u, 0u, 0u};
     msg[14] = SHENG_DP_MUX_NO_CONN;
     for (unsigned i = 0; i < 4u; ++i) {

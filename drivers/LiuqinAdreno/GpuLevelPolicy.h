@@ -17,6 +17,10 @@ enum {
     LQ_GPU_KEEP = 16,       /* windows whose highest need a step down looks at, about 260 ms */
     LQ_GPU_DOWN = 4,        /* windows in a row that need less before one step down */
     LQ_GPU_INPUT_MHZ = 710, /* at least this while the user touches, types or moves the pointer */
+    LQ_GPU_REST_LEVEL = 2,  /* 285 MHz with the memory's second rate: where a GPU without work waits (kern.sched_profile 1 and 2) */
+    LQ_GPU_REST_MS = 500,   /* without work before it goes there */
+    LQ_GPU_REST_LOOK_MS = 100,
+    LQ_GPU_INPUT_IDLE_MS = 80, /* input keeps the clock up only while the GPU has had work within this */
 };
 
 struct lq_gpu_load {
@@ -68,6 +72,19 @@ static inline unsigned lq_gpu_level_next(struct lq_gpu_load *s, const uint32_t *
     }
     s->down = 0;
     return want < floor ? floor : want;
+}
+
+/* Whether a GPU that had no work for quiet_ns goes below its floor. The floor, 439 MHz, is there so that a frame does not start slowly; that
+ * is safe to leave only because the GPU's next job itself wakes the loop, which then asks for 580 MHz at once. */
+static inline bool lq_gpu_rests(int rules, bool active, uint64_t quiet_ns)
+{
+    return rules && !active && quiet_ns >= LQ_GPU_REST_MS * 1000000ull;
+}
+
+/* Whether input asks for LQ_GPU_INPUT_MHZ. Before, every key did for 800 ms, whether anything was drawn or not. */
+static inline bool lq_gpu_input_counts(int rules, bool active, uint64_t quiet_ns)
+{
+    return !rules || active || quiet_ns < LQ_GPU_INPUT_IDLE_MS * 1000000ull;
 }
 
 #endif /* LIUQIN_GPU_LEVEL_POLICY_H */

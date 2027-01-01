@@ -425,9 +425,9 @@ def volumes(folder):
 
 def tablets():
     """What the installer takes a tablet for, and what it refuses."""
-    both, own = dict(memory=[12, 8], touch=[0, 1]), model.BEFORE
+    both, own = dict(memory=[12, 8, 16], touch=[0, 1]), model.BEFORE
     storages = {30491642: 128, 61731834: 256, 124000000: 512}      # the last 4 KiB block a partition may have
-    for memory, known in ((11188688, 12), (11828188, 12), (7340032, 8), (7864320, 8), (15728640, None), (5767168, None), (3932160, None)):
+    for memory, known in ((11188688, 12), (11828188, 12), (7340032, 8), (7864320, 8), (14680064, 16), (15883652, 16), (13631488, None), (18874368, None), (5767168, None), (3932160, None)):
         for blocks, size in storages.items():
             for name, touch in ((CSOT, 0), (TIANMA, 1), ('m82_38_0c_0a', None), ('', None)):
                 line = 'console=tty0 ' + (PANEL.format(name) if name else '') + ' androidboot.slot_suffix=_b'
@@ -495,7 +495,7 @@ def variants(folder):
     maker = module('make-installer-pack')
     random_ = random.Random(3)
     apples = b''.join(random_.randbytes(3000) + bytes(1000) for _ in range(2000))
-    kernels = {memory: apples[:4_000_000] + b'for %d GB' % memory + apples[4_000_000:] for memory in (12, 8)}
+    kernels = {memory: apples[:4_000_000] + b'for %d GB' % memory + apples[4_000_000:] for memory in (12, 8, 16)}
     seed_, wanted = random_.randbytes(5000), {}
     (folder / 'seed').mkdir()
     (folder / 'seed/sizes.json').write_text(json.dumps(dict(seed=hashlib.sha256(seed_).hexdigest())))
@@ -528,11 +528,11 @@ def variants(folder):
             refused(lambda: alone.choose(8), 'a build that is not there was chosen')
             refused(lambda: maker.add(pack, base, folder / 'seed', folder / 'kernelcache', 12), 'the same size was added twice', SystemExit)
         else:
-            maker.add(pack, base, folder / 'seed', folder / 'kernelcache', 8)
+            maker.add(pack, base, folder / 'seed', folder / 'kernelcache', memory)
     one = bootimage.Pack(pack)
     one.ready()
-    expect(one.models == dict(memory=[12, 8], touch=[0, 1]), f'the builds are for {one.models}')
-    for memory in (12, 8, 12):
+    expect(one.models == dict(memory=[12, 8, 16], touch=[0, 1]), f'the builds are for {one.models}')
+    for memory in (12, 8, 16, 12):
         one.choose(memory)
         with tempfile.TemporaryDirectory() as scratch:
             volume = one.volume(lambda start, size: member if (start, size) == (7, len(member)) else b'', scratch)
@@ -548,7 +548,7 @@ def variants(folder):
     refused(one.ready, 'a damaged second build was accepted')
     (pack / 'pack.json').write_text(json.dumps(dict(one.info, files={k: v for k, v in one.info['files'].items() if k != 'memory-8/tail.dtb'})))
     refused(bootimage.Pack(pack).ready, 'a second build with a part missing was accepted')
-    print('PASS: a build for 8 GB beside the one for 12 GB; each comes out as it went in, with the arguments for either panel')
+    print('PASS: builds for 8 and 16 GB beside the one for 12 GB; each comes out as it went in, with the arguments for either panel')
 
 
 def panels(folder):
@@ -614,7 +614,8 @@ def pages():
             refused(step, f'{tablet} was not refused')
         expect(len(ui.seen) == 1 and pack.chosen is None and one.asked() is None, f'{tablet}: {ui.seen}')
     for tablet, builds, community in (((12, 256, CSOT), (12,), False), ((12, 512, TIANMA), (12,), True), ((12, 512, CSOT), (12,), True),
-                                      ((8, 128, TIANMA), (12, 8), True), ((8, 256, CSOT), (12, 8), True)):
+                                      ((8, 128, TIANMA), (12, 8), True), ((8, 256, CSOT), (12, 8), True),
+                                      ((16, 512, CSOT), (12, 8, 16), True)):
         one, ui, pack = home(*tablet, 'power', builds=builds)
         one.power = lambda: None
         one.home()

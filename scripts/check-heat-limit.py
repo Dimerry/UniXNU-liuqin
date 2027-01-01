@@ -47,12 +47,44 @@ static struct run play(struct heat_limit *s, double start, double hot, double lo
     return r;
 }
 
+// The two minutes after signing in on 0.5.18 (2027-01-01): eight full cores, the GPU a third busy. Watts at the highest clock are estimates,
+// fitted to that log: 88 to 90 degrees at the GPU's sensor with cores 4 to 7 at 600 to 700 per mille, 73 with two cores' work.
+struct boot {double gpu, gpu_mhz, work;};
+static struct boot after_start(int rules) {
+    struct heat_limit cpu = {HEAT_FULL, 0}, gpu = {HEAT_FULL, 0}, yield = {HEAT_FULL, 0}, hard = {HEAT_FULL, 0};
+    double body = 60, sense = 72;
+    struct boot r = {0, 0, 0};
+    const unsigned looks = 150000 / HEAT_PERIOD_MS;
+    for (unsigned i = 0; i < looks; ++i) {
+        heat_limit_next(&cpu, HEAT_CPU_MC, (int32_t)((sense + 4) * 1000));
+        heat_limit_next(&gpu, HEAT_GPU_MC, (int32_t)(sense * 1000));
+        heat_limit_next(&yield, HEAT_YIELD_MC, (int32_t)(sense * 1000));
+        heat_limit_next(&hard, HEAT_GPU_HARD_MC, (int32_t)(sense * 1000));
+        double watts = 0, share[4];
+        static const double most[4] = {1.6, 4.2, 3.0, 4.5}, rate[3] = {1.2, 6, 3.5};   // of a group, and its work
+        for (unsigned p = 0; p < 4; ++p) {
+            uint32_t pm = p == 0 ? HEAT_FULL : p == 3 ? gpu.pm : heat_limit_allowed(p, cpu.pm);
+            if (rules && p == 3) pm = heat_limit_gpu(pm, hard.pm);
+            if (rules && heat_limit_yield(p, yield.pm) < pm) pm = heat_limit_yield(p, yield.pm);
+            share[p] = pm / 1000.0;
+            const double v = 0.5 + 0.5 * share[p];
+            watts += most[p] * share[p] * v * v * (p == 3 ? 0.35 / (share[p] > 0.35 ? share[p] : 0.35) : 1);
+            if (p < 3) r.work += share[p] * rate[p];
+        }
+        const double dt = HEAT_PERIOD_MS / 1000.0;
+        sense += (body + 3.4 * watts - sense) * (1 - exp(-dt / 2.0));
+        body += (40 + 5.6 * watts - body) * (1 - exp(-dt / 60.0));
+        if (i >= looks / 2) {r.gpu += sense / (looks - looks / 2); r.gpu_mhz += 900 * share[3] / (looks - looks / 2);}
+    }
+    return r;
+}
+
 int main(void) {
     struct heat_limit s = {HEAT_FULL, 0};
     struct run r = play(&s, 95, 95, 1, 600);
     printf("95 degrees without a limit: %.1f at most later, %.0f per mille in the mean, %u at least, %.1f changes a minute\n", r.end,
            r.mean_pm, r.least, r.changes / 5.0);
-    check(r.end <= 87 && r.mean_pm >= 700 && r.least >= HEAT_LEAST && r.changes <= 5 * 30, "held near 85 without falling to the least");
+    check(r.end <= HEAT_CPU_MC / 1000 + 2 && r.mean_pm >= 700 && r.least >= HEAT_LEAST && r.changes <= 5 * 30, "held near the limit without falling to the least");
     r = play(&s, 60, 60, 0.3, 60);
     check(s.pm == HEAT_FULL, "everything again when it is cool");
 
@@ -62,6 +94,9 @@ int main(void) {
     r = play(&s, 90, 130, 1, 600);
     printf("130 degrees without a limit: %.1f at most later, %u per mille at least\n", r.end, r.least);
     check(r.end < 95, "a load that would pass the alarm stays below it");
+
+    check(heat_limit_allowed(2, 400) == 600 && heat_limit_allowed(2, 700) == 700 && heat_limit_allowed(2, 0) == 0 && heat_limit_allowed(1, 400) == 400 &&
+          heat_limit_allowed(3, 400) == 400, "core 7 keeps six tenths until the alarm");
 
     // Look by look.
     s = (struct heat_limit){HEAT_FULL, 0};
@@ -98,6 +133,16 @@ int main(void) {
     check(heat_limit_by(0, mc) == 70000 && heat_limit_by(3, mc) == 60000, "their own");
     check(heat_limit_by(1, mc) == 89000 && heat_limit_by(2, mc) == 89000, "the neighbour's");
     check(heat_limit_by(1, other) == 88000 && heat_limit_by(2, other) == 88000, "the one that has a reading");
+
+    // The background gives way before the picture (kern.sched_profile 1 and 2).
+    check(heat_limit_yield(0, 400) == 800 && heat_limit_yield(1, 400) == 600 && heat_limit_yield(1, 850) == 850, "cores 0 to 6 give way, to a point");
+    check(heat_limit_yield(2, 400) == HEAT_FULL && heat_limit_yield(3, 0) == HEAT_FULL, "core 7 and the GPU do not");
+    check(heat_limit_gpu(400, 1000) == 650 && heat_limit_gpu(900, 1000) == 900 && heat_limit_gpu(400, 500) == 500 && heat_limit_gpu(0, 0) == 0,
+          "the GPU keeps 580 MHz up to 93 degrees, and nothing at the alarm");
+    const struct boot old = after_start(0), now = after_start(1);
+    printf("a start's first 150 s, eight busy cores: GPU %.0f MHz at %.1f degrees before, %.0f at %.1f now; the cores' work %.0f %% of before\n",
+           old.gpu_mhz, old.gpu, now.gpu_mhz, now.gpu, now.work / old.work * 100);
+    check(old.gpu_mhz < 450 && now.gpu_mhz >= 580 && now.gpu <= old.gpu + 1.5 && now.work >= old.work * 0.8, "a start");
     printf("PASS heat limit: %u checks\n", checks);
     return 0;
 }

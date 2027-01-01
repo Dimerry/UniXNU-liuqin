@@ -3,10 +3,13 @@
 // it is known what they touch and what they wait for, how the client wants the attachments stored, and which part of them is drawn to.
 #pragma once
 #import "Buffer.h"
+#import "PassLog.h"
 #import "Texture.h"
 
 #include <algorithm>
 #include <span>
+#include <string>
+#include <vector>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -39,6 +42,11 @@ struct PassPart {
     std::vector<Query> queries;
     bool draws;
     VkRect2D drawn;                                    // the scissors of every draw together
+    uint32_t drawCount;
+    const char *_Nullable name;                        // of the last draw's fragment function, while its pipeline is kept
+    std::vector<std::string> pictures;                 // the large textures the draws read, for PassLog.h
+    bool timesDraws;                                   // and what each takes, for PassLog.h
+    std::vector<PassLog::Draw> timedDraws;
     uint8_t usedColors;                                // the colour attachments that a draw may have written or read
     bool commandsMatter() const { return draws || !queries.empty(); }
 };
@@ -73,6 +81,8 @@ private:
     NSString *_Nullable problemWithResolves() const;
     void leaveOutUnused(uint8_t usedColors);
     VkRect2D inWholeBlocks(VkRect2D area, const adreno::Device *gpu) const;
+    uint64_t kindOf(const VkRect2D &area, std::span<PassPart *const> parts) const;         // for DrawingChoice.h
+    std::string describe(const VkRect2D &area, std::span<PassPart *const> parts) const;     // for PassLog.h
     bool onlyLoads();                                  // drawing nothing in this pass changes nothing
 
     Attachment _color[8] = {}, _depth = {}, _stencil = {};

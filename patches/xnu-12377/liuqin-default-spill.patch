@@ -1,0 +1,98 @@
+Default priority threads go to an idle A510 core once the four P cores have a queue. The P -> E edge is closed for every
+bucket (zzzzzzzzzzz-sheng-edge-matrix.patch), so in the first minutes after sign-in, when most daemons run at that priority,
+they queued behind the program the user had opened while A510 cores had nothing to do: on 0.5.20 an A510 went idle 144773
+times in four minutes while the P cluster had more runnable threads than cores. Threads above default, realtime threads and
+those with a role in drawing stay on P. Set and cleared while the system runs (kern.sched_profile, Low Power Mode) by
+package/ThermalProbe.cpp.
+
+Applies after liuqin-background-spill.patch. Has not run on hardware.
+
+diff --git a/osfmk/kern/sched_clutch.c b/osfmk/kern/sched_clutch.c
+index e3585b6..ae6eede 100644
+--- a/osfmk/kern/sched_clutch.c
++++ b/osfmk/kern/sched_clutch.c
+@@ -5968,6 +5968,64 @@ sheng_edge_bg_spill_pset(processor_set_t e_pset, thread_t thread)
+ 	}
+ 	return PROCESSOR_SET_NULL;
+ }
++
++/*
++ * liuqin: the other way round. Default priority threads prefer P and the P -> E edge is closed, so what queued behind the four P
++ * cores waited beside idle A510 cores, and most daemons that macOS starts at sign-in run at that priority. With this set (as
++ * sheng_edge_bg_spill) a default thread goes to an idle A510 core once more threads of its priority or above are runnable on P
++ * than P has cores. Threads above default stay on P, and so do those with a role in drawing. It leaves the A510 as soon as a P
++ * core is free (sheng_edge_df_stays_on_e; an idle P core also takes it back through the running rebalance).
++ * sheng_edge_df_spills counts the threads placed so.
++ */
++extern volatile uint32_t sheng_edge_df_spill;
++extern volatile uint32_t sheng_edge_df_spills;
++volatile uint32_t sheng_edge_df_spill = 0;
++volatile uint32_t sheng_edge_df_spills = 0;
++
++static inline bool
++sheng_edge_df_may_use_e(processor_set_t p_pset, thread_t thread)
++{
++	return sheng_edge_df_spill != 0 &&
++	       p_pset->pset_type == PSET_AMP_P &&
++	       thread->sched_pri < BASEPRI_RTQUEUES &&
++	       thread->th_sched_bucket == TH_BUCKET_SHARE_DF &&
++	       sheng_sched_thread_prime_role_ext(thread) == 0u;
++}
++
++/* One thread fewer than sheng_edge_df_spill_pset() asks for, so that a thread does not go back and forth. */
++static inline bool
++sheng_edge_df_stays_on_e(processor_set_t p_pset, thread_t thread)
++{
++	const int p_cpus = pset_available_cpu_count(p_pset);
++	return sheng_edge_df_may_use_e(p_pset, thread) && p_cpus > 0 &&
++	       os_atomic_load(&p_pset->pset_runnable_depth[TH_BUCKET_SHARE_DF], relaxed) >= (uint32_t)p_cpus;
++}
++
++static processor_set_t
++sheng_edge_df_spill_pset(processor_set_t p_pset, thread_t thread)
++{
++	if (!sheng_edge_df_may_use_e(p_pset, thread)) {
++		return PROCESSOR_SET_NULL;
++	}
++	const int p_cpus = pset_available_cpu_count(p_pset);
++	if (p_cpus <= 0 ||
++	    os_atomic_load(&p_pset->pset_runnable_depth[TH_BUCKET_SHARE_DF], relaxed) <= (uint32_t)p_cpus) {
++		return PROCESSOR_SET_NULL;
++	}
++	for (uint32_t pset_id = 0; pset_id < sched_num_psets; pset_id++) {
++		processor_set_t cand = pset_array[pset_id];
++		if (cand == PROCESSOR_SET_NULL || cand->pset_type != PSET_AMP_E || !pset_is_recommended(cand)) {
++			continue;
++		}
++		const uint64_t idle_map = os_atomic_load(&cand->cpu_state_map[PROCESSOR_IDLE], relaxed) &
++		    os_atomic_load(&cand->recommended_bitmask, relaxed);
++		if (idle_map != 0 &&
++		    os_atomic_load(&cand->pset_runnable_depth[TH_BUCKET_SHARE_BG], relaxed) < (uint32_t)pset_available_cpu_count(cand)) {
++			return cand;
++		}
++	}
++	return PROCESSOR_SET_NULL;
++}
+ #endif
+ 
+ static bool
+@@ -6043,7 +6101,8 @@ sched_edge_thread_avoid_processor(processor_t processor, thread_t thread, ast_t
+ 	    edge.sce_steal_allowed == false
+ #if __AMP__
+ 	    && !(processor->processor_set->pset_type == PSET_AMP_E &&
+-	         sheng_edge_allow_gold_spill_to_e(preferred_pset, thread))
++	         (sheng_edge_allow_gold_spill_to_e(preferred_pset, thread) ||
++	         sheng_edge_df_stays_on_e(preferred_pset, thread)))
+ #endif
+ 	    ) {
+ 		/*
+@@ -6649,6 +6708,9 @@ sched_edge_migrate_candidate(processor_set_t _Nullable preferred_pset, thread_t
+ 		if (spill != PROCESSOR_SET_NULL) {
+ 			selected_pset = spill;
+ 			os_atomic_inc(&sheng_edge_bg_spills, relaxed);
++		} else if ((spill = sheng_edge_df_spill_pset(preferred_pset, thread)) != PROCESSOR_SET_NULL) {
++			selected_pset = spill;
++			os_atomic_inc(&sheng_edge_df_spills, relaxed);
+ 		}
+ 	}
+ #endif

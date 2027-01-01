@@ -5,6 +5,7 @@
 #include "../SurfacePixels.h"
 
 #include <algorithm>
+#include <atomic>
 #include <os/lock.h>
 #include <vector>
 
@@ -264,6 +265,7 @@ TextureShape shapeOf(MTLTextureDescriptor *descriptor) {
     return found;
 }
 
+- (const char *)layoutName { return _copied ? "copied" : _compressed ? "compressed" : _bytesPerRow ? "rows" : "tiled"; }
 - (bool)isMemoryless { return !_heap && _memory && _memory->_memoryless; }
 
 - (bool)bindAtOffset:(NSUInteger)offset {
@@ -387,6 +389,7 @@ TextureShape shapeOf(MTLTextureDescriptor *descriptor) {
     _bytesPerRow = pixels.bytesPerRow;
     _bufferOffset = pixels.offset;
     _compressed = compressed;
+    if (static std::atomic_flag noted; compressed && !noted.test_and_set()) adreno::note("reads or draws compressed surfaces");
     if (char *contents = static_cast<char *>(surface->_allocation.contents); contents && !compressed) _rows = contents + pixels.offset;
     if (drawn) return [self showColorsOf:*coded alpha:alpha] ? self : nil;
     if (coded) {

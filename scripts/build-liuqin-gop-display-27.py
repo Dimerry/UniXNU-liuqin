@@ -724,8 +724,8 @@ for stem in ('CpuFreqProbe', 'MemorySpeed', 'ThermalProbe', 'BacklightProbe', 'D
     compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'))
     board_objects.append(board_dir / (stem + '.o'))
 if MACOS:
-    # DisplayPort through the USB-C connector (boot argument dp) and its picture's vertical sync; nothing runs their static constructors.
-    for stem, extra in (('ShengDp', ('-Oz',)), ('LiuqinExtVblank', ())):
+    # DisplayPort through the USB-C connector (boot argument dp) and its picture's vertical sync, and the panel's rates; nothing runs their static constructors.
+    for stem, extra in (('ShengDp', ('-Oz',)), ('LiuqinExtVblank', ()), ('LiuqinPanelRate', ())):
         compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'), extra)
         require(all(name != f'__GLOBAL__sub_I_{stem}.cpp' for name, _, _ in object_symbols((board_dir / (stem + '.o')).read_bytes())),
                 f'{stem}.cpp has static constructors that nothing runs')
@@ -1109,6 +1109,39 @@ if MACOS:
                     DEVICE / 'drivers/LiuqinWifi/ath11k/PongAth11k.c',
                     wifi_build / 'PongWifiInputs.h', wifi_linked]
     print('Wi-Fi (liuqin QCA6490): LiuqinWifiPlatform + WifiNet + WifiAwdl + LiuqinAth11k-linked.o')
+# macOS: the video processor. The iris driver (UniXNU/QcomIris, pinned and patched for this chip's VPU 2.0 by liuqin_video_sources.py), its
+# platform in drivers/LiuqinVideo, and VideoToolbox's paravirtualized codecs over it, whose classes are registered late. ArmSmmu4K comes from
+# the GPU's archive.
+video_sources = []
+if MACOS:
+    sys.path.insert(0, str(DEVICE / 'scripts'))
+    import liuqin_video_sources
+    IRIS = liuqin_video_sources.prepare()
+    VIDEO, VIDEO_OUT = DEVICE / 'drivers/LiuqinVideo', board_dir / 'liuqin-video'
+    VIDEO_OUT.mkdir(parents=True, exist_ok=True)
+    # -Os: the kernel's own text has little room left. Linux' buffer sizes leave parameters unused.
+    video_flags = ('-Os', '-Wno-unused-parameter', *liuqin_video_sources.DEFINES, '-I', str(VIDEO), *liuqin_video_sources.include_flags(IRIS),
+                   '-I', str(IRIS / 'src'), '-I', str(ROOT / 'kits/ArmSmmu4K'))
+    for src in (*sorted((IRIS / 'src').glob('*.c')), IRIS / liuqin_video_sources.LINUX_IRIS / 'iris_vpu_buffer.c',
+                VIDEO / 'LiuqinVideoCc.c', VIDEO / 'LiuqinVideoSmmu.c'):
+        compile_c(src, VIDEO_OUT / (src.stem + '.o'), extra=video_flags)
+        input_objects.append(VIDEO_OUT / (src.stem + '.o'))
+    for src in (VIDEO / 'LiuqinVideo.cpp', VIDEO / 'LiuqinVideoToolbox.cpp', IRIS / 'kernel/IrisMedia.cpp', IRIS / 'kernel/VtHost.cpp',
+                IRIS / 'kernel/VtParavirt.cpp'):
+        built = VIDEO_OUT / (src.stem + '.o')
+        compile_cpp(src, built, video_flags + ('-I', str(KITS)))
+        constructors = f'__GLOBAL__sub_I_{src.name}'
+        if src.stem == 'VtParavirt':
+            run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', f'--globalize-symbol={constructors}', built,
+                 VIDEO_OUT / 'VtParavirt.late.o'])
+            built = VIDEO_OUT / 'VtParavirt.late.o'
+        else:
+            require(all(name != constructors for name, _, _ in object_symbols(built.read_bytes())),
+                    f'{src.name} has static constructors that nothing runs')
+        input_objects.append(built)
+    video_sources = [*sorted(p for p in VIDEO.iterdir() if p.suffix in ('.c', '.cpp', '.h')), *liuqin_video_sources.source_files(IRIS),
+                     DEVICE / 'scripts/liuqin_video_sources.py']
+    print('Video (liuqin VPU 2.0): LiuqinVideo + QcomIris + VideoToolbox host')
 # macOS: the display on a dock (DisplayPort over the USB-C connector) as a second IOMobileFramebufferLegacy (/arm-io/dispext0, boot
 # argument dp=3), from UniXNU-sheng with its build step.
 if MACOS:
@@ -1187,6 +1220,7 @@ sources = [
     hid_abi_path,
     hid_probe,
     KITS / 'CpuFreqProbe.cpp',
+    KITS / 'CpuLevelPolicy.h',
     KITS / 'MemorySpeed.cpp',
     KITS / 'MemoryVote.h',
     KITS / 'BacklightProbe.cpp',
@@ -1204,7 +1238,7 @@ sources = [
     KITS / 'BatteryProbe.cpp',
     KITS / 'ShengBattery.cpp',
     *[KITS / name for name in ('ShengDp.cpp', 'ShengDp.h', 'ShengDpCore.h', 'ShengQmpDpTables.h', 'LiuqinQmpDpTables.h',
-                               'LiuqinExtVblank.cpp', 'LiuqinExtVblank.h', 'ShengExternalDisplay.cpp') if MACOS],
+                               'LiuqinExtVblank.cpp', 'LiuqinExtVblank.h', 'LiuqinPanelRate.cpp', 'LiuqinPanelRate.h', 'ShengExternalDisplay.cpp', 'ExternalFrames.h') if MACOS],
     KITS / 'LiuqinStatus.cpp',
     KITS / 'LiuqinStatus.h',
     KITS / 'SoftwareAesProbe.cpp', aes_src, aes_src.with_name('OriginalAESABI.h'),
@@ -1245,6 +1279,7 @@ sources = [
     csot_fw,
     tm_fw,
     *wifi_sources,
+    *video_sources,
 ]
 
 

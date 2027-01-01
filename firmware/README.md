@@ -22,7 +22,8 @@ The kernel carries both blobs and selects one with `touch-fw=`. The start page
 is built with the CSOT one (`StartStage/head.S`); both have one size, and the
 installer puts the one of its tablet's panel into the start page and into the
 kernel's arguments (`installer/tablet/bootimage.py`). The 8 GB build's
-MemoryMapLib is `variants/8gb/MemoryMapLib.c`.
+MemoryMapLib is `variants/8gb/MemoryMapLib.c`, the 16 GB build's
+`variants/16gb/MemoryMapLib.c`.
 
 `scripts/check-liuqin.py` validates their sizes and SHA-256 identities before
 firmware packaging. They are device initialization data, not Apple software.

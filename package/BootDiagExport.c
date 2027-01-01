@@ -456,7 +456,7 @@ static const char d_gauge_numbers[] BDE_DC = "Where this firmware keeps the fuel
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_gauge_numbers, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_gauge_numbers, "A",
             d_gauge_numbers);
 
-// The cached CPU sampler is independent of diagnostic export; reading never polls hardware or starts the governor.
+// CpuFreqProbe.cpp: the governor's state, its levels and their voltages.
 #include "CpuFreqSnapshot.h"
 extern size_t sheng_cpufreq_snapshot_text(char *, size_t) __attribute__((weak_import));
 static int unixnu_cpufreq SYSCTL_HANDLER_ARGS {
@@ -467,9 +467,21 @@ static int unixnu_cpufreq SYSCTL_HANDLER_ARGS {
   return SYSCTL_OUT(req, text, length);
 }
 static const char d_cpufreq[] __attribute__((unused, section("__DATA_CONST,__const"))) =
-    "Cached EPSS domain state and CPU governor sample (kHz, per mille, nanoseconds)";
+    "CPU clusters and L3: votes, load, levels in MHz with their millivolts";
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_cpufreq, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_cpufreq, "A",
             d_cpufreq);
+
+// kern.unixnu_gpufreq (PongAdrenoPlatform.cpp): the GPU's level and how long it stood at each since the start.
+extern size_t liuqin_gpu_levels_text(char *, size_t) __attribute__((weak_import));
+static int unixnu_gpufreq SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!liuqin_gpu_levels_text) return ENOTSUP;
+  char text[768];
+  const size_t length = liuqin_gpu_levels_text(text, sizeof text);
+  return SYSCTL_OUT(req, text, length);
+}
+static const char d_gpufreq[] BDE_DC = "GPU: level, load and the seconds at each level";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_gpufreq, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_gpufreq, "A", d_gpufreq);
 
 // Raw LUT rows are returned from the lock-protected cache; this read path never touches EPSS.
 extern size_t sheng_cpufreq_lut_snapshot_copy(void *, size_t) __attribute__((weak_import));
@@ -774,6 +786,22 @@ static const char d_dp_status[] BDE_DC = "USB-C DisplayPort Alt-Mode status, DPC
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_dp_status, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
             NULL, 0, unixnu_dp_status, "A", d_dp_status);
 
+extern size_t liuqin_panel_report(char *out, size_t capacity) __attribute__((weak_import));
+static int unixnu_panel SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!&liuqin_panel_report) return ENOTSUP;
+  const size_t capacity = 4096u;
+  char *text = IOMallocData(capacity);
+  if (!text) return ENOMEM;
+  const size_t length = liuqin_panel_report(text, capacity);
+  const int error = SYSCTL_OUT(req, text, length);
+  IOFreeData(text, capacity);
+  return error;
+}
+static const char d_panel[] BDE_DC = "The built-in panel's refresh rate, measured now, and its timing registers (read-only)";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_panel, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+            NULL, 0, unixnu_panel, "A", d_panel);
+
 extern size_t qcom_dwc3_format_diag(char *out, size_t capacity) __attribute__((weak_import));
 static int unixnu_usb_diag SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
@@ -869,6 +897,52 @@ static int unixnu_fast_charge SYSCTL_HANDLER_ARGS {
 static const char d_fast_charge[] BDE_DC = "Fast charging, until the next restart (0=off, 1=on as at the start, 2=Xiaomi's chargers only, 3=PPS without Xiaomi's handshake; 11 to 13 the same with the battery counted 10 degrees warmer)";
 SYSCTL_PROC(_kern, OID_AUTO, fastcharge, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_fast_charge, "I",
             d_fast_charge);
+
+// CpuFreqProbe.cpp: kern.sched_profile, typed on the tablet.
+extern int liuqin_sched_profile(int set, int value) __attribute__((weak_import));
+static int unixnu_sched_profile SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&liuqin_sched_profile) return ENOTSUP;
+  int value = liuqin_sched_profile(0, 0);
+  const int error = sysctl_handle_int(oidp, &value, 0, req);
+  if (error || !req->newptr) return error;
+  const int auth = unixnu_require_root(req);
+  if (auth) return auth;
+  return liuqin_sched_profile(1, value) < 0 ? EINVAL : 0;
+}
+static const char d_sched_profile[] BDE_DC = "Rules for the CPU and GPU clocks, until the next restart (0=as up to 0.4.10, 1=for the SM8475, 2=as 1 with core 7 kept for GPU work)";
+SYSCTL_PROC(_kern, OID_AUTO, sched_profile, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_sched_profile, "I", d_sched_profile);
+
+// LiuqinVideo.cpp: kern.hwencoder, typed on the tablet.
+extern int liuqin_video_encoder(int set, int value) __attribute__((weak_import));
+static int unixnu_hwencoder SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&liuqin_video_encoder) return ENOTSUP;
+  int value = liuqin_video_encoder(0, 0);
+  const int error = sysctl_handle_int(oidp, &value, 0, req);
+  if (error || !req->newptr) return error;
+  const int auth = unixnu_require_root(req);
+  if (auth) return auth;
+  return liuqin_video_encoder(1, value) < 0 ? EINVAL : 0;
+}
+static const char d_hwencoder[] BDE_DC = "Video encoder of the chip, until the next restart (0=off, 1=on; for tests 3=pictures copied only, +4=slow clock, +8=power held, +16=firmware messages, +32=one stage, +64=one pipe)";
+SYSCTL_PROC(_kern, OID_AUTO, hwencoder, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_hwencoder, "I", d_hwencoder);
+
+// LiuqinVideo.cpp: kern.hwvideo_diag, the video processor's state as text; it changes nothing and names no file.
+extern size_t liuqin_video_diag(char *out, size_t capacity) __attribute__((weak_import));
+static int unixnu_hwvideo_diag SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!&liuqin_video_diag) return ENOTSUP;
+  const size_t capacity = 32768u;
+  char *text = IOMallocData(capacity);
+  if (!text) return ENOMEM;
+  const size_t length = liuqin_video_diag(text, capacity);
+  const int error = SYSCTL_OUT(req, text, length);
+  IOFreeData(text, capacity);
+  return error;
+}
+static const char d_hwvideo_diag[] BDE_DC = "State of the video processor: its firmware's messages, faults, the last commands and buffers";
+SYSCTL_PROC(_kern, OID_AUTO, hwvideo_diag, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_hwvideo_diag, "A", d_hwvideo_diag);
 
 static int unixnu_kb_backlight SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
@@ -1323,6 +1397,10 @@ extern volatile uint32_t native_gpu_dcvs_extra[5] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_llcc[16] __attribute__((weak_import));
 extern volatile uint32_t sheng_edge_cross_type_steals[2] __attribute__((weak_import));
 extern volatile uint32_t sheng_edge_idle_beside_excess[2] __attribute__((weak_import));
+extern volatile uint32_t sheng_edge_bg_spills __attribute__((weak_import));
+extern volatile uint32_t sheng_edge_df_spills __attribute__((weak_import));
+extern volatile uint32_t sheng_edge_df_steals __attribute__((weak_import));
+extern volatile uint32_t sheng_edge_idle_beside_queued[2][8] __attribute__((weak_import));
 extern volatile int32_t sheng_sleep_stats[8] __attribute__((weak_import));
 extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
 extern unsigned sheng_thermal_row(unsigned index, char *row, unsigned size) __attribute__((weak_import));
@@ -1487,9 +1565,17 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
     DD_PUT(f_ifpc, ip[0], ip[1], ip[2], ip[3], ip[4], ip[5], ip[6], ip[7], ip[8], ip[9], ip[10], ip[11]);
   }
   if (&sheng_edge_cross_type_steals && &sheng_edge_idle_beside_excess) {
-    static const char f_edge[] BL_DC_STR = "[edge] steals E=%u P=%u idle_beside_excess E=%u P=%u\n";
+    static const char f_edge[] BL_DC_STR = "[edge] steals E=%u P=%u idle_beside_excess E=%u P=%u background_to_P=%u default_to_E=%u fetched=%u\n";
     DD_PUT(f_edge, sheng_edge_cross_type_steals[0], sheng_edge_cross_type_steals[1],
-           sheng_edge_idle_beside_excess[0], sheng_edge_idle_beside_excess[1]);
+           sheng_edge_idle_beside_excess[0], sheng_edge_idle_beside_excess[1],
+           &sheng_edge_bg_spills ? sheng_edge_bg_spills : 0, &sheng_edge_df_spills ? sheng_edge_df_spills : 0,
+           &sheng_edge_df_steals ? sheng_edge_df_steals : 0);
+    // What waited on P each time an E core went idle: fixed priority, FG, IN, default, utility, background, none of them, E's own.
+    if (&sheng_edge_idle_beside_queued) {
+      static const char f_edge_q[] BL_DC_STR = "[edge idle E] fp=%u fg=%u in=%u df=%u ut=%u bg=%u none=%u own=%u\n";
+      const volatile uint32_t *q = sheng_edge_idle_beside_queued[0];
+      DD_PUT(f_edge_q, q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);
+    }
   }
   if (&sheng_thermal_row) {
     char trow[256];

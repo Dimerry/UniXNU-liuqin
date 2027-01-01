@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include "machine_code.h"
+#include "read_ahead.h"
 
 #include <algorithm>
 #include <mutex>
@@ -35,15 +36,6 @@ CodeGenerator::~CodeGenerator() { tu_compiler_finish(&state->compiler); }
 const nir_shader_compiler_options *CodeGenerator::options() const { return ir3_get_compiler_options(state->compiler.ir3); }
 
 namespace {
-
-// Slots of the argument record lead to descriptors that exist whether or not the code that uses them runs.
-bool fromRecord(nir_def *slot) {
-    auto scalar = nir_scalar_resolved(slot, 0);
-    while (nir_scalar_is_alu(scalar) && (nir_scalar_alu_op(scalar) == nir_op_u2u32 || nir_scalar_alu_op(scalar) == nir_op_u2u64 || nir_scalar_alu_op(scalar) == nir_op_iadd))
-        scalar = nir_scalar_chase_alu_src(scalar, 0);
-    return nir_scalar_is_intrinsic(scalar) && nir_scalar_intrinsic_op(scalar) == nir_intrinsic_load_deref &&
-           (nir_intrinsic_access(nir_instr_as_intrinsic(nir_def_instr(scalar.def))) & ACCESS_CAN_SPECULATE);
-}
 
 nir_def *descriptor(nir_builder *b, nir_def *slot) {
     return nir_bindless_resource_ir3(b, 32, slot, .desc_set = 0, .access = fromRecord(slot) ? ACCESS_CAN_SPECULATE : gl_access_qualifier(0));
@@ -122,6 +114,7 @@ unsigned CodeGenerator::generate(std::vector<nir_shader *> shaders, const shader
         if (which == MESA_SHADER_COMPUTE) orderThreads(s);
         NIR_PASS(_, s, nir_shader_instructions_pass, useDescriptors, nir_metadata_control_flow, nullptr);
         tu_preprocess_nir(&compiler, s, &k);
+        readAhead(s);
     }
 
     // All waves of a threadgroup that has barriers are on the core at once: with 1024 threads each has 12 registers, with 256 the 48 that code

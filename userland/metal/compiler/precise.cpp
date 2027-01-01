@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include "precise.h"
 
+#include <algorithm>
 #include <cmath>
 #include <initializer_list>
 #include <iterator>
@@ -52,6 +53,16 @@ Wave waveInQuadrant(nir_builder *b, nir_def *r, nir_def *quadrant) {
 }
 
 }  // namespace
+
+nir_def *keptFromZero(nir_builder *b, nir_def *x) {
+    if (x->bit_size != 16 || !nir_def_is_const(x)) return x;
+    nir_const_value lanes[NIR_MAX_VEC_COMPONENTS];
+    std::copy_n(nir_def_as_load_const(x)->value, x->num_components, lanes);
+    constexpr uint16_t leastNormal = 0x0400;
+    for (unsigned i = 0; i < x->num_components; ++i)
+        if (lanes[i].u16 && lanes[i].u16 < leastNormal) lanes[i].u16 = leastNormal;
+    return nir_build_imm(b, x->num_components, 16, lanes);
+}
 
 nir_def *divide(nir_builder *b, nir_def *x, nir_def *y) {
     Exact exact(b);

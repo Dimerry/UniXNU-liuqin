@@ -15,6 +15,9 @@
 #   vendor/firmware/a730_zap.mdt
 #   vendor/firmware/a730_zap.b00..b02
 #
+# Video (VPU 2.0; scripts/stage-liuqin-video-firmware.py fetches it by its SHA-256 and puts it into the Data addon):
+#   vendor/firmware/vpu20_4v.mbn
+#
 # Wi-Fi (QCA6490):
 #   vendor/firmware/qca6490/amss.bin
 #   vendor/firmware/qca6490/m3.bin

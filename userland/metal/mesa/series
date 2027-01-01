@@ -28,3 +28,4 @@
 0027-tu-Draw-with-packets-from-memory-on-A7XX.patch
 0028-ir3-Go-on-after-a-block-that-is-jumped-over-went.patch
 0029-tu-Wait-for-earlier-draws-without-the-fence-of-a-pass.patch
+0030-tu-Let-the-caller-ask-how-a-render-pass-is-drawn.patch

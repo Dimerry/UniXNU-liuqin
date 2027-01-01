@@ -2,6 +2,7 @@
 // What is encoded for one command buffer, of Metal 3 or of Metal 4: the commands, what they need and wait for, and why they cannot run.
 #pragma once
 #import "Barriers.h"
+#import "PassLog.h"
 #import "Upkeep.h"
 
 #include <os/lock.h>
@@ -38,6 +39,10 @@ public:
     void waitForFence(AdrenoFence *fence, Units before);
 
     void close();                                      // before it is submitted
+    void timed(PassLog::Pass pass) { _passes.push_back(std::move(pass)); }
+    bool logsPasses() const { return _logsPasses; }
+    // How the passes are drawn: null when it is found out for each kind of pass, as in the compositor.
+    std::optional<adreno::Drawing> drawing() const { return _drawing; }
     const std::vector<Segment> &segments() const { return _segments; }
     const std::vector<AdrenoResidencySet *> &residencySets() const { return _residencySets; }
 
@@ -55,8 +60,13 @@ private:
     std::vector<AdrenoResidencySet *> _residencySets;
     NSError *_Nullable _failure = nil;
     Slice _times = {};                                 // the GPU's, when it starts and when it is done
+    std::vector<PassLog::Pass> _passes;                // see PassLog.h
+    bool _logsPasses = false;
+    std::optional<adreno::Drawing> _drawing = adreno::Drawing::Own;
     os_unfair_lock _lock = OS_UNFAIR_LOCK_INIT;
 };
+
+DrawingChoice &drawingChoice();                        // of the process
 
 NSError *commandBufferError(MTLCommandBufferError code, NSString *text);
 
