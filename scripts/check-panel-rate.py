@@ -276,7 +276,12 @@ def main():
         # The barrier is this processor's own; the check runs on others too.
         (folder / 'LiuqinPanelRate.cpp').write_text((ROOT / 'package/LiuqinPanelRate.cpp').read_text().replace('"dsb sy"', '""'))
         (folder / 'test.cpp').write_text(TEST.replace('METHODS', methods).replace('MODE', mode))
-        subprocess.run(['c++', '-std=c++20', '-Wall', '-Wextra', '-Werror', '-Wno-address', '-Wno-unused-parameter', '-Wno-unused-variable', '-Wno-volatile', '-Dweak_import=weak', '-g', '-fsanitize=address,undefined',
+        flags = ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-Wno-address', '-Wno-unused-parameter', '-Wno-unused-variable']
+        probe = subprocess.run(['c++', '-Werror', '-Wno-volatile', '-x', 'c++', '-fsyntax-only', '-'],
+                               input='', text=True, capture_output=True)
+        if probe.returncode == 0:
+            flags.append('-Wno-volatile')
+        subprocess.run(['c++', *flags, '-Dweak_import=weak', '-g', '-fsanitize=address,undefined',
                         '-I', folder, '-I', ROOT / 'package', folder / 'test.cpp', '-o', folder / 'test'], check=True)
         subprocess.run([folder / 'test'], check=True)
 
