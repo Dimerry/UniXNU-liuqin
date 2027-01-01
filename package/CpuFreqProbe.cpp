@@ -83,6 +83,8 @@ extern volatile uint32_t native_keyboard_input_count __attribute__((weak_import)
 extern volatile uint32_t native_heat_limit_pm[4] __attribute__((weak_import));   // ThermalProbe.cpp
 uint64_t sheng_cpu_idle_mach(int cpu);
 void sheng_wifi_awdl_panel_power(int on) __attribute__((weak_import));   // WifiAwdl.cpp
+extern volatile uint32_t sheng_power_mode __attribute__((weak_import));   // ThermalProbe.cpp: 1 is Low Power Mode
+void sheng_ext_display_stats(uint32_t out[12]) __attribute__((weak_import));   // ShengExternalDisplay.cpp
 void sheng_sched_note_gpu_client_thread(void) __attribute__((weak_import));   // sheng-edge-prime-cpu.patch
 void liuqin_gpu_work(void);
 extern uint32_t liuqin_gpu_asleep __attribute__((weak_import));   // PongAdrenoPlatform.cpp: its governor rests
@@ -298,6 +300,13 @@ uint32_t userInputs() {
     return (&native_hid_input_events ? native_hid_input_events[6] : 0) + (&native_keyboard_input_count ? native_keyboard_input_count : 0);
 }
 
+// The frames the external display was given.
+uint32_t externalFrames() {
+    uint32_t stats[12] = {};
+    if (&sheng_ext_display_stats) sheng_ext_display_stats(stats);
+    return stats[8];
+}
+
 void governorThread(void *, wait_result_t) {
     uint64_t lastIdle[kCpus] = {}, lastT = mach_absolute_time();
     for (unsigned c = 0; c < kCpus; ++c) lastIdle[c] = sheng_cpu_idle_mach((int)c);
@@ -321,6 +330,7 @@ void governorThread(void *, wait_result_t) {
     lq_l3 l3 = {};
     lq_calm calm = {};
     uint32_t jobs = liuqin_gpu_jobs, touchesNew = touches;
+    uint32_t external = externalFrames(), externalRecent = 0;    // a bit for each of the last windows, set when it got one
     uint64_t inputEnd = 0, gestureEnd = 0, inputAbs = 0, gestureAbs = 0;
     nanoseconds_to_absolutetime((uint64_t)LQ_CPU_INPUT_MS * 1000000, &inputAbs);
     nanoseconds_to_absolutetime((uint64_t)LQ_CPU_GESTURE_MS * 1000000, &gestureAbs);
@@ -390,7 +400,11 @@ void governorThread(void *, wait_result_t) {
         native_cpufreq_rec rec = {};
         rec.abs = t;
         rec.flags = (boost ? 1 : 0) | (framing ? 2 : 0);
-        const lq_cpu_scene scene = {t < inputEnd, framing || (!screenOff && t < gestureEnd), screenOff};
+        const uint32_t externalNow = externalFrames();
+        externalRecent = ((externalRecent << 1) | (externalNow != external)) & 0xff;
+        external = externalNow;
+        const lq_cpu_scene scene = {t < inputEnd, framing || (!screenOff && t < gestureEnd), screenOff,
+                                    !screenOff && !(&sheng_power_mode && sheng_power_mode == 1) && __builtin_popcount(externalRecent) >= 4};
         uint32_t ratio[3] = {}, busy32[3] = {(uint32_t)busy[0], (uint32_t)busy[1], (uint32_t)busy[2]};
         uint32_t busiest = 0;   // work of the busiest core, per mille of what its group can do at its highest clock
         IOLockLock(gLock);

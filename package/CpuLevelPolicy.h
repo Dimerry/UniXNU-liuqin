@@ -8,7 +8,9 @@
  * here are named by what they cost on the tablet at hand:
  *   ease    the highest level whose voltage squared is at most 1.15 times the lowest one's: work done here costs little more than work
  *           done slower. The floor while frames are drawn or somebody touches the screen.
- *   brisk   the highest at most 2 times it: what the start of an input gets, and the first window that finds a core full.
+ *   brisk   the highest at most 2 times it: what the start of an input gets, and the first window that finds a core full. The floor of the
+ *           large cores while an external display gets frames, too: one thread of WindowServer then draws for both, one after the other, and
+ *           what it does not finish in time is late on both (0.5.23: 8.5 of 10 s of it, at half the X2's highest clock).
  * A load that goes on gets the highest level in the second full window, 32 ms after it began. Without a believable table of voltages the
  * two are 55 and 80 % of the highest clock. */
 #ifndef LIUQIN_CPU_LEVEL_POLICY_H
@@ -76,6 +78,7 @@ struct lq_cpu_scene {
     int input;       /* the first LQ_CPU_INPUT_MS of a gesture */
     int active;      /* frames are drawn, or a gesture goes on */
     int screen_off;
+    int second;      /* an external display gets new frames, too */
 };
 
 /* The level after a window in which the group's busiest core worked busy_pm per mille of the time at level cur. */
@@ -105,6 +108,7 @@ static inline unsigned lq_cpu_level_next(struct lq_cpu_group *g, const struct lq
     /* The small cores do the background's work: they need no head start, only a clock that does not hold a frame up. */
     if (scene->input && group && want < t->brisk) want = t->brisk;
     if (scene->active && (g->part || !group) && want < t->ease) want = t->ease;
+    if (scene->second && group && g->part && want < t->brisk) want = t->brisk;
     return want;
 }
 
@@ -115,7 +119,7 @@ static inline unsigned lq_l3_next(struct lq_l3 *s, const uint32_t *khz, unsigned
                                   const uint32_t busy_pm[LQ_CPU_GROUPS], const struct lq_cpu_scene *scene)
 {
     if (!count) return 0;
-    uint32_t pm = scene->screen_off ? 0 : scene->input ? 800 : scene->active ? 550 : 300;
+    uint32_t pm = scene->screen_off ? 0 : scene->input || scene->second ? 800 : scene->active ? 550 : 300;
     for (unsigned g = 0; g < LQ_CPU_GROUPS; ++g)
         if (busy_pm[g] >= LQ_CPU_QUIET_PM && ratio_pm[g] > pm) pm = ratio_pm[g];
     unsigned want = 0;

@@ -29,7 +29,7 @@ static struct lq_cpu_table table(unsigned n, uint32_t first, uint32_t last, uint
     return t;
 }
 int main(void) {
-    const struct lq_cpu_scene still = {0, 0, 0}, frames = {0, 1, 0}, input = {1, 1, 0}, off = {0, 0, 1};
+    const struct lq_cpu_scene still = {0, 0, 0, 0}, frames = {0, 1, 0, 0}, input = {1, 1, 0, 0}, off = {0, 0, 1, 0}, both = {0, 1, 0, 1};
     struct lq_cpu_table t = table(20, 633600, 2745600, 560, 1000);
     check(lq_cpu_table_finish(&t) == 1, "voltages believed");
     check(t.ease < t.brisk && t.brisk < t.count - 1, "in order, below the top");
@@ -69,6 +69,11 @@ int main(void) {
     check(lq_cpu_level_next(&g, &t, 0, 0, 20, &frames) == t.ease, "the small cores always");
     memset(&g, 0, sizeof g);
     check(lq_cpu_level_next(&g, &t, 1, 0, 0, &input) == t.brisk && lq_cpu_level_next(&g, &t, 0, 0, 0, &input) == t.ease, "input");
+    memset(&g, 0, sizeof g);
+    check(lq_cpu_level_next(&g, &t, 1, 0, 20, &both) == 0, "an external display: a group beside the frame has no floor");
+    check(lq_cpu_level_next(&g, &t, 1, 0, 150, &both) == t.brisk, "one that draws is brisk");
+    for (unsigned i = 0; i < LQ_CPU_KEEP; ++i) l = lq_cpu_level_next(&g, &t, 1, t.brisk, 0, &both);
+    check(!l && lq_cpu_level_next(&g, &t, 0, 0, 150, &both) == t.ease, "until it rests; the small cores stay at ease");
     memset(&g, 0, sizeof g);
     for (unsigned i = 0; i < 9; ++i) check(lq_cpu_level_next(&g, &t, 1, 19, 1000, &off) == t.ease, "screen off: no more than ease");
     /* A steady load settles where the core is about four fifths busy, and does not swing. */
@@ -182,6 +187,9 @@ uint32_t liuqin_gpu_asleep;
 static unsigned gNotes;
 void sheng_sched_note_gpu_client_thread(void) {++gNotes;}
 void sheng_wifi_awdl_panel_power(int) {}
+volatile uint32_t sheng_power_mode;
+static bool gExternal; static uint32_t gFlips;
+void sheng_ext_display_stats(uint32_t out[12]) {memset(out, 0, 48); out[8] = gFlips;}
 void liuqin_memory_speed(uint32_t, int, int, uint64_t) {}
 static double gIdle[8], gBacklog[8]; static uint64_t gEnd;
 // What the tablet is doing: work in MHz x ms.
@@ -203,7 +211,7 @@ void pass(uint64_t ms, bool byJob) {
         bool job = false;
         if (gScene.keyMs && now >= gNextKey) {gNextKey = now + gScene.keyMs; native_keyboard_input_count = native_keyboard_input_count + 1;}
         if (gScene.frameMs && now >= gNextFrame) {
-            gNextFrame = now + gScene.frameMs; ++gFrames; job = true;
+            gNextFrame = now + gScene.frameMs; ++gFrames; job = true; gFlips += gExternal;
             for (int c = 0; c < 8; ++c) gBacklog[c] += gScene.frameWork[c];
         }
         double late = 0;
@@ -264,6 +272,20 @@ int main(int argc, char **argv) {
     Scene late = scenes[1].s; late.keyMs = 0;
     const Result first = play(late, 1, 0.03);
     check(first.mhz[0] >= lval(0, gTable[0].ease) * 19.2 - 1, "the first frame");
+    // WindowServer's one thread draws for two displays: less waits with the floor of an external display, and it ends with its frames.
+    const Scene two = {{.05, .02, .02, .02}, {1000, 0, 0, 0, 800, 0, 0, 9000}, 8, 0};
+    const Result without = play(two, 1, 10);
+    gExternal = true;
+    const Result with = play(two, 1, 10), old = play(two, 0, 10);
+    sheng_power_mode = 1;
+    const Result saving = play(two, 1, 10);
+    sheng_power_mode = 0;
+    check(saving.energy <= without.energy * 1.01, "no such floor in Low Power Mode");
+    gExternal = false;
+    printf("two displays         energy %3.0f %% of without the floor; work waits %.2f ms (without %.2f, old rules %.2f), at most %.1f (%.1f)\n",
+           with.energy * 100 / without.energy, with.late, without.late, old.late, with.most, without.most);
+    check(with.late < without.late && with.mhz[2] >= lval(2, gTable[2].brisk) * 19.2 - 1, "two displays");
+    check(play(scenes[0].s, 1, 1).mhz[2] < gTable[2].khz[gTable[2].ease] / 1000.0, "the floor ends");
     // The heat limit is above all.
     for (unsigned u = 0; u < 3; ++u) native_heat_limit_pm[u] = 400;
     const Result hot = play(scenes[3].s, 1, 1);

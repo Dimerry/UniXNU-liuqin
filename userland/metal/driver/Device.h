@@ -53,6 +53,7 @@ class Submissions;
 @end
 
 void logRefusal(NSString *what);                       // once per text and process, to the unified log
+void meetDeadlines();                                                                  // for WindowServer's threads between the GPU and a screen
 void startThread(const char *name, std::function<void()> run);              // with the priority of what a user waits for
 
 // Methods that have nothing behind them: a command, which fails its command buffer naming itself, and one that makes an object, which
