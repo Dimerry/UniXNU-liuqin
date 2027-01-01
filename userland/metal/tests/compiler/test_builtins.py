@@ -329,6 +329,21 @@ after:
                 want = [result(a, b) & 0xffffff for a, b in pairs]
                 self.assertEqual([want, [signed(w) for w in want], [int(signed(w) < signed(b)) for w, (_, b) in zip(want, pairs)]], got)
 
+    def test_halves_that_the_hardware_takes_for_zero(self):
+        """A divisor kept from zero with a half below the least normal one stays away from it, and a half divides by any other."""
+        alphas = [0.0, 1.0, 0.5, 65504.0]
+        got = self.evaluate("""%a = call fast half @air.fmax.f16(half %x0, half 0xH0100)
+%r0 = fdiv fast half 0xH3C00, %a
+%b = fadd fast half %x0, 0xH0011
+%r1 = fdiv fast half 0xH7BFF, %b
+%v = insertelement <2 x half> <half 0xH0000, half 0xH0000>, half %x0, i32 0
+%c = call fast <2 x half> @air.clamp.v2f16(<2 x half> %v, <2 x half> <half 0xH0001, half 0xH0001>, <2 x half> <half 0xH3C00, half 0xH3C00>)
+%r2 = extractelement <2 x half> %c, i32 1""", [H], [H] * 3, [alphas], """declare half @air.fmax.f16(half, half)
+declare <2 x half> @air.clamp.v2f16(<2 x half>, <2 x half>, <2 x half>)""")
+        self.assertEqual([2.0 ** 14, 1.0, 2.0, 2.0 ** -16], got[0])
+        self.assertEqual([inf, 65504.0, inf, 1.0], got[1])
+        self.assertEqual([2.0 ** -14] * 4, got[2])
+
     def test_types_without_a_register(self):
         """Those that LLVM's own passes make of others, each cast from one that there is and back."""
         for whole, given in (('<3 x i64>', '<6 x i32>'), ('<3 x i32>', '<12 x i8>'), ('<4 x i32>', 'i128')):

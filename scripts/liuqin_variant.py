@@ -168,10 +168,10 @@ def prepare(repo, ram_gb, destination):
     shutil.copy2(repo / 'unixnu.lock', destination / 'unixnu.lock')
     map_target = destination / MEMORY_MAP
     map_target.write_text(memory_map_path(repo, ram_gb).read_text())
-    # Share downloaded firmware and Wi-Fi sources with the main checkout.
+    # Share downloaded firmware and the Wi-Fi and video sources with the main checkout.
     cache = destination / '.cache'
     cache.mkdir()
-    for name in ('firmware', 'liuqin-wifi'):
+    for name in ('firmware', 'liuqin-wifi', 'liuqin-video'):
         source = repo / '.cache' / name
         source.mkdir(parents=True, exist_ok=True)
         (cache / name).symlink_to(source)
