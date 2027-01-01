@@ -21,8 +21,8 @@ cd source
 | `scripts/build-mac.sh images` | 从 Apple 下载 macOS 27.3（26C5035r）的系统文件并解密，约 14 GB |
 | `scripts/build-mac.sh driver` | 编译显卡驱动 |
 | `scripts/build-mac.sh system` | 做系统镜像 `first-start/userdata-root.simg` 和它的校验表，约 17 GB |
-| `scripts/build-mac.sh pack 0.1.5` | 做安装包里和 macOS 有关的部分 `pack/0.1.5` |
-| `LIUQIN_RAM_GB=8 scripts/build-mac.sh pack 0.1.5` | 可选，在上一步之后：把 8 GB 内存的版本加进同一个 `pack/0.1.5`，见[别的机型](#别的机型) |
+| `scripts/build-mac.sh pack 0.1.5` | 做安装包里和 macOS 有关的部分 `pack/0.1.5`（默认 8 GB + 128 GB 天马屏） |
+| `LIUQIN_RAM_GB=12 scripts/build-mac.sh pack 0.1.5` | 可选，在上一步之后：把 12 GB 内存的版本加进同一个 `pack/0.1.5`，见[别的机型](#别的机型) |
 | `scripts/build-mac.sh account` | 只有从 Mac 启动才要：平板的账户，默认 `admin` / `admin`，想自己定就用 `account custom` |
 | `scripts/build-mac.sh boot 名字` | 只有从 Mac 启动才要：启动镜像 `first-start/boot-名字.img` |
 
@@ -126,7 +126,7 @@ tools/env/bin/python3 source/scripts/liuqin-usb-log.py --output start.log --seco
 
 # 板级配置
 
-本仓库是 [UniXNU](https://github.com/UniXNU/UniXNU) 的一个设备仓库（Format 2），从 [Dimerry/UniXNU-liuqin](https://github.com/Dimerry/UniXNU-liuqin) `9b65699` 开始，改成了 12 GB + 256 GB、华星屏的机型。系统是 macOS 27.3 测试版（`26C5035r`，arm64e）。各项功能的状态在[首页](../README.md#支持状态)，逐次启动的记录在 [reports/ram-starts.md](../reports/ram-starts.md)，每一部分的依据和限制在 `porting.toml`。
+本仓库是 [UniXNU](https://github.com/UniXNU/UniXNU) 的一个设备仓库（Format 2），从 [Dimerry/UniXNU-liuqin](https://github.com/Dimerry/UniXNU-liuqin) `9b65699` 开始；默认构建为 8 GB + 128 GB 天马屏，12 GB + 256 GB 华星屏和 16 GB 仍作为变体保留。系统是 macOS 27.3 测试版（`26C5035r`，arm64e）。各项功能的状态在[首页](../README.md#支持状态)，逐次启动的记录在 [reports/ram-starts.md](../reports/ram-starts.md)，每一部分的依据和限制在 `porting.toml`。
 
 ## 别的机型
 
@@ -138,17 +138,17 @@ tools/env/bin/python3 source/scripts/liuqin-usb-log.py --output start.log --seco
 | 存储 | 安装程序按实际容量划分区、选数据卷的大小。不用另外构建 |
 | 内存（12 GB、8 GB、16 GB） | 引导固件的内存表和内核的内存窗口是编译进去的，所以每种内存要构建一次，放进同一个安装包 |
 
-带 8 GB、16 GB 版本的安装包，先照常做 12 GB 的 `pack`，再各加一次：
+默认先构建 8 GB；带 12 GB、16 GB 版本的安装包，再各加一次：
 
 ```sh
 scripts/build-mac.sh pack 0.1.5
-LIUQIN_RAM_GB=8 scripts/build-mac.sh pack 0.1.5
+LIUQIN_RAM_GB=12 scripts/build-mac.sh pack 0.1.5
 LIUQIN_RAM_GB=16 scripts/build-mac.sh pack 0.1.5
 ```
 
-后两条把 8 GB、16 GB 版本作为和 12 GB 版本的差别存进 `pack/0.1.5/memory-8/` 和 `memory-16/`，安装包每种大约多几 MB。只做第一条也可以，别的内存的平板会看到“没有适合这台平板的版本”。支持哪些机型写在 `installer.json` 的 `models` 里，平板检查更新时先看它再下载。
+后两条把 12 GB、16 GB 版本作为和 8 GB 版本的差别存进 `pack/0.1.5/memory-12/` 和 `memory-16/`，安装包每种大约多几 MB。只做第一条也可以，别的内存的平板会看到“没有适合这台平板的版本”。支持哪些机型写在 `installer.json` 的 `models` 里，平板检查更新时先看它再下载。
 
-`LIUQIN_RAM_GB=8` 也能用在 `boot` 和 `system` 前面，做从 Mac 启动用的 8 GB + 128 GB 天马屏镜像；`scripts/package.sh` 的 `--ram 8gb` 是同一件事。它在 `build/liuqin-device-8gb` 生成一个临时设备目录，合并 `variants/8gb.toml`（`touch-fw=1`、128 GB `userdata`、`data_gib=80`、4 GiB owned window）和 `variants/8gb/MemoryMapLib.c`，默认文件不变。对应的检查用同一个环境变量：`LIUQIN_RAM_GB=8 python3 scripts/check-low-memory.py`。
+`boot` 和 `system` 默认构建 8 GB + 128 GB 天马屏镜像；`scripts/package.sh` 的 `--ram 8gb` 是同一件事。它在 `build/liuqin-device-8gb` 生成一个临时设备目录，合并 `variants/8gb.toml`（`touch-fw=1`、128 GB `userdata`、`data_gib=80`、4 GiB owned window）和 `variants/8gb/MemoryMapLib.c`，仓库里基础的 `board.toml` 仍是 12 GB 参考配置。`LIUQIN_RAM_GB=12` 选择 12 GB 参考配置。对应的检查默认也是 8 GB：`python3 scripts/check-low-memory.py`，或 `LIUQIN_RAM_GB=12 python3 scripts/check-low-memory.py`。
 
 8 GB 的内存表来自 [#6](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/6)，跟着一台 8 GB 平板的 Bootloader 给出的内存节点走；[#10](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/10) 的另一份没有采用。天马屏在安装时换固件的做法来自 [#8](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/8)。这些都没有在项目自己的平板上试过。
 

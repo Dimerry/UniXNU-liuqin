@@ -13,6 +13,7 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
+#import "LiuqinCameraClient.h"
 #include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -455,6 +456,59 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
 }
 @end
 
+#pragma mark - Recording crop overlay (16:9 inside the 4:3 preview)
+
+@interface LiuqinRecordingCropOverlay : NSView
+@property(nonatomic) BOOL portrait;
+@end
+@implementation LiuqinRecordingCropOverlay
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) self.hidden = YES;
+    return self;
+}
+- (NSView *)hitTest:(NSPoint)point { (void)point; return nil; }
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    const NSRect b = self.bounds;
+    if (b.size.width < 1.0 || b.size.height < 1.0) return;
+    NSRect crop;
+    if (_portrait) {
+        const CGFloat cw = round(b.size.height * 9.0 / 16.0);
+        crop = NSMakeRect(round((b.size.width - cw) / 2.0), 0.0, cw, b.size.height);
+    } else {
+        const CGFloat ch = round(b.size.width * 9.0 / 16.0);
+        crop = NSMakeRect(0.0, round((b.size.height - ch) / 2.0), b.size.width, ch);
+    }
+    [[NSColor colorWithSRGBRed:4.0 / 255.0 green:6.0 / 255.0 blue:9.0 / 255.0 alpha:0.62] setFill];
+    if (_portrait) {
+        NSRectFill(NSMakeRect(0.0, 0.0, crop.origin.x, b.size.height));
+        NSRectFill(NSMakeRect(NSMaxX(crop), 0.0, b.size.width - NSMaxX(crop), b.size.height));
+    } else {
+        NSRectFill(NSMakeRect(0.0, 0.0, b.size.width, crop.origin.y));
+        NSRectFill(NSMakeRect(0.0, NSMaxY(crop), b.size.width, b.size.height - NSMaxY(crop)));
+    }
+    NSBezierPath *border = [NSBezierPath bezierPathWithRect:NSInsetRect(crop, 0.5, 0.5)];
+    border.lineWidth = 1.5;
+    const CGFloat dash[2] = {6.0, 4.0};
+    [border setLineDash:dash count:2 phase:0.0];
+    [[NSColor colorWithSRGBRed:1.0 green:0.94 blue:0.72 alpha:0.85] setStroke];
+    [border stroke];
+
+    NSString *tag = @"录像 16:9";
+    NSDictionary *attrs = @{
+        NSFontAttributeName: LiuqinChineseFont(11.0, NSFontWeightSemibold),
+        NSForegroundColorAttributeName: LiuqinColor(255, 242, 210, 0.96),
+    };
+    const NSSize ts = [tag sizeWithAttributes:attrs];
+    const NSRect pill = NSMakeRect(crop.origin.x + 10.0, NSMaxY(crop) - ts.height - 16.0, ts.width + 16.0, ts.height + 8.0);
+    NSBezierPath *pillPath = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:7.0 yRadius:7.0];
+    [LiuqinColor(8, 11, 16, 0.72) setFill];
+    [pillPath fill];
+    [tag drawAtPoint:NSMakePoint(pill.origin.x + 8.0, pill.origin.y + 4.0) withAttributes:attrs];
+}
+@end
+
 #pragma mark - Toast / status
 
 @interface LiuqinToastView : NSView
@@ -536,6 +590,7 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
 #pragma mark - Sidebar background
 
 @interface LiuqinSidebarView : NSView
+@property(nonatomic) BOOL stacked;
 @end
 @implementation LiuqinSidebarView
 - (void)drawRect:(NSRect)dirtyRect {
@@ -545,13 +600,18 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
     NSRectFill(b);
     NSGradient *grad = [[NSGradient alloc] initWithStartingColor:LiuqinColor(32, 38, 47, 0.55) endingColor:LiuqinColor(21, 25, 31, 0.0)];
     [grad drawInRect:NSMakeRect(1.0, b.size.height - 300.0, b.size.width - 1.0, 300.0) angle:90.0];
-    [LiuqinColor(255, 255, 255, 0.065) setFill];
-    NSRectFill(NSMakeRect(0.0, 0.0, 1.0, b.size.height));
-    const CGFloat rowStart = 62.0, rowStep = 84.0;
-    for (int i = 0; i < 4; ++i) {
-        const CGFloat y = b.size.height - (rowStart + i * rowStep + 34.0);
-        [LiuqinColor(255, 255, 255, 0.055) setFill];
-        NSRectFill(NSMakeRect(14.0, y, b.size.width - 28.0, 1.0));
+    if (_stacked) {
+        [LiuqinColor(255, 255, 255, 0.075) setFill];
+        NSRectFill(NSMakeRect(0.0, b.size.height - 1.0, b.size.width, 1.0));
+    } else {
+        [LiuqinColor(255, 255, 255, 0.065) setFill];
+        NSRectFill(NSMakeRect(0.0, 0.0, 1.0, b.size.height));
+        const CGFloat rowStart = 62.0, rowStep = 84.0;
+        for (int i = 0; i < 4; ++i) {
+            const CGFloat y = b.size.height - (rowStart + i * rowStep + 34.0);
+            [LiuqinColor(255, 255, 255, 0.055) setFill];
+            NSRectFill(NSMakeRect(14.0, y, b.size.width - 28.0, 1.0));
+        }
     }
 }
 @end
@@ -861,6 +921,7 @@ static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
     NSImageView *_previewView;
     NSTextField *_statusLabel;
     LiuqinTimerOverlay *_timerOverlay;
+    LiuqinRecordingCropOverlay *_recordCropOverlay;
     LiuqinToastView *_toast;
     LiuqinFocusReticle *_reticle;
     NSTimer *_reticleTimer;
@@ -891,13 +952,11 @@ static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
     BOOL _usingFront;
     NSLock *_tuningLock;
     NSBitmapImageRep *_latest;
-    dispatch_queue_t _queue;
-    dispatch_queue_t _sessionQueue;
-    AVCaptureSession *_session;
-    AVCaptureVideoDataOutput *_output;
+    dispatch_queue_t _captureQueue;
+    LiuqinCameraClient *_rawClient;
+    atomic_bool _rawStop;
+    atomic_int _wantedSensor;
     CIContext *_ciContext;
-    NSArray<AVCaptureDevice *> *_devices;
-    NSString *_currentDeviceID;
     atomic_bool _wantRecording;
     LiuqinVideoRecorder *_recorder;
     atomic_bool _previewActive;
@@ -912,8 +971,10 @@ static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
         _focusLock = [NSLock new];
         _focusX = 0.5;
         _focusY = 0.5;
-        _queue = dispatch_queue_create("org.unixnu.liuqin-camera.capture", DISPATCH_QUEUE_SERIAL);
-        _sessionQueue = dispatch_queue_create("org.unixnu.liuqin-camera.session", DISPATCH_QUEUE_SERIAL);
+        _captureQueue = dispatch_queue_create("org.unixnu.liuqin-camera.raw", DISPATCH_QUEUE_SERIAL);
+        _ciContext = [CIContext context];
+        atomic_init(&_rawStop, false);
+        atomic_init(&_wantedSensor, 1);
         atomic_init(&_wantRecording, false);
         atomic_init(&_previewActive, false);
         LiuqinTuning t = liuqinTuningBuiltinDefaults();
@@ -1087,8 +1148,17 @@ static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
         return;
     }
     NSString *file = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"Liuqin-%@.png", NSUUID.UUID.UUIDString]];
-    NSData *data = [_latest representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-    if (data && [data writeToFile:file options:NSDataWritingAtomic error:&error]) {
+    // Bake the display rotation into the pixels and write no orientation/Exif rotation metadata.
+    CGImageRef cg = _latest.CGImage;
+    CGImageDestinationRef dest = cg ? CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:file],
+                                                                      CFSTR("public.png"), 1, NULL) : NULL;
+    BOOL ok = NO;
+    if (dest && cg) {
+        CGImageDestinationAddImage(dest, cg, NULL);
+        ok = CGImageDestinationFinalize(dest);
+    }
+    if (dest) CFRelease(dest);
+    if (ok) {
         [self showToast:@"照片已保存到 ~/Pictures"];
     } else {
         [self showToast:@"照片保存失败"];
@@ -1100,16 +1170,20 @@ static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
     const BOOL want = !atomic_load(&_wantRecording);
     atomic_store(&_wantRecording, want);
     _recordDot.recording = want;
+    _recordCropOverlay.hidden = !want;
+    [_recordCropOverlay setNeedsDisplay:YES];
     if (want) [_timerOverlay start]; else [_timerOverlay stop];
 }
 - (void)recordingFailed:(NSString *)message {
     atomic_store(&_wantRecording, false);
     [_timerOverlay stop];
+    _recordCropOverlay.hidden = YES;
     _recordDot.recording = NO;
     [self showToast:message ?: @"录像失败"];
 }
 - (void)recordingFinishedWithPath:(NSString *)path ok:(BOOL)ok {
     [_timerOverlay stop];
+    _recordCropOverlay.hidden = YES;
     _recordDot.recording = NO;
     if (ok) [self showToast:@"视频已保存到 ~/Pictures"];
     else [self showToast:path.length ? @"录像未保存（画面为空）" : @"录像失败"];
@@ -1173,23 +1247,96 @@ static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
     const NSRect bounds = _window.contentView.bounds;
     const CGFloat w = bounds.size.width, h = bounds.size.height;
     if (w < 1.0 || h < 1.0) return;
+    const int displayRotation = atomic_load_explicit(&_displayRotation, memory_order_relaxed);
+    const BOOL portrait = (displayRotation == 90 || displayRotation == 270);
+
+    if (portrait) {
+        // Stacked portrait layout: 3:4 preview on top, compact two-column controls below.
+        // The preview has the same physical size as the landscape one rotated (980x735 -> 735x980).
+        const CGFloat previewH = MIN(w * 4.0 / 3.0, h - 250.0);
+        const CGFloat previewW = previewH * 3.0 / 4.0;
+        const CGFloat previewX = (w - previewW) / 2.0;
+        const CGFloat previewY = h - previewH;
+        _previewView.frame = NSMakeRect(previewX, previewY, previewW, previewH);
+        _recordCropOverlay.frame = _previewView.frame;
+        _recordCropOverlay.portrait = YES;
+        [_recordCropOverlay setNeedsDisplay:YES];
+        _timerOverlay.frame = NSMakeRect(previewX + (previewW - 148.0) / 2.0, previewY + previewH - 52.0, 148, 34);
+        _statusLabel.frame = NSMakeRect(previewX + (previewW - 320.0) / 2.0, previewY + (previewH - 36.0) / 2.0, 320, 36);
+
+        const CGFloat panelH = MAX(1.0, previewY);
+        _sidebar.stacked = YES;
+        _sidebar.frame = NSMakeRect(0, 0, w, panelH);
+        const CGFloat margin = 14.0, labelW = 56.0, valueW = 44.0, colGap = 14.0;
+        const CGFloat colW = MAX(160.0, (w - 2.0 * margin - colGap) / 2.0);
+        const CGFloat headerY = panelH - 40.0;
+        const CGFloat rowY0 = headerY - 32.0;
+        const CGFloat rowStep = 31.0;
+
+        _cameraLabel.frame = NSMakeRect(margin, headerY + 11.0, labelW, 18);
+        _rearCameraButton.frame = NSMakeRect(margin + 60.0, headerY + 8.0, 84.0, 24.0);
+        _frontCameraButton.frame = NSMakeRect(margin + 60.0 + 90.0, headerY + 8.0, 84.0, 24.0);
+        _saveButton.frame = NSMakeRect(w - margin - 34.0, headerY + 3.0, 34, 34);
+        _resetButton.frame = NSMakeRect(w - margin - 34.0 - 6.0 - 34.0, headerY + 3.0, 34, 34);
+
+        static const int cellRow[7] = {0, 1, 2, 3, 0, 1, 2};
+        static const int cellCol[7] = {0, 0, 0, 0, 1, 1, 1};
+        for (int k = 0; k < 7; ++k) {
+            const CGFloat cellX = margin + cellCol[k] * (colW + colGap);
+            const CGFloat rowY = rowY0 - cellRow[k] * rowStep;
+            const CGFloat sliderX = cellX + labelW + 4.0;
+            if (k == 0) {
+                const CGFloat autoW = 42.0, valueW0 = 42.0;
+                const CGFloat valueX = cellX + colW - valueW0;
+                const CGFloat autoX = valueX - 4.0 - autoW;
+                _rowLabels[0].frame = NSMakeRect(cellX, rowY, labelW, 20);
+                _wbSlider.frame = NSMakeRect(sliderX, rowY - 2.0, MAX(40.0, autoX - 4.0 - sliderX), 24);
+                _wbAutoButton.frame = NSMakeRect(autoX, rowY - 1.0, autoW, 22);
+                _wbValueLabel.frame = NSMakeRect(valueX, rowY, valueW0, 20);
+            } else if (k == 1) {
+                const CGFloat valueX = cellX + colW - valueW;
+                _rowLabels[1].frame = NSMakeRect(cellX, rowY, labelW, 20);
+                _rgSlider.frame = NSMakeRect(sliderX, rowY - 2.0, MAX(40.0, valueX - 4.0 - sliderX), 24);
+                _rgValueLabel.frame = NSMakeRect(valueX, rowY, valueW, 20);
+            } else {
+                const int i = k - 2;
+                const CGFloat valueX = cellX + colW - valueW;
+                _rowLabels[i + 2].frame = NSMakeRect(cellX, rowY, labelW, 20);
+                _sliders[i].frame = NSMakeRect(sliderX, rowY - 2.0, MAX(40.0, valueX - 4.0 - sliderX), 24);
+                _valueLabels[i].frame = NSMakeRect(valueX, rowY, valueW, 20);
+            }
+        }
+
+        const CGFloat bottomY = 16.0;
+        _rearFlipButton.frame = NSMakeRect(margin, bottomY + 18.0, 40, 40);
+        _flipButton.frame = NSMakeRect(margin + 48.0, bottomY + 18.0, 40, 40);
+        const CGFloat groupW = 76.0 + 16.0 + 36.0;
+        const CGFloat groupX = (w - groupW) / 2.0;
+        _shutter.frame = NSMakeRect(groupX, bottomY, 76, 76);
+        _recordDot.frame = NSMakeRect(groupX + 76.0 + 16.0, bottomY + 20.0, 36, 36);
+        _toast.frame = NSMakeRect(margin, bottomY + 84.0, MAX(80.0, w - 2.0 * margin), 28);
+        [self positionReticle];
+        return;
+    }
 
     const CGFloat minSidebar = 307.0;
     CGFloat sidebarW = w - h * 4.0 / 3.0;
     if (sidebarW < minSidebar) sidebarW = minSidebar;
     if (sidebarW > w - 240.0) sidebarW = MAX(180.0, w * 0.24);
     const CGFloat regionW = MAX(1.0, w - sidebarW);
-    const int displayRotation = atomic_load_explicit(&_displayRotation, memory_order_relaxed);
-    const BOOL portrait = (displayRotation == 90 || displayRotation == 270);
-    const CGFloat imageAspect = portrait ? (9.0 / 16.0) : (16.0 / 9.0);
+    const CGFloat imageAspect = 4.0 / 3.0;
     const CGFloat previewW = MIN(regionW, h * imageAspect);
     const CGFloat previewH = previewW / imageAspect;
     const CGFloat previewY = (h - previewH) / 2.0;
 
     _previewView.frame = NSMakeRect(0, previewY, previewW, previewH);
+    _recordCropOverlay.frame = _previewView.frame;
+    _recordCropOverlay.portrait = NO;
+    [_recordCropOverlay setNeedsDisplay:YES];
     _timerOverlay.frame = NSMakeRect((previewW - 148.0) / 2.0, previewY + previewH - 52.0, 148, 34);
     _statusLabel.frame = NSMakeRect((previewW - 320.0) / 2.0, previewY + (previewH - 36.0) / 2.0, 320, 36);
 
+    _sidebar.stacked = NO;
     _sidebar.frame = NSMakeRect(regionW, 0, sidebarW, h);
     const CGFloat sw = sidebarW, sh = h;
     const CGFloat margin = 14.0, sliderX = 76.0, valueW = 50.0;
@@ -1275,12 +1422,13 @@ static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
     if (atomic_load(&_wantRecording)) {
         atomic_store(&_wantRecording, false);
         [_timerOverlay stop];
+        _recordCropOverlay.hidden = YES;
         _recordDot.recording = NO;
     }
     atomic_store(&_previewActive, false);
     _latest = nil;
     [self showStatus:@"正在切换摄像头…"];
-    [self refreshCameras];
+    atomic_store(&_wantedSensor, _usingFront ? kSm8475CameraFront : kSm8475CameraRear);
 }
 - (void)selectRearCamera:(id)sender {
     (void)sender;
@@ -1337,6 +1485,9 @@ static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
     NSClickGestureRecognizer *click = [[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(previewClicked:)];
     click.numberOfClicksRequired = 1;
     [_previewView addGestureRecognizer:click];
+
+    _recordCropOverlay = [[LiuqinRecordingCropOverlay alloc] initWithFrame:_previewView.frame];
+    [root addSubview:_recordCropOverlay];
 
     _reticle = [[LiuqinFocusReticle alloc] initWithFrame:NSMakeRect(0, 0, 66, 66)];
     _reticle.hidden = YES;
@@ -1498,161 +1649,129 @@ static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
     (void)notification;
     [self buildUI];
     [self applyTuningToSysctl];
-    [self requestCameraAccess];
+    [self startRawCapture];
 }
 
-#pragma mark - Camera (Virtual UVC via AVFoundation)
+#pragma mark - Camera (user-space RAW ISP via Sm8475Camera user client)
 
-static NSArray<AVCaptureDevice *> *liuqinDiscoverCameras(void) {
-    AVCaptureDeviceDiscoverySession *ds = [AVCaptureDeviceDiscoverySession
-        discoverySessionWithDeviceTypes:@[AVCaptureDeviceTypeExternal]
-                              mediaType:AVMediaTypeVideo
-                               position:AVCaptureDevicePositionUnspecified];
-    return [ds.devices sortedArrayUsingComparator:^NSComparisonResult(AVCaptureDevice *a, AVCaptureDevice *b) {
-        const BOOL ar = [a.localizedName localizedCaseInsensitiveContainsString:@"rear"];
-        const BOOL br = [b.localizedName localizedCaseInsensitiveContainsString:@"rear"];
-        if (ar != br) return ar ? NSOrderedAscending : NSOrderedDescending;
-        return [a.localizedName localizedCaseInsensitiveCompare:b.localizedName];
-    }];
+- (void)applyTuningToRawClient:(LiuqinCameraClient *)client {
+    const LiuqinTuning t = [self snapshotTuning];
+    client.exposureCompensation = t.exposure_ev;
+    client.contrast = t.contrast;
+    client.saturation = t.saturation;
+    client.blackLevel = t.black_level;
+    client.whiteLevel = t.white_level;
+    client.whiteBalanceAuto = t.wb_auto >= 0.5f;
+    client.whiteBalanceBalance = t.wb_balance;
+    client.whiteBalanceGreenRed = t.wb_green_red;
+    client.mirror = t.flip_h >= 0.5f;
+    client.rearFlip = t.rear_flip >= 0.5f;
 }
 
-- (void)requestCameraAccess {
-    const AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
-    if (status == AVAuthorizationStatusAuthorized) {
-        [self refreshCameras];
-        return;
-    }
-    if (status == AVAuthorizationStatusNotDetermined) {
-        [self showStatus:@"正在请求相机权限…"];
-        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (granted) [self refreshCameras];
-                else [self showStatus:@"相机权限被拒绝：请在系统设置 → 隐私与安全性 → 相机中允许 Liuqin Camera"];
-            });
-        }];
-        return;
-    }
-    [self showStatus:@"相机权限被拒绝：请在系统设置 → 隐私与安全性 → 相机中允许 Liuqin Camera"];
+- (void)startRawCapture {
+    atomic_store(&_rawStop, false);
+    atomic_store(&_wantedSensor, _usingFront ? kSm8475CameraFront : kSm8475CameraRear);
+    dispatch_async(_captureQueue, ^{ [self captureLoop]; });
 }
 
-- (void)refreshCameras {
-    _devices = liuqinDiscoverCameras();
-    AVCaptureDevice *target = nil;
-    NSString *want = _usingFront ? @"front" : @"rear";
-    for (AVCaptureDevice *d in _devices) {
-        if ([d.localizedName localizedCaseInsensitiveContainsString:want]) { target = d; break; }
-    }
-    if (!target && _devices.count > 0) target = _devices.firstObject;
-    if (!target) {
-        [self showStatus:@"未发现虚拟 UVC 相机，等待相机就绪…"];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (self->_devices.count == 0) [self refreshCameras];
-        });
-        return;
-    }
-    if ([target.uniqueID isEqualToString:_currentDeviceID] && _session && _session.isRunning) return;
-    _currentDeviceID = target.uniqueID;
-    atomic_store(&_previewActive, false);
-    _latest = nil;
-    [self showStatus:@"正在打开相机…"];
-    dispatch_async(_sessionQueue, ^{ [self configureSessionForDevice:target]; });
-}
-
-- (void)configureSessionForDevice:(AVCaptureDevice *)device {
-    if (!_session) {
-        _session = [AVCaptureSession new];
-        _ciContext = [CIContext context];
-        if ([_session canSetSessionPreset:AVCaptureSessionPreset1920x1080]) {
-            _session.sessionPreset = AVCaptureSessionPreset1920x1080;
-        } else if ([_session canSetSessionPreset:AVCaptureSessionPreset1280x720]) {
-            _session.sessionPreset = AVCaptureSessionPreset1280x720;
-        }
-        _output = [AVCaptureVideoDataOutput new];
-        _output.alwaysDiscardsLateVideoFrames = YES;
-        _output.videoSettings = @{(NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)};
-        [_output setSampleBufferDelegate:self queue:_queue];
-        if ([_session canAddOutput:_output]) [_session addOutput:_output];
-    }
-    if (_session.isRunning) [_session stopRunning];
-    [_session beginConfiguration];
-    for (AVCaptureInput *input in [_session.inputs copy]) [_session removeInput:input];
-    NSError *error = nil;
-    AVCaptureDeviceInput *input = [AVCaptureDeviceInput deviceInputWithDevice:device error:&error];
-    if (input && [_session canAddInput:input]) {
-        [_session addInput:input];
-        [_session commitConfiguration];
-        [_session startRunning];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self showStatus:@"正在等待画面…"];
-        });
-    } else {
-        [_session commitConfiguration];
-        NSString *reason = error.localizedDescription ?: @"设备无法打开";
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self showStatus:[NSString stringWithFormat:@"无法打开相机：%@", reason]];
-        });
-    }
-}
-
-- (void)captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
-       fromConnection:(AVCaptureConnection *)connection {
-    (void)output; (void)connection;
-    @autoreleasepool {
-        CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sampleBuffer);
-        if (!pb) return;
-        const BOOL want = atomic_load(&_wantRecording);
-        if (want && !_recorder) {
-            _recorder = [LiuqinVideoRecorder new];
-            const int rotate = atomic_load_explicit(&_displayRotation, memory_order_relaxed);
-            if (![_recorder startWithRotation:rotate]) {
-                _recorder = nil;
-                atomic_store(&_wantRecording, false);
-                dispatch_async(dispatch_get_main_queue(), ^{ [self recordingFailed:@"录像启动失败"]; });
+- (void)captureLoop {
+    int currentSensor = 0;
+    LiuqinCameraClient *client = nil;
+    while (!atomic_load(&_rawStop)) {
+        @autoreleasepool {
+            const int wanted = atomic_load(&_wantedSensor);
+            if (wanted != currentSensor || !client) {
+                if (client) { [client close]; client = nil; }
+                currentSensor = 0;
+                if (atomic_load(&_rawStop)) break;
+                LiuqinCameraClient *next = [LiuqinCameraClient new];
+                if (![next open]) {
+                    dispatch_async(dispatch_get_main_queue(), ^{ [self showStatus:@"正在等待相机接口…"]; });
+                    usleep(300000);
+                    continue;
+                }
+                if (![next start:(unsigned)wanted]) {
+                    const kern_return_t err = next.lastError;
+                    [next close];
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [self showStatus:[NSString stringWithFormat:@"相机启动失败（0x%x）", err]];
+                    });
+                    usleep(400000);
+                    continue;
+                }
+                client = next;
+                currentSensor = wanted;
+                atomic_store(&_previewActive, false);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    self->_latest = nil;
+                    [self showStatus:@"正在等待画面…"];
+                });
             }
-        } else if (!want && _recorder) {
-            const BOOL ok = [_recorder finish];
-            NSString *path = _recorder.path;
-            _recorder = nil;
-            dispatch_async(dispatch_get_main_queue(), ^{ [self recordingFinishedWithPath:path ok:ok]; });
-        }
-        CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
-        if (_recorder && CVPixelBufferGetPixelFormatType(pb) == kCVPixelFormatType_32BGRA) {
-            const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(pb);
-            if (base) {
-                [_recorder appendBGRA:base
-                                width:(uint32_t)CVPixelBufferGetWidth(pb)
-                               height:(uint32_t)CVPixelBufferGetHeight(pb)
-                               stride:CVPixelBufferGetBytesPerRow(pb)
-                           hostTimeNs:clock_gettime_nsec_np(CLOCK_UPTIME_RAW)];
+
+            [self applyTuningToRawClient:client];
+            NSBitmapImageRep *image = [client frameWithVideoCallback:^(const uint8_t *bgra, uint32_t width,
+                                                                        uint32_t height, size_t stride,
+                                                                        uint64_t hostTimeNs) {
+                const BOOL want = atomic_load(&_wantRecording);
+                if (want && !self->_recorder) {
+                    self->_recorder = [LiuqinVideoRecorder new];
+                    const int rotate = atomic_load_explicit(&self->_displayRotation, memory_order_relaxed);
+                    if (![self->_recorder startWithRotation:rotate]) {
+                        self->_recorder = nil;
+                        atomic_store(&_wantRecording, false);
+                        dispatch_async(dispatch_get_main_queue(), ^{ [self recordingFailed:@"录像启动失败"]; });
+                    }
+                } else if (!want && self->_recorder) {
+                    const BOOL ok = [self->_recorder finish];
+                    NSString *path = self->_recorder.path;
+                    self->_recorder = nil;
+                    dispatch_async(dispatch_get_main_queue(), ^{ [self recordingFinishedWithPath:path ok:ok]; });
+                }
+                if (self->_recorder && bgra) {
+                    [self->_recorder appendBGRA:bgra width:width height:height stride:stride hostTimeNs:hostTimeNs];
+                }
+            }];
+            if (!image) {
+                if (atomic_load(&_wantedSensor) != currentSensor) continue;
+                usleep(4000);
+                continue;
             }
+            [self publishRawPreview:image];
         }
-        CIImage *ci = [CIImage imageWithCVPixelBuffer:pb];
-        const int rotate = atomic_load_explicit(&_displayRotation, memory_order_relaxed);
-        if (ci && rotate != 0) ci = [ci imageByApplyingOrientation:LiuqinOrientationForRotation(rotate)];
+    }
+    if (client) [client close];
+}
+
+- (void)publishRawPreview:(NSBitmapImageRep *)rep {
+    if (!rep) return;
+    const int rotate = atomic_load_explicit(&_displayRotation, memory_order_relaxed);
+    NSBitmapImageRep *finalRep = rep;
+    if (rotate != 0) {
+        CIImage *ci = [CIImage imageWithCGImage:rep.CGImage];
+        if (ci) ci = [ci imageByApplyingOrientation:LiuqinOrientationForRotation(rotate)];
         CGImageRef cg = ci ? [_ciContext createCGImage:ci fromRect:ci.extent] : NULL;
-        CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
-        if (!cg) return;
-        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:cg];
-        NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(CGImageGetWidth(cg), CGImageGetHeight(cg))];
-        if (rep) [image addRepresentation:rep];
-        CGImageRelease(cg);
-        if (!rep || !image) return;
-        const BOOL first = !atomic_load(&_previewActive);
-        atomic_store(&_previewActive, true);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            self->_latest = rep;
-            self->_previewView.image = image;
-            if (first && !self->_statusHidden) [self hideStatus];
-        });
+        if (cg) {
+            NSBitmapImageRep *rotated = [[NSBitmapImageRep alloc] initWithCGImage:cg];
+            CGImageRelease(cg);
+            if (rotated) finalRep = rotated;
+        }
     }
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(finalRep.pixelsWide, finalRep.pixelsHigh)];
+    if (!image) return;
+    [image addRepresentation:finalRep];
+    const BOOL first = !atomic_load(&_previewActive);
+    atomic_store(&_previewActive, true);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self->_latest = finalRep;
+        self->_previewView.image = image;
+        if (first && !self->_statusHidden) [self hideStatus];
+    });
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
     atomic_store(&_wantRecording, false);
-    AVCaptureSession *session = _session;
-    dispatch_queue_t q = _sessionQueue;
-    if (session && q) dispatch_async(q, ^{ [session stopRunning]; });
+    atomic_store(&_rawStop, true);
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { (void)app; return YES; }
 @end

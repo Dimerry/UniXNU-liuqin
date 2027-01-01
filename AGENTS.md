@@ -1,6 +1,6 @@
 # AGENTS.md — UniXNU-liuqin
 
-Device repository for Xiaomi Pad 6 Pro (`liuqin`, SM8475, 12 GB + 256 GB, CSOT panel, `touch-fw=0`), following official UniXNU Format 2 (`schema_version = 2`) and the official `UniXNU-sheng` main layout. `main` is the branch that is worked on.
+Device repository for Xiaomi Pad 6 Pro (`liuqin`, SM8475). The default build is the 8 GB + 128 GB Tianma tablet (`touch-fw=1`); the 12 GB + 256 GB CSOT reference and 16 GB build remain available as variants. It follows official UniXNU Format 2 (`schema_version = 2`) and the official `UniXNU-sheng` main layout. `main` is the branch that is worked on.
 
 ## Rules
 

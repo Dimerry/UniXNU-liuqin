@@ -42,13 +42,20 @@ cp "$DIR/Resources/Assets.car" "$APP/Contents/Resources/Assets.car"
 cp "$DIR/Resources/en.lproj/InfoPlist.strings" "$APP/Contents/Resources/en.lproj/InfoPlist.strings"
 cp "$DIR/Resources/zh-Hans.lproj/InfoPlist.strings" "$APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
 
+ENT="$OUT/camera-entitlements.plist"
+cat > "$ENT" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>org.unixnu.camera.client</key><true/></dict></plist>
+PLIST
 xcrun --sdk macosx clang -target "$TARGET" -isysroot "$SDK" -O3 -Wall -Wextra -Werror \
-  -fobjc-arc -fblocks \
-  "$DIR/main.m" -o "$APP/Contents/MacOS/LiuqinCamera" \
-  -framework Cocoa -framework Foundation -framework AVFoundation \
+  -fobjc-arc -fblocks -I "$DIR" -I "$DIR/../../drivers/QcomCamera/include" \
+  "$DIR/main.m" "$DIR/LiuqinCameraClient.m" -o "$APP/Contents/MacOS/LiuqinCamera" \
+  -framework Cocoa -framework Foundation -framework AVFoundation -framework IOKit \
   -framework CoreMedia -framework CoreVideo -framework CoreImage -framework QuartzCore -framework Accelerate
 
 chmod 755 "$APP/Contents/MacOS/LiuqinCamera"
-codesign --force --sign - --pagesize "$PAGE_SIZE" --identifier org.liuqin.camera "$APP"
+codesign --force --sign - --pagesize "$PAGE_SIZE" --identifier org.liuqin.camera --entitlements "$ENT" "$APP"
+rm -f "$ENT"
 codesign --verify --strict "$APP"
 echo "Built $APP"

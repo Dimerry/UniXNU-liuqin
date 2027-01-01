@@ -60,8 +60,31 @@ int  qcom_camera_copy_yuy2(uint32_t idx, uint8_t *yuy2_dst, uint32_t dst_w, uint
  * or negative if no hardware frame is available or on error. */
 int  qcom_camera_grab_yuy2(uint32_t idx, uint8_t *yuy2_dst, uint32_t dst_w, uint32_t dst_h,
                            uint32_t *last_seq, uint32_t timeout_ms);
+
+/* Raw10 frame descriptor for the user-space RAW ISP (Sm8475CameraClient). */
+typedef struct QcomCameraRawInfo {
+    uint32_t sensor;      /* 1 = rear (S5KJN1), 2 = front (IMX596/OV32D40), matches Sm8475CameraABI.h */
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride;
+    uint32_t bytes;
+    uint32_t bayer;       /* Sm8475CameraABI.h bayer order */
+    uint32_t black;
+    uint32_t exposure;
+    uint32_t gain;        /* linear gain in 1/1024 units (gain_unit = 1024) */
+    uint32_t gain_unit;
+    uint64_t sequence;
+} QcomCameraRawInfo;
+
+/* Wait for a fresh hardware frame, copy its packed MIPI RAW10 payload into raw_dst and update
+ * hardware AE. Returns 1 for a fresh frame, 0 if an existing frame was copied after timeout,
+ * negative if no frame is ready. */
+int  qcom_camera_grab_raw(uint32_t idx, uint8_t *raw_dst, uint32_t raw_cap,
+                          QcomCameraRawInfo *out, uint32_t *last_seq, uint32_t timeout_ms);
 int  qcom_camera_set_exposure(uint32_t idx, uint32_t lines);
 int  qcom_camera_set_gain(uint32_t idx, uint16_t gain_reg);
+int  qcom_camera_set_lens_position(uint32_t pos);
+int  qcom_camera_get_lens_position(uint32_t *out);
 void qcom_camera_get_info(QcomCameraInfo *out);
 
 #ifdef __cplusplus

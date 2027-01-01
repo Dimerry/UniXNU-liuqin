@@ -806,21 +806,116 @@ def wifi_proxy():
         def leave(self):
             pass
 
-    old = net.cable, net.Wifi, net.reach
-    net.cable, net.Wifi, net.reach = lambda: False, Wifi, lambda: None
-    try:
-        for answer, expected in (('', ''), ('192.168.1.10:7890', '192.168.1.10:7890')):
+    old = net.cable, net.Wifi, net.reach, net.SAVED
+    with tempfile.TemporaryDirectory() as folder:
+        net.SAVED = Path(folder) / 'wifi.json'
+        net.cable, net.Wifi, net.reach = lambda: False, Wifi, lambda: None
+        try:
+            for answer, expected in (('', ''), ('192.168.1.10:7890', '192.168.1.10:7890')):
+                net.use_proxy('')
+                ui = Ui(answer)
+                one = setup.Installer(ui, Tablet(), None)
+                one.network()
+                asked = [entry[2] for entry in ui.seen if entry[0] == 'ask']
+                expect(asked == ['ASUS', 'HTTP 代理'], f'questions after Wi-Fi connection: {asked}')
+                expect(one.online and net.proxy() == expected, f'proxy after Wi-Fi connection: {net.proxy()!r}')
+        finally:
+            net.cable, net.Wifi, net.reach, net.SAVED = old
             net.use_proxy('')
-            ui = Ui(answer)
-            one = setup.Installer(ui, Tablet(), None)
-            one.network()
-            asked = [entry[2] for entry in ui.seen if entry[0] == 'ask']
-            expect(asked == ['ASUS', 'HTTP 代理'], f'questions after Wi-Fi connection: {asked}')
-            expect(one.online and net.proxy() == expected, f'proxy after Wi-Fi connection: {net.proxy()!r}')
-    finally:
-        net.cable, net.Wifi, net.reach = old
-        net.use_proxy('')
     print('PASS: after Wi-Fi connects the proxy field is shown; blank and confirm leaves no proxy')
+
+
+def wifi_saved():
+    """A working password is kept for the next Wi-Fi page: marked saved, filled in, but neither chosen nor sent on."""
+    class Ui:
+        def __init__(self, answers, texts):
+            self.answers, self.texts, self.seen, self.status = list(answers), list(texts), [], ''
+
+        def show(self, page, **fields):
+            self.seen.append(('show', page, fields.get('title')))
+
+        def ask(self, page, **fields):
+            self.seen.append(('ask', page, fields.get('title'), fields.get('value')))
+            text = self.texts.pop(0)
+            if text is None:
+                raise setup.Back
+            return {'text': text}
+
+        def choose(self, title, text='', items=(), **fields):
+            self.seen.append(('choose', title, [(item['title'], item.get('text', '')) for item in items]))
+            answer = self.answers.pop(0)
+            if answer == 'back':
+                raise setup.Back
+            return answer
+
+    class Tablet:
+        battery = lambda self: None
+
+    class Wifi:
+        def __init__(self):
+            self.tries = []
+
+        def connected(self):
+            return False
+
+        def scan(self):
+            return [dict(name='ASUS', bars=4, secure=True), dict(name='other', bars=2, secure=True), dict(name='cafe', bars=1, secure=False)]
+
+        def connect(self, name, password):
+            self.tries.append((name, password))
+
+        def leave(self):
+            pass
+
+    old = net.cable, net.Wifi, net.reach, net.SAVED
+    with tempfile.TemporaryDirectory() as folder:
+        net.SAVED = Path(folder) / 'wifi.json'
+        net.cable, net.reach = lambda: False, lambda: None
+        wifi = Wifi()
+        net.Wifi = lambda: wifi
+        try:
+            one = setup.Installer(Ui(['0'], ['secret', '']), Tablet(), None)
+            try:
+                one.network()
+            except setup.Back:
+                pass
+            expect(wifi.tries == [('ASUS', 'secret')] and net.saved() == {'ASUS': 'secret'}, f'the password was not saved: {wifi.tries}, {net.saved()}')
+            # Returning to the Wi-Fi page shows the mark and fills the field in; nothing is chosen or connected until the user acts.
+            wifi.tries.clear()
+            ui = Ui(['0', 'back'], [None])
+            one = setup.Installer(ui, Tablet(), None)
+            try:
+                one.network()
+                raise AssertionError('the password page did not come back')
+            except setup.Back:
+                pass
+            listed = next(entry for entry in ui.seen if entry[0] == 'choose' and entry[1] == '连接 Wi-Fi')
+            expect(listed[2][:3] == [('ASUS', '已保存'), ('other', '需要密码'), ('cafe', '')], f'the saved mark is wrong: {listed[2]}')
+            asked = [entry for entry in ui.seen if entry[0] == 'ask']
+            expect(asked == [('ask', 'type', 'ASUS', 'secret')], f'the saved password was not filled in: {asked}')
+            expect(not wifi.tries, 'a saved network was connected without the user pressing connect')
+            # A wrong password is not kept, and a new network's right one is.
+            class Bad(Wifi):
+                def connect(self, name, password):
+                    self.tries.append((name, password))
+                    if password == 'wrong':
+                        raise net.Failed('password')
+            bad, net.Wifi = Bad(), lambda: None
+            net.Wifi = lambda: bad
+            one = setup.Installer(Ui(['0', 'back'], ['wrong']), Tablet(), None)
+            try:
+                one.network()
+                raise AssertionError('the wrong password was accepted')
+            except setup.Back:
+                pass
+            expect(bad.tries == [('ASUS', 'wrong')] and net.saved() == {'ASUS': 'secret'}, f'a wrong password was saved: {net.saved()}')
+            bad.tries.clear()
+            setup.Installer(Ui(['1', ''], ['right', '']), Tablet(), None).network()
+            expect(bad.tries == [('other', 'right')] and net.saved() == {'ASUS': 'secret', 'other': 'right'},
+                   f'a new password was not saved: {bad.tries}, {net.saved()}')
+        finally:
+            net.cable, net.Wifi, net.reach, net.SAVED = old
+    print('PASS: Wi-Fi passwords are saved, marked and filled in without choosing or connecting by themselves')
 
 
 def crowded():
@@ -1080,6 +1175,7 @@ def main():
         folder = Path(folder)
         networks()
         wifi_proxy()
+        wifi_saved()
         crowded()
         passwords()
         releases(folder)

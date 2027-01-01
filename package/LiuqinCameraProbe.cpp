@@ -14,6 +14,7 @@
 
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 extern "C" void sheng_uvc_start(void);
+extern "C" int liuqin_camera_raw_publish(void);
 
 static void cameraWorker(void *, wait_result_t)
 {
@@ -26,9 +27,11 @@ static void cameraWorker(void *, wait_result_t)
          * boots at T+35s, publish Virtual UVC Front/Rear immediately, and defer Titan 680 GDSC/PLL/PMIC
          * power-up until first real camera capture (Photo Booth / FaceTime / `cam probe`). */
         if (qcom_camera_prepare_smmu_only() == 0) {
+            (void)liuqin_camera_raw_publish();
             sheng_uvc_start();
         }
     } else if (qcom_camera_probe() == 0) {
+        (void)liuqin_camera_raw_publish();
         sheng_uvc_start();
     }
     thread_terminate(current_thread());

@@ -869,6 +869,211 @@ extern "C" int qcom_camera_grab_yuy2(uint32_t idx, uint8_t *yuy2_dst, uint32_t d
     return fresh ? 1 : 0;
 }
 
+/* Integer-only hardware AE for the user-space RAW ISP path. Keeps yudi_cam_isp_stats
+ * (and therefore the kernel ISP path) untouched. Mirrors the old raw camera AE:
+ * mean target 164 above black, p99 highlight ceiling 900, <=5% step per frame. */
+static uint32_t gRawAeHist[1024];
+
+static void rawAeUpdate(uint32_t idx, const uint8_t *raw, const QcomCamSensorDesc *d)
+{
+    if (!raw || !d || idx >= QCOM_CAM_ACTIVE_STREAMS) return;
+    const uint32_t width = d->raw_width, height = d->raw_height, stride = d->raw_stride;
+    if (width < 8u || height < 4u || stride < (width / 4u) * 5u) return;
+    const uint32_t groups = width / 4u;
+    const uint32_t cols = 64u, rows = 32u;
+    memset(gRawAeHist, 0, sizeof(gRawAeHist));
+    uint64_t sum = 0;
+    uint32_t n = 0;
+    for (uint32_t r = 0; r < rows; ++r) {
+        uint32_t y = ((2u * r + 1u) * height) / (2u * rows);
+        y &= ~1u;
+        if (y + 1u >= height) y = height - 2u;
+        const uint8_t *row0 = raw + (size_t)y * stride;
+        const uint8_t *row1 = row0 + stride;
+        for (uint32_t c = 0; c < cols; ++c) {
+            uint32_t g = (c * groups + cols / 2u) / cols;
+            if (g >= groups) g = groups - 1u;
+            for (unsigned ry = 0; ry < 2u; ++ry) {
+                const uint8_t *p = (ry ? row1 : row0) + (size_t)g * 5u;
+                const uint32_t lo = p[4];
+                const uint32_t v0 = ((uint32_t)p[0] << 2) | (lo & 3u);
+                const uint32_t v1 = ((uint32_t)p[1] << 2) | ((lo >> 2) & 3u);
+                const uint32_t v2 = ((uint32_t)p[2] << 2) | ((lo >> 4) & 3u);
+                const uint32_t v3 = ((uint32_t)p[3] << 2) | ((lo >> 6) & 3u);
+                sum += (uint64_t)v0 + v1 + v2 + v3;
+                gRawAeHist[v0]++; gRawAeHist[v1]++; gRawAeHist[v2]++; gRawAeHist[v3]++;
+                n += 4u;
+            }
+        }
+    }
+    if (!n) return;
+
+    const uint32_t mean = (uint32_t)(sum / n);
+    uint32_t clipped = 0;
+    for (uint32_t i = 1000u; i < 1024u; ++i) clipped += gRawAeHist[i];
+    const uint32_t rank99 = (n * 99u) / 100u;
+    uint32_t acc = 0, p99 = 1023u;
+    for (uint32_t i = 0; i < 1024u; ++i) {
+        acc += gRawAeHist[i];
+        if (acc >= rank99) { p99 = i; break; }
+    }
+    const uint32_t clipPermille = (clipped * 1000u) / n;
+    const int32_t signal = (int32_t)mean - 64;
+    const uint32_t meanSignal = signal > 1 ? (uint32_t)signal : 1u;
+
+    // Desired gain ratio in Q16 (1.0 = 65536).
+    uint32_t desired = (164u << 16) / meanSignal;
+    if (p99 > 900u || clipPermille >= 3u) {
+        uint32_t hf = p99 > 0u ? ((900u << 16) / p99) : (1u << 16);
+        if (p99 <= 900u) hf = 64618u; // ~0.986
+        if (p99 >= 990u || clipPermille >= 10u) {
+            const uint32_t floor = 56361u; // ~0.86
+            if (hf > floor) hf = floor;
+        }
+        if (hf > (1u << 16)) hf = 1u << 16;
+        if (hf < desired) desired = hf;
+    }
+    if (desired < (1u << 16) / 4u) desired = (1u << 16) / 4u;
+    if (desired > (1u << 16) * 16u) desired = (1u << 16) * 16u;
+
+    uint32_t exp = gCam.aeExpLines[idx];
+    uint32_t gain = gCam.aeGainReg[idx];
+    const uint32_t oldExp = exp, oldGain = gain;
+    if (desired > 67584u || desired < 63488u) { // outside 1.0 +/- ~3%
+        int64_t step = 65536 + ((int64_t)desired - 65536) / 4;
+        if (step > 68813) step = 68813;   // 1.05
+        if (step < 62259) step = 62259;   // 0.95
+        const uint32_t minExp = idx == 1u ? 160u : 80u;
+        const uint32_t maxExp = idx == 1u ? 6260u : 2200u;
+        const uint32_t minGain = idx == 1u ? 0u : 32u;
+        const uint32_t maxGain = idx == 1u ? 960u : 512u;
+        if (step > 65536) {
+            // Brighten: exposure first, then analogue gain.
+            const uint64_t want = ((uint64_t)exp * (uint64_t)step + 32768u) >> 16;
+            if (want <= maxExp) {
+                exp = (uint32_t)want;
+                if (exp < minExp) exp = minExp;
+            } else {
+                const uint64_t used = ((uint64_t)maxExp << 16) / (uint64_t)exp;
+                if (used > 0u && used <= (uint64_t)step) {
+                    const uint64_t rem = ((uint64_t)step << 16) / used;
+                    exp = maxExp;
+                    uint64_t ng = ((uint64_t)gain * rem + 32768u) >> 16;
+                    if (ng > maxGain) ng = maxGain;
+                    gain = (uint32_t)ng;
+                }
+            }
+        } else {
+            // Darken: analogue gain first, then exposure.
+            const uint64_t want = ((uint64_t)gain * (uint64_t)step + 32768u) >> 16;
+            if (want >= minGain) {
+                gain = (uint32_t)want;
+                if (gain > maxGain) gain = maxGain;
+            } else {
+                const uint64_t used = ((uint64_t)minGain << 16) / (uint64_t)(gain ? gain : 1u);
+                if (used > 0u && used <= (uint64_t)step) {
+                    const uint64_t rem = ((uint64_t)step << 16) / used;
+                    gain = minGain;
+                    uint64_t ne = ((uint64_t)exp * rem + 32768u) >> 16;
+                    if (ne < minExp) ne = minExp;
+                    if (ne > maxExp) ne = maxExp;
+                    exp = (uint32_t)ne;
+                }
+            }
+        }
+        if (exp < minExp) exp = minExp;
+        if (exp > maxExp) exp = maxExp;
+        if (gain < minGain) gain = minGain;
+        if (gain > maxGain) gain = maxGain;
+        // Guarantee progress when rounding leaves both unchanged.
+        if (exp == oldExp && gain == oldGain) {
+            if (step < 65536) {
+                if (gain > minGain) gain--;
+                else if (exp > minExp) exp--;
+            } else {
+                if (exp < maxExp) exp++;
+                else if (gain < maxGain) gain++;
+            }
+        }
+        if (exp != oldExp || gain != oldGain) {
+            gCam.aeExpLines[idx] = exp;
+            gCam.aeGainReg[idx] = (uint16_t)gain;
+            (void)qcom_cam_sensor_set_exposure(&gCam.pipe.ops, d->id, exp);
+            (void)qcom_cam_sensor_set_gain(&gCam.pipe.ops, d->id, (uint16_t)gain);
+        }
+    }
+}
+
+extern "C" int qcom_camera_grab_raw(uint32_t idx, uint8_t *raw_dst, uint32_t raw_cap,
+                                    QcomCameraRawInfo *out, uint32_t *last_seq, uint32_t timeout_ms)
+{
+    if (!gCam.initialized || idx >= QCOM_CAM_ACTIVE_STREAMS || !raw_dst || !out) return -1;
+    const uint32_t prev = last_seq ? *last_seq : 0u;
+    uint32_t cur = __atomic_load_n(&gCam.frameSeq[idx], __ATOMIC_ACQUIRE);
+    if (last_seq && cur == prev && timeout_ms > 0u) {
+        if (gCam.irqAttached[idx] || __atomic_load_n(&gCam.pollRunning, __ATOMIC_ACQUIRE)) {
+            event_t ev = reinterpret_cast<event_t>(const_cast<uint32_t *>(&gCam.frameSeq[idx]));
+            (void)assert_wait_timeout(ev, THREAD_UNINT, timeout_ms, 1000000u);
+            cur = __atomic_load_n(&gCam.frameSeq[idx], __ATOMIC_ACQUIRE);
+            if (cur != prev) (void)thread_wakeup_thread(ev, current_thread());
+            (void)thread_block(THREAD_CONTINUE_NULL);
+            cur = __atomic_load_n(&gCam.frameSeq[idx], __ATOMIC_ACQUIRE);
+            if (cur == prev) {
+                csidIrqDispatch(idx);
+                cur = __atomic_load_n(&gCam.frameSeq[idx], __ATOMIC_ACQUIRE);
+            }
+        } else {
+            for (uint32_t waited = 0u; waited < timeout_ms; waited += 4u) {
+                csidIrqDispatch(idx);
+                cur = __atomic_load_n(&gCam.frameSeq[idx], __ATOMIC_ACQUIRE);
+                if (cur != prev) break;
+                IOSleep(4u);
+            }
+        }
+    }
+
+    IOLockLock(gCam.lock);
+    const QcomCamStreamState &s = gCam.pipe.streams[idx];
+    const QcomCamSensorDesc *d = qcom_cam_sensor_desc(s.sensor_id);
+    const uint8_t *raw = (s.hw_frames > 0u) ? s.dma_va[s.ready_buf & 1u] : nullptr;
+    const size_t invalLen = raw ? frameInvalBytes(s) : 0u;
+    const bool ok = (raw != nullptr && d != nullptr && raw_cap >= d->raw_bytes && s.dma_bytes >= d->raw_bytes);
+    IOLockUnlock(gCam.lock);
+    if (!ok) return -2;
+
+    dcacheInval(raw, invalLen);
+    memcpy(raw_dst, raw, d->raw_bytes);
+    const bool fresh = (cur != prev);
+    if (fresh) {
+        IOLockLock(gCam.lock);
+        rawAeUpdate(idx, raw_dst, d);
+        IOLockUnlock(gCam.lock);
+    }
+
+    IOLockLock(gCam.lock);
+    const uint32_t exp = gCam.aeExpLines[idx];
+    const uint32_t gainReg = gCam.aeGainReg[idx];
+    IOLockUnlock(gCam.lock);
+
+    static const uint32_t kBayerToAbi[4] = { 1u, 3u, 0u, 2u }; // QcomCamBayerFmt -> Sm8475CameraABI
+    const uint32_t bayer = (uint32_t)d->bayer_fmt < 4u ? kBayerToAbi[(uint32_t)d->bayer_fmt] : 1u;
+    memset(out, 0, sizeof(*out));
+    out->sensor = idx + 1u;
+    out->width = d->raw_width;
+    out->height = d->raw_height;
+    out->stride = d->raw_stride;
+    out->bytes = (uint32_t)d->raw_bytes;
+    out->bayer = bayer;
+    out->black = 64u;
+    out->exposure = exp;
+    out->gain_unit = 1024u;
+    if (idx == 0u) out->gain = gainReg * 32u;                 // S5KJN1: reg = gain_x32 << 5
+    else out->gain = (1024u * 1024u) / (1024u > gainReg ? 1024u - gainReg : 1u); // IMX596 global gain
+    out->sequence = cur;
+    if (last_seq) *last_seq = cur;
+    return fresh ? 1 : 0;
+}
+
 extern "C" int qcom_camera_set_exposure(uint32_t idx, uint32_t lines)
 {
     if (!gCam.initialized || idx >= QCOM_CAM_ACTIVE_STREAMS) return -1;
