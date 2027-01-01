@@ -178,9 +178,9 @@ void setTuningFlags(uint64_t flags);
 
 // ---- the screens, for the compositor
 
-// Puts each frame the compositor shows on the screen of this GpuScreenId: on the panel a quarter turned. Returns when it cannot, or no
-// longer; the display driver then does.
-void showFrames(Device *, uint32_t id);
+// Puts each frame the compositor shows on the panel, a quarter turned, or on the external display. Returns when it cannot, or no longer;
+// the display driver then does.
+void showFrames(Device *, bool external);
 
 // ---- windows of OpenGL, which the window server's library opens in this process: GpuWindow in gpu_abi.h
 
