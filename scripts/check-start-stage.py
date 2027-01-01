@@ -185,6 +185,9 @@ def main():
 
         # Each: what to run, what has to come.
         images = {'plain': (dict(image=start_image.make(stage, mac)), 'macos el 1 caches 0 base a8'),
+                  'charger, macOS only': (dict(image=start_image.make(stage, mac), config='androidboot.mode = "charger"\n', wait=12), 'still waiting'),
+                  'charger-only Android, normal': (dict(image=start_image.make(stage, mac, droid, setup, {'version': 'test', 'charger_only': True}), wait=12), 'still waiting'),
+                  'charger-only Android, charger': (dict(image=start_image.make(stage, mac, droid, setup, {'version': 'test', 'charger_only': True}), config='androidboot.mode = "charger"\n'), 'android el 1 caches 0'),
                   'nothing pressed': (dict(image=full, wait=12), 'still waiting'),
                   'down since power on': (dict(image=full, pon=0x40, wait=12), 'still waiting'),
                   'charger': (dict(image=full, config='androidboot.mode = "charger"\nandroidboot.x="1"\n'), 'android el 1 caches 0'),

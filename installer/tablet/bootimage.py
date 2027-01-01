@@ -165,13 +165,16 @@ class Present:
         return int(found.pop()) if len(found) == 1 else None
 
 
-def build(pack, volume, seed, number, android, installer, touch, report=lambda done, total: None):
-    """The boot image as bytes. TOUCH: the number of this panel's touch firmware."""
+def build(pack, volume, seed, number, android, installer, touch, report=lambda done, total: None, charger_only=False):
+    """The boot image as bytes. TOUCH: the number of this panel's touch firmware.
+    CHARGER_ONLY: ANDROID is kept only for the charging screen, not shown in the start menu."""
     fat = payload.Fat(touch_argument(volume, touch))
     fat.write(payload.SEED, seed)
     fat.write(payload.TREE, payload.with_number(fat.read(payload.TREE), number))
     raw = payload.join(pack.part('front.bin'), payload.encode(fat.v, report))
     about = dict(version=pack.version, system=pack.info['name'], manifest=pack.system['manifest_sha256'])
+    if charger_only and android:
+        about['charger_only'] = True
     stage = touch_stage(pack.file('start.bin'), [pack.file(f'touch-{index}.bin') for index in range(len(TOUCH_NAMES))], touch)
     return start_image.make(stage, (raw, pack.part('tail.dtb'), pack.part('page.bin')), android, installer, about, level=6)
 

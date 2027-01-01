@@ -82,6 +82,7 @@ static void clean(uint64_t at, uint64_t bytes) {   // to memory, and out of the 
 static uint64_t ticks(void) {uint64_t t; __asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(t)); return t;}
 static const struct br_arbiter arbiter = {(volatile uint32_t *)SPMI_CORE, (volatile uint32_t *)SPMI_CNFG, 0};
 static int pon = -1, up = -1, memory = -1;           // memory: the one that survives a restart, if this side may write it
+static int charger_wait;                             // switched on by the charger and no working Android: wait for power
 static void find_keys(void) {
   const uint32_t version = arbiter.core[0], apids = arbiter.core[BR_FEATURES / 4] & BR_FEATURES_APIDS_MASK;
   if (version < BR_VERSION_V7_MIN || version >= BR_VERSION_V8_MIN || !apids || apids > 1024) return;
@@ -103,6 +104,7 @@ static unsigned keys(void) {   // a key that cannot be read is not down
   if (pon >= 0 && !br_read8((volatile uint32_t *)SPMI_OBSRVR, &arbiter, pon, RT_STS, &value))
     down |= (value & POWER_BIT ? SM_KEY_POWER : 0) | (value & DOWN_BIT ? SM_KEY_DOWN : 0);
   if (up >= 0 && !br_read8((volatile uint32_t *)SPMI_OBSRVR, &arbiter, up, RT_STS, &value) && !(value & 1)) down |= SM_KEY_UP;
+  if (charger_wait && down == SM_KEY_POWER) down = SM_KEY_UP;   // the power key starts macOS when no Android charger took over
   return down;
 }
 
@@ -231,11 +233,24 @@ static int charging(const char *text, uint32_t bytes) {
   }
   return 0;
 }
-
 // ---- what can be started
 static int is_image(const uint8_t *at) {return at[56] == 'A' && at[57] == 'R' && at[58] == 'M' && at[59] == 0x64;}
 static int inside(const struct start_part *part) {
   return part->bytes && part->at >= 0x1000 && part->at < start_table.bytes && part->bytes <= start_table.bytes - part->at;
+}
+
+// 0 GB single-system installs keep Android's boot image for charging only; they mark it in about.
+static int charger_only_about(void) {
+  if (!inside(&start_table.about)) return 0;
+  const uint8_t *p = (const uint8_t *)_head + start_table.about.at;
+  static const char key[] = "\"charger_only\"";
+  for (uint32_t i = 0; i + sizeof key + 4 <= start_table.about.bytes; ++i) {
+    if (memcmp(p + i, key, sizeof key - 1)) continue;
+    uint32_t j = i + sizeof key - 1;
+    while (j < start_table.about.bytes && (p[j] == ' ' || p[j] == ':' || p[j] == '\t')) ++j;
+    if (j + 4 <= start_table.about.bytes && !memcmp(p + j, "true", 4)) return 1;
+  }
+  return 0;
 }
 
 struct entry {uint64_t at, fdt;};
@@ -309,10 +324,11 @@ static int setup(struct entry *entry, const uint8_t *given, const char *wish) {
 struct entry start_main(uint64_t fdt, uint64_t base) {
   struct entry entry = {base + start_table.macos.at, fdt};
   if (start_table.magic != START_MAGIC) return entry;
+  const int android_part = inside(&start_table.android);
+  const int android_charger_only = android_part && charger_only_about();
   unsigned have = 1u << SM_MACOS;
-  if (inside(&start_table.android)) have |= 1u << SM_ANDROID;
+  if (android_part && !android_charger_only) have |= 1u << SM_ANDROID;
   if (inside(&start_table.linux) && inside(&start_table.initrd) && inside(&start_table.dtb)) have |= 1u << SM_SETUP;
-  if (have == 1u << SM_MACOS) return entry;   // nothing to choose from
 
   map(base, (uintptr_t)stage_end - base, WRITE_BACK);
   map(PANEL_BASE, PANEL_BYTES, WRITE_COMBINE);
@@ -326,10 +342,14 @@ struct entry start_main(uint64_t fdt, uint64_t base) {
   if (!fdt_bytes(given)) given = NULL;
 
   uint32_t bytes = 0, more = 0;
-  if (given && have & 1u << SM_ANDROID) {
+  int charger = 0;
+  if (given) {
     const char *config = boot_config(given, &bytes), *line = (const char *)property(given, "chosen", "bootargs", &more);
-    if ((charging(config, bytes) || charging(line, more)) && android(&entry)) return entry;
+    charger = charging(config, bytes) || charging(line, more);
   }
+  if (charger && android_part && android(&entry)) return entry;
+  if (have == 1u << SM_MACOS && !charger) return entry;   // nothing to choose from, except that a charger start waits
+  charger_wait = charger;
 
   uint64_t hertz;
   __asm__("mrs %0, cntfrq_el0" : "=r"(hertz));
