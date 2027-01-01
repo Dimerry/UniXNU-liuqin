@@ -90,7 +90,8 @@ bool show(const Screen &screen, const GpuFrame &frame) {
 
 }  // namespace
 
-void showFrames(Device *d, uint32_t id) {
+void showFrames(Device *d, bool external) {
+    const uint32_t id = external ? GpuScreenExternal : GpuScreenPanel;
     Screen screen;
     if (!makeScreen(d, id, &screen))
         return;
