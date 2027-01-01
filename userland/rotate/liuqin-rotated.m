@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// liuqin-rotated: automatic display + touch/stylus rotation daemon for Xiaomi Pad 6 Pro (macOS 27.3).
+// liuqin-rotated: automatic display rotation daemon for Xiaomi Pad 6 Pro (macOS 27.3).
 // Reads live SLPI gravity orientation from kern.liuqin_slpi_orient / kern.liuqin_slpi_seq,
 // rotates WindowServer's built-in display via MonitorPanel (MPDisplay -setOrientation:),
-// and updates kern.liuqin_touch_rot so touch and stylus coordinates match all four orientations.
+// and publishes the display angle in kern.liuqin_touch_rot. WindowServer itself rotates
+// touch/pen positions for the displayUUID-associated digitizer; the sysctl is used for
+// stylus tilt, camera preview orientation and other orientation-aware consumers.
 #import <Foundation/Foundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
@@ -215,12 +217,73 @@ static bool applyDisplayRotation(CGDirectDisplayID d, int deg) {
     return true;
 }
 
+// All rotation settings live in the canonical org.liuqin.rotated domain used by MiPadTools
+// (profile.json5 controls) and Liuqin Camera's rotation lock. Older builds wrote the
+// standardUserDefaults domain "liuqin-rotated"; read that only as a migration fallback.
+#define ROT_DOMAIN CFSTR("org.liuqin.rotated")
+#define ROT_LEGACY_DOMAIN CFSTR("liuqin-rotated")
+
+static bool readDomainBool(CFStringRef domain, CFStringRef key, bool *found) {
+    CFPreferencesAppSynchronize(domain);
+    CFPropertyListRef value = CFPreferencesCopyAppValue(key, domain);
+    if (!value) return false;
+    bool result = false;
+    if (CFGetTypeID(value) == CFBooleanGetTypeID()) {
+        result = CFBooleanGetValue((CFBooleanRef)value) ? true : false;
+    } else if (CFGetTypeID(value) == CFNumberGetTypeID()) {
+        int n = 0;
+        if (CFNumberGetValue((CFNumberRef)value, kCFNumberIntType, &n)) result = n != 0;
+    } else {
+        CFRelease(value);
+        return false;
+    }
+    CFRelease(value);
+    *found = true;
+    return result;
+}
+
+static bool prefBool(CFStringRef key, bool fallback) {
+    bool found = false;
+    const bool value = readDomainBool(ROT_DOMAIN, key, &found);
+    if (found) return value;
+    found = false;
+    const bool legacy = readDomainBool(ROT_LEGACY_DOMAIN, key, &found);
+    if (found) {
+        CFPreferencesSetAppValue(key, legacy ? kCFBooleanTrue : kCFBooleanFalse, ROT_DOMAIN);
+        CFPreferencesAppSynchronize(ROT_DOMAIN);
+        return legacy;
+    }
+    return fallback;
+}
+
+static void prefSetBool(CFStringRef key, bool value) {
+    CFPreferencesSetAppValue(key, value ? kCFBooleanTrue : kCFBooleanFalse, ROT_DOMAIN);
+    CFPreferencesAppSynchronize(ROT_DOMAIN);
+}
+
+static NSString *prefString(CFStringRef key) {
+    CFPreferencesAppSynchronize(ROT_DOMAIN);
+    CFPropertyListRef value = CFPreferencesCopyAppValue(key, ROT_DOMAIN);
+    if (!value) {
+        CFPreferencesAppSynchronize(ROT_LEGACY_DOMAIN);
+        value = CFPreferencesCopyAppValue(key, ROT_LEGACY_DOMAIN);
+        if (value && CFGetTypeID(value) == CFStringGetTypeID()) {
+            CFPreferencesSetAppValue(key, value, ROT_DOMAIN);
+            CFPreferencesAppSynchronize(ROT_DOMAIN);
+        }
+    }
+    if (!value) return nil;
+    NSString *result = (CFGetTypeID(value) == CFStringGetTypeID()) ? [(__bridge NSString *)value copy] : nil;
+    CFRelease(value);
+    return result;
+}
+
 // Map kernel degrees (0/90/180/270) through optional user preference "Map" (e.g. "0,90,180,270" or "0,270,180,90")
 static int mapDegrees(int rawDeg) {
     int idx = rawDeg == 0 ? 0 : rawDeg == 90 ? 1 : rawDeg == 180 ? 2 : rawDeg == 270 ? 3 : -1;
     if (idx < 0) return -1;
     int table[4] = {0, 90, 180, 270};
-    NSString *pref = [NSUserDefaults.standardUserDefaults stringForKey:@"Map"];
+    NSString *pref = prefString(CFSTR("Map"));
     if (pref.length > 0) {
         NSArray<NSString *> *parts = [pref componentsSeparatedByString:@","];
         if (parts.count == 4) {
@@ -237,16 +300,15 @@ static int mapDegrees(int rawDeg) {
 }
 
 static bool isLocked(void) {
-    [NSUserDefaults.standardUserDefaults synchronize];
-    return [NSUserDefaults.standardUserDefaults boolForKey:@"Locked"];
+    return prefBool(CFSTR("Locked"), false);
 }
 
 static bool isAutoBrightnessEnabled(void) {
-    return ![NSUserDefaults.standardUserDefaults boolForKey:@"AutoBrightnessOff"];
+    return !prefBool(CFSTR("AutoBrightnessOff"), false);
 }
 
 static bool isRefresh60Preferred(void) {
-    return [NSUserDefaults.standardUserDefaults boolForKey:@"Refresh60Hz"];
+    return prefBool(CFSTR("Refresh60Hz"), false);
 }
 
 static void syncAutoBrightness(int *lastApplied) {
@@ -291,8 +353,7 @@ static void syncRefreshRate(CGDirectDisplayID d, bool fromNotify, bool justWoke,
         const int newPref60 = (curHz < 90) ? 1 : 0;
         *lastObservedHz = curHz;
         if (newPref60 != pref60) {
-            [NSUserDefaults.standardUserDefaults setBool:(newPref60 != 0) forKey:@"Refresh60Hz"];
-            [NSUserDefaults.standardUserDefaults synchronize];
+            prefSetBool(CFSTR("Refresh60Hz"), newPref60 != 0);
             *lastPref60 = newPref60;
             note("refresh rate changed externally to %d Hz (synced Refresh60Hz=%d)", curHz, newPref60);
         }
@@ -341,8 +402,7 @@ int main(int argc, char **argv) {
                 CGDirectDisplayID d = builtinDisplay();
                 bool ok = setDisplayRefreshRate(d, (double)hz);
                 if (ok) {
-                    [NSUserDefaults.standardUserDefaults setBool:(hz == 60) forKey:@"Refresh60Hz"];
-                    [NSUserDefaults.standardUserDefaults synchronize];
+                    prefSetBool(CFSTR("Refresh60Hz"), hz == 60);
                     notify_post("org.liuqin.rotated.changed");
                 }
                 printf("set hz=%d ok=%d now=%.0f kern_hz=%d\n",
@@ -358,6 +418,7 @@ int main(int argc, char **argv) {
                 CGDirectDisplayID d = builtinDisplay();
                 bool okDisp = applyDisplayRotation(d, deg);
                 bool okTouch = writeSysctlInt("kern.liuqin_touch_rot", deg);
+                if (okDisp) notify_post("org.liuqin.rotated.orientation");
                 printf("set deg=%d display=%d touch_rot=%d now=%d\n", deg, okDisp ? 1 : 0, okTouch ? 1 : 0, currentDisplayDeg(d));
                 return okDisp ? 0 : 1;
             }
@@ -372,6 +433,7 @@ int main(int argc, char **argv) {
         __block int pendingDeg = -1;
         __block uint64_t pendingSince = 0;
         __block uint64_t lastApply = 0;
+        __block int lastShownDeg = -1;
         __block int lastAlsAuto = -1;
         __block int lastPref60 = -1;
         __block int lastObservedHz = 0;
@@ -380,7 +442,6 @@ int main(int argc, char **argv) {
         int notifyTok = NOTIFY_TOKEN_INVALID;
         notify_register_dispatch("org.liuqin.rotated.changed", &notifyTok, dispatch_get_main_queue(), ^(int tok) {
             (void)tok;
-            [NSUserDefaults.standardUserDefaults synchronize];
             syncAutoBrightness(&lastAlsAuto);
             syncRefreshRate(builtinDisplay(), true, false, &lastPref60, &lastObservedHz);
         });
@@ -404,6 +465,10 @@ int main(int argc, char **argv) {
             int shown = currentDisplayDeg(d);
             if (validDeg(shown) && shown != readSysctlInt("kern.liuqin_touch_rot", -1)) {
                 writeSysctlInt("kern.liuqin_touch_rot", shown);
+            }
+            if (validDeg(shown) && shown != lastShownDeg) {
+                lastShownDeg = shown;
+                notify_post("org.liuqin.rotated.orientation");
             }
 
             if (locked) {
@@ -439,6 +504,8 @@ int main(int argc, char **argv) {
 
             if (applyDisplayRotation(d, want)) {
                 writeSysctlInt("kern.liuqin_touch_rot", want);
+                lastShownDeg = want;
+                notify_post("org.liuqin.rotated.orientation");
                 lastApply = now;
                 pendingDeg = -1;
                 note("rotated display + touch to %d degrees", want);

@@ -552,8 +552,18 @@ static const CGFloat kHudRadius = 28.0;
     }
 }
 
+- (void)screenParametersChanged:(NSNotification *)note {
+    (void)note;
+    if (self.visible && self.panel) {
+        [self.panel setFrame:[self targetFrameWithYOffset:0.0] display:YES];
+        [self.panel invalidateShadow];
+    }
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     (void)note;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(screenParametersChanged:)
+                                                 name:NSApplicationDidChangeScreenParametersNotification object:nil];
 
     if (self.testMode) {
         if (self.testSoc == -2) {

@@ -50,15 +50,9 @@ static inline uint32_t currentTouchRotation(void) {
     const uint32_t r=__atomic_load_n(&native_touch_rot,__ATOMIC_ACQUIRE);
     return (r==90u||r==180u||r==270u)?r:0u;
 }
-static inline void applyTouchRotation(unsigned &x,unsigned &y,uint32_t rot) {
-    const unsigned ox=x,oy=y;
-    switch(rot) {
-    case 90u:  x=32767u-oy;y=ox;break;
-    case 180u: x=32767u-ox;y=32767u-oy;break;
-    case 270u: x=oy;y=32767u-ox;break;
-    default:   break;
-    }
-}
+// Coordinates are sent in the display's native landscape frame. WindowServer associates
+// this digitizer with the built-in display through displayUUID and applies the display's
+// current rotation itself; rotating here too would cancel or double it.
 static inline void applyTiltRotation(int &tx,int &ty,uint32_t rot) {
     const int otx=tx,oty=ty;
     switch(rot) {
@@ -341,7 +335,6 @@ class NativeHidInput : public IOHIDDevice {
 #endif
     }
     uint32_t lastSeq=0;
-    uint32_t activeRot=0;
     uint32_t lastPenSeq=0;
     uint32_t penActiveRot=0;
     bool penPrevRange=false;
@@ -415,7 +408,6 @@ class NativeHidInput : public IOHIDDevice {
             ++slot;edge::native_touch_hid_multi[2]=edge::native_touch_hid_multi[2]+1;
         }
         unsigned downCount=0;
-        if(!__atomic_load_n(&self->hasActiveSlots,__ATOMIC_ACQUIRE))self->activeRot=currentTouchRotation();
         for(unsigned pass=0;pass<2;++pass) {
             for(unsigned i=0;i<count && slot<TOUCH_FINGERS;++i) {
                 if(ids[i]<0)continue;
@@ -428,7 +420,6 @@ class NativeHidInput : public IOHIDDevice {
                 if(previouslyDown!=(pass==0))continue;
                 unsigned x=transformCoordinate(xs[i],18000),y=transformCoordinate(ys[i],28800);
                 if(pictureTurned()){const unsigned column=x;x=y;y=32767-column;}
-                applyTouchRotation(x,y,self->activeRot);
                 unsigned char *f=report+1+slot*6;
                 f[0]=3;f[1]=(unsigned char)(ids[i]&0xff);f[2]=(unsigned char)x;f[3]=(unsigned char)(x>>8);f[4]=(unsigned char)y;f[5]=(unsigned char)(y>>8);
                 nextIds[downCount]=ids[i];nextX[downCount]=(int)x;nextY[downCount]=(int)y;
@@ -504,7 +495,6 @@ class NativeHidInput : public IOHIDDevice {
             const unsigned col=x; x=y; y=32767u-col;
             const int otx=tx; tx=ty; ty=-otx;
         }
-        applyTouchRotation(x,y,penActiveRot);
         applyTiltRotation(tx,ty,penActiveRot);
         if(tx<-90)tx=-90;else if(tx>90)tx=90;
         if(ty<-90)ty=-90;else if(ty>90)ty=90;

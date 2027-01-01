@@ -29,17 +29,6 @@ int native_touch_ids[12], native_touch_xs[12], native_touch_ys[12];
 namespace edge { uint32_t native_touch_hid_multi[3]; }
 static bool turned;
 static bool pictureTurned() { return turned; }
-static uint32_t touchRot;
-static uint32_t currentTouchRotation() { return touchRot; }
-static void applyTouchRotation(unsigned &x, unsigned &y, uint32_t rot) {
-    const unsigned ox = x, oy = y;
-    switch (rot) {
-    case 90u:  x = 32767u - oy; y = ox; break;
-    case 180u: x = 32767u - ox; y = 32767u - oy; break;
-    case 270u: x = oy; y = 32767u - ox; break;
-    default:   break;
-    }
-}
 #define IOLog(...) do { if (false) std::printf(__VA_ARGS__); } while (0)
 void native_hid_input_observed(unsigned, int) {}
 struct IOBufferMemoryDescriptor {
@@ -247,32 +236,22 @@ int main() {
         turned = false;
     }
     {
-        // Dynamic 4-way rotation (0/90/180/270) and mid-drag latch: new rotation takes effect only after lift.
+        // WindowServer applies the display rotation to digitizer events associated with the
+        // displayUUID. The driver only converts the raw portrait panel frame to the native
+        // landscape frame and must not rotate coordinates again for display rotation.
         turned = true;
-        // Landscape top-left (col=17999, row=0) -> base (0, 0).
-        struct { uint32_t deg; unsigned ex, ey; } cases[] = {
-            {0, 0, 0}, {90, 32767, 0}, {180, 32767, 32767}, {270, 0, 32767},
-        };
-        for (auto &tc : cases) {
+        for (uint32_t deg : {0u, 90u, 180u, 270u}) {
+            (void)deg;
             NativeHidInput device;
-            touchRot = tc.deg;
             native_touch_count = 1; native_touch_ids[0] = 1; native_touch_xs[0] = 17999; native_touch_ys[0] = 0;
             native_touch_seq += 2;
             device.touchSend();
             auto r = device.reports.back();
             const unsigned gx = r[3] | r[4] << 8, gy = r[5] | r[6] << 8;
-            assert(gx == tc.ex && gy == tc.ey);
-            // Rotating mid-drag must stay latched until the finger lifts.
-            touchRot = (tc.deg + 90) % 360;
-            native_touch_xs[0] = 17999; native_touch_ys[0] = 100;
-            native_touch_seq += 2;
-            device.touchSend();
-            assert(device.activeRot == tc.deg);
+            assert(gx == 0 && gy == 0);
             native_touch_count = 0; native_touch_seq += 2;
             device.touchSend();
-            assert(!device.hasActiveSlots);
         }
-        touchRot = 0;
         turned = false;
     }
     {

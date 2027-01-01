@@ -12,8 +12,10 @@
 #import <Accelerate/Accelerate.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
+#import <ImageIO/ImageIO.h>
 #include <math.h>
 #include <notify.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <time.h>
@@ -560,7 +562,7 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
 
 @interface LiuqinVideoRecorder : NSObject
 @property(nonatomic, readonly) NSString *path;
-- (BOOL)start;
+- (BOOL)startWithRotation:(int)rotation;
 - (void)appendBGRA:(const uint8_t *)bgra width:(uint32_t)width height:(uint32_t)height
             stride:(size_t)stride hostTimeNs:(uint64_t)hostTimeNs;
 - (BOOL)finish;
@@ -570,12 +572,20 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
     AVAssetWriterInput *_input;
     AVAssetWriterInputPixelBufferAdaptor *_adaptor;
     NSString *_path;
+    int _rotation;
+    uint32_t _outW, _outH;
+    NSMutableData *_rotated;
     BOOL _sessionStarted;
     uint64_t _startNs;
     CMTime _lastPts;
 }
 @synthesize path = _path;
-- (BOOL)start {
+- (BOOL)startWithRotation:(int)rotation {
+    _rotation = (rotation == 90 || rotation == 180 || rotation == 270) ? rotation : 0;
+    const BOOL swap = (_rotation == 90 || _rotation == 270);
+    _outW = swap ? 1080u : 1920u;
+    _outH = swap ? 1920u : 1080u;
+    _rotated = nil;
     NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Pictures"];
     NSError *error = nil;
     if (![[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&error]) return NO;
@@ -597,16 +607,16 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
     };
     NSDictionary *settings = @{
         AVVideoCodecKey: AVVideoCodecTypeH264,
-        AVVideoWidthKey: @1920,
-        AVVideoHeightKey: @1080,
+        AVVideoWidthKey: @(_outW),
+        AVVideoHeightKey: @(_outH),
         AVVideoCompressionPropertiesKey: compression,
     };
     _input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
     _input.expectsMediaDataInRealTime = YES;
     NSDictionary *sourceAttrs = @{
         (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
-        (__bridge NSString *)kCVPixelBufferWidthKey: @1920,
-        (__bridge NSString *)kCVPixelBufferHeightKey: @1080,
+        (__bridge NSString *)kCVPixelBufferWidthKey: @(_outW),
+        (__bridge NSString *)kCVPixelBufferHeightKey: @(_outH),
         (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
     };
     _adaptor = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:_input
@@ -639,13 +649,33 @@ typedef NS_ENUM(NSInteger, LiuqinIconKind) {
             .width = cropW,
             .rowBytes = stride,
         };
+        BOOL rotateOk = YES;
+        if (_rotation != 0) {
+            const BOOL swap = (_rotation == 90 || _rotation == 270);
+            const uint32_t rotW = swap ? cropH : cropW;
+            const uint32_t rotH = swap ? cropW : cropH;
+            const NSUInteger needed = (NSUInteger)rotW * (NSUInteger)rotH * 4u;
+            if (!_rotated || _rotated.length < needed) _rotated = [NSMutableData dataWithLength:needed];
+            vImage_Buffer rotated = {
+                .data = _rotated.mutableBytes,
+                .height = rotH,
+                .width = rotW,
+                .rowBytes = (size_t)rotW * 4u,
+            };
+            const uint8_t rotConst = _rotation == 90 ? kRotate90DegreesClockwise
+                                    : _rotation == 180 ? kRotate180DegreesClockwise
+                                                       : kRotate270DegreesClockwise;
+            const Pixel_8888 back = {0, 0, 0, 0};
+            rotateOk = vImageRotate90_ARGB8888(&src, &rotated, rotConst, back, kvImageNoFlags) == kvImageNoError;
+            src = rotated;
+        }
         vImage_Buffer dst = {
             .data = CVPixelBufferGetBaseAddress(pb),
-            .height = 1080,
-            .width = 1920,
+            .height = _outH,
+            .width = _outW,
             .rowBytes = CVPixelBufferGetBytesPerRow(pb),
         };
-        const vImage_Error err = vImageScale_ARGB8888(&src, &dst, NULL, kvImageHighQualityResampling);
+        const vImage_Error err = rotateOk ? vImageScale_ARGB8888(&src, &dst, NULL, kvImageHighQualityResampling) : kvImageInternalError;
         CVPixelBufferUnlockBaseAddress(pb, 0);
         if (err == kvImageNoError) {
             if (!_sessionStarted) {
@@ -808,6 +838,21 @@ static void liuqin_cam_sysctl_set(const char *name, int v)
     sysctlbyname(name, NULL, NULL, &v, sizeof(v));
 }
 
+static int LiuqinCurrentDisplayRotation(void)
+{
+    int deg = (int)lround(CGDisplayRotation(CGMainDisplayID()));
+    deg = ((deg % 360) + 360) % 360;
+    return (deg == 90 || deg == 180 || deg == 270) ? deg : 0;
+}
+
+static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
+{
+    if (rot == 90) return kCGImagePropertyOrientationRight;
+    if (rot == 180) return kCGImagePropertyOrientationDown;
+    if (rot == 270) return kCGImagePropertyOrientationLeft;
+    return kCGImagePropertyOrientationUp;
+}
+
 #pragma mark - App
 
 static BOOL LiuqinReadPrefBool(CFStringRef domain, CFStringRef key)
@@ -880,6 +925,8 @@ static void LiuqinWritePrefBool(CFStringRef domain, CFStringRef key, BOOL value)
     BOOL _rotationLockedByCamera;
     BOOL _rotationWasLockedOrg;
     BOOL _rotationWasLockedProc;
+    atomic_int _displayRotation;
+    NSMutableArray *_terminationSignalSources;
 }
 
 - (instancetype)init {
@@ -910,6 +957,7 @@ static void LiuqinWritePrefBool(CFStringRef domain, CFStringRef key, BOOL value)
         _rotationLockedByCamera = NO;
         _rotationWasLockedOrg = NO;
         _rotationWasLockedProc = NO;
+        atomic_init(&_displayRotation, 0);
     }
     return self;
 }
@@ -1117,6 +1165,17 @@ static void LiuqinWritePrefBool(CFStringRef domain, CFStringRef key, BOOL value)
     _reticle.frame = NSMakeRect(cx - half, cy - half, size, size);
 }
 
+- (void)screenParametersChanged:(NSNotification *)notification {
+    (void)notification;
+    const int rot = LiuqinCurrentDisplayRotation();
+    const int old = atomic_load_explicit(&_displayRotation, memory_order_relaxed);
+    if (rot != old) {
+        atomic_store_explicit(&_displayRotation, rot, memory_order_relaxed);
+        _latest = nil;
+    }
+    [self layoutUI];
+}
+
 - (void)layoutUI {
     if (!_window || !_previewView || !_sidebar) return;
     const NSRect bounds = _window.contentView.bounds;
@@ -1128,8 +1187,11 @@ static void LiuqinWritePrefBool(CFStringRef domain, CFStringRef key, BOOL value)
     if (sidebarW < minSidebar) sidebarW = minSidebar;
     if (sidebarW > w - 240.0) sidebarW = MAX(180.0, w * 0.24);
     const CGFloat regionW = MAX(1.0, w - sidebarW);
-    const CGFloat previewW = MIN(regionW, h * 4.0 / 3.0);
-    const CGFloat previewH = previewW * 3.0 / 4.0;
+    const int displayRotation = atomic_load_explicit(&_displayRotation, memory_order_relaxed);
+    const BOOL portrait = (displayRotation == 90 || displayRotation == 270);
+    const CGFloat imageAspect = portrait ? (9.0 / 16.0) : (16.0 / 9.0);
+    const CGFloat previewW = MIN(regionW, h * imageAspect);
+    const CGFloat previewH = previewW / imageAspect;
     const CGFloat previewY = (h - previewH) / 2.0;
 
     _previewView.frame = NSMakeRect(0, previewY, previewW, previewH);
@@ -1244,7 +1306,16 @@ static void LiuqinWritePrefBool(CFStringRef domain, CFStringRef key, BOOL value)
 }
 
 - (void)buildUI {
-    const CGFloat kContentW = 1287.0, kContentH = 735.0;
+    const int displayRotation = LiuqinCurrentDisplayRotation();
+    atomic_store_explicit(&_displayRotation, displayRotation, memory_order_relaxed);
+    const BOOL portrait = (displayRotation == 90 || displayRotation == 270);
+    CGFloat kContentW = portrait ? 735.0 : 1287.0;
+    CGFloat kContentH = portrait ? 1287.0 : 735.0;
+    if (NSScreen.mainScreen) {
+        const NSRect visible = NSScreen.mainScreen.visibleFrame;
+        kContentW = MIN(kContentW, MAX(480.0, visible.size.width - 24.0));
+        kContentH = MIN(kContentH, MAX(360.0, visible.size.height - 48.0));
+    }
     _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, kContentW, kContentH)
                                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                                     NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
@@ -1255,8 +1326,10 @@ static void LiuqinWritePrefBool(CFStringRef domain, CFStringRef key, BOOL value)
     _window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     _window.releasedWhenClosed = NO;
     _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
-    _window.contentMinSize = NSMakeSize(1024, 640);
+    _window.contentMinSize = NSMakeSize(MIN(1024.0, kContentW), MIN(640.0, kContentH));
     _window.delegate = self;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(screenParametersChanged:)
+                                                 name:NSApplicationDidChangeScreenParametersNotification object:nil];
 
     NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kContentW, kContentH)];
     root.wantsLayer = YES;
@@ -1446,10 +1519,30 @@ static void LiuqinWritePrefBool(CFStringRef domain, CFStringRef key, BOOL value)
     LiuqinWritePrefBool(CFSTR("liuqin-rotated"), CFSTR("Locked"), _rotationWasLockedProc);
     notify_post("org.liuqin.rotated.changed");
 }
+- (void)installTerminationSignalHandlers {
+    if (_terminationSignalSources) return;
+    _terminationSignalSources = [NSMutableArray array];
+    const int signals[] = {SIGTERM, SIGINT, SIGHUP};
+    for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); ++i) {
+        signal(signals[i], SIG_IGN);
+        dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, (uintptr_t)signals[i], 0,
+                                                          dispatch_get_main_queue());
+        if (!source) continue;
+        __weak LiuqinCameraApp *weakSelf = self;
+        dispatch_source_set_event_handler(source, ^{
+            LiuqinCameraApp *strongSelf = weakSelf;
+            if (strongSelf) [strongSelf restoreRotationAfterCamera];
+            _exit(0);
+        });
+        dispatch_resume(source);
+        [_terminationSignalSources addObject:(id)source];
+    }
+}
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
     [self buildUI];
     [self lockRotationForCamera];
+    [self installTerminationSignalHandlers];
     [self applyTuningToSysctl];
     [self requestCameraAccess];
 }
@@ -1556,7 +1649,8 @@ static NSArray<AVCaptureDevice *> *liuqinDiscoverCameras(void) {
         const BOOL want = atomic_load(&_wantRecording);
         if (want && !_recorder) {
             _recorder = [LiuqinVideoRecorder new];
-            if (![_recorder start]) {
+            const int rotate = atomic_load_explicit(&_displayRotation, memory_order_relaxed);
+            if (![_recorder startWithRotation:rotate]) {
                 _recorder = nil;
                 atomic_store(&_wantRecording, false);
                 dispatch_async(dispatch_get_main_queue(), ^{ [self recordingFailed:@"录像启动失败"]; });
@@ -1579,6 +1673,8 @@ static NSArray<AVCaptureDevice *> *liuqinDiscoverCameras(void) {
             }
         }
         CIImage *ci = [CIImage imageWithCVPixelBuffer:pb];
+        const int rotate = atomic_load_explicit(&_displayRotation, memory_order_relaxed);
+        if (ci && rotate != 0) ci = [ci imageByApplyingOrientation:LiuqinOrientationForRotation(rotate)];
         CGImageRef cg = ci ? [_ciContext createCGImage:ci fromRect:ci.extent] : NULL;
         CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
         if (!cg) return;
