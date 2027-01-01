@@ -63,6 +63,7 @@ std::shared_ptr<Submissions> Submissions::make(AdrenoDevice *device) {
     auto retirement = std::make_shared<QueueRetirement>(timeline);
     // Handlers run on this thread, or on one that waits for a command buffer.
     startThread("Metal completion", [retirement, timeline] {
+        if (!strcmp(getprogname(), "WindowServer")) meetDeadlines();
         retirement->run();
         adreno::freeQueue(timeline.gpu, timeline.queue);
     });

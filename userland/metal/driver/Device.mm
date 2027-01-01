@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mutex>
 #include <os/log.h>
@@ -49,6 +50,18 @@ void logRefusal(NSString *what) {
 
 NSError *driverError(NSString *text) {
     return [NSError errorWithDomain:@"AdrenoMetal" code:1 userInfo:@{NSLocalizedDescriptionKey: text}];
+}
+
+// What these threads do for a frame takes a tenth of a millisecond, and until it is done nothing new is on the screen. With the priority of a
+// program's own work they stood in line behind it: on 0.5.23 a third of the time, while an external display was connected.
+void meetDeadlines() {
+    mach_timebase_info_data_t base;
+    mach_timebase_info(&base);
+    const auto ticks = [&](uint64_t microseconds) { return uint32_t(microseconds * 1000 * base.denom / base.numer); };
+    thread_time_constraint_policy_data_t policy = {.period = 0, .computation = ticks(500), .constraint = ticks(2000), .preemptible = true};
+    const kern_return_t status = thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
+                                                   reinterpret_cast<thread_policy_t>(&policy), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+    if (status) adreno::note("a thread of WindowServer's has no deadline");
 }
 
 void startThread(const char *name, std::function<void()> run) {

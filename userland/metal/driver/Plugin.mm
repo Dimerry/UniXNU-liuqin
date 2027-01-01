@@ -51,10 +51,12 @@ void drawWithSpecialShaders() {
         if (!device) os_log_error(OS_LOG_DEFAULT, "Adreno Metal: no device in %{public}s", getprogname());
         else if (!strcmp(getprogname(), "WindowServer")) {
             startThread("adreno-screen", [gpu = device->_gpu] {
+                meetDeadlines();
                 adreno::showFrames(gpu, false);
                 adreno::note("takes no more frames for the panel");
             });
             startThread("adreno-external", [gpu = device->_gpu] {
+                meetDeadlines();
                 adreno::showFrames(gpu, true);
                 adreno::note("takes no more frames for an external display");
             });
