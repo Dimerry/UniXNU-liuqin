@@ -25,6 +25,7 @@
 #include "QcomCameraDarwin.h"
 #include "QcomCamCci.h"
 #include "QcomCamAutofocus.h"
+#include "QcomCamIsp.h"
 
 struct YudiCamIspStats {
     uint32_t avg_r, avg_g, avg_b, gain_r, gain_g, gain_b;
@@ -764,8 +765,13 @@ extern "C" int qcom_camera_copy_yuy2(uint32_t idx, uint8_t *yuy2_dst, uint32_t d
     const int rc = qcom_cam_debayer_raw10_to_yuy2(raw, d->raw_width, d->raw_height,
                                                   d->raw_stride, d->bayer_fmt,
                                                   yuy2_dst, dst_w, dst_h);
-    if (rc == 0 && idx == 0u) {
-        const uint32_t flip = __atomic_load_n(&native_rear_cam_flip, __ATOMIC_ACQUIRE);
+    if (rc == 0) {
+        uint32_t flip = (idx == 0u) ? __atomic_load_n(&native_rear_cam_flip, __ATOMIC_ACQUIRE) : 0u;
+        /* Global horizontal-mirror sysctl (kern.liuqin_cam_flip_h) applies to both cameras. */
+        const QcomCamIspTuning tuning = qcom_cam_isp_default_tuning();
+        QcomCamIspTuning current = tuning;
+        qcom_cam_isp_get_tuning(&current);
+        if (current.flip_h) flip ^= 1u;
         if (flip & 3u) flipYuy2InPlace(yuy2_dst, dst_w, dst_h, flip);
     }
     if (rc == 0) {

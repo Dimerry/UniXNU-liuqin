@@ -218,11 +218,13 @@ static uint32_t gEmaGainR = 0U, gEmaGainG = 0U, gEmaGainB = 0U;
 static uint32_t gEmaRawW = 0U;
 static uint32_t gEmaFmt = 0xFFFFFFFFU;
 
-static QcomCamIspTuning gTuning = {0, 1000, 1000, 16000, 235000, 1, 0, 0, 0};
+/* Defaults carried over from Liuqin Camera 1.x: saturation 2.17, exposure 0.00 EV,
+ * contrast 1.16, black 0, white 255.  Units are milli (1.0 = 1000). */
+static QcomCamIspTuning gTuning = {0, 1160, 2170, 0, 255000, 1, 0, 0, 0};
 
 QcomCamIspTuning qcom_cam_isp_default_tuning(void)
 {
-    QcomCamIspTuning t = {0, 1000, 1000, 16000, 235000, 1, 0, 0, 0};
+    QcomCamIspTuning t = {0, 1160, 2170, 0, 255000, 1, 0, 0, 0};
     return t;
 }
 
@@ -233,9 +235,9 @@ static void clamp_tuning(QcomCamIspTuning *t)
     t->exposure_ev  = clampi(t->exposure_ev, -2000, 2000);
     t->contrast     = clampi(t->contrast, 250, 4000);
     t->saturation   = clampi(t->saturation, 0, 4000);
-    t->black_level  = clampi(t->black_level, 0, 127000);
-    t->white_level  = clampi(t->white_level, 128000, 255000);
-    if (t->white_level <= t->black_level + 16000) { t->black_level = 16000; t->white_level = 235000; }
+    t->black_level  = clampi(t->black_level, 0, 128000);
+    t->white_level  = clampi(t->white_level, 16000, 255000);
+    if (t->white_level <= t->black_level + 1000) { t->black_level = 0; t->white_level = 255000; }
     t->wb_auto      = t->wb_auto ? 1 : 0;
     t->wb_balance   = clampi(t->wb_balance, -1000, 1000);
     t->wb_green_red = clampi(t->wb_green_red, -1000, 1000);
@@ -470,7 +472,7 @@ static inline void debayer_px_srgb(const uint8_t *r0, const uint8_t *r1, uint32_
 
     const QcomCamIspTuning t = gTuning;
     if (t.saturation != 1000 || t.contrast != 1000 ||
-        t.black_level != 16000 || t.white_level != 235000) {
+        t.black_level != 0 || t.white_level != 255000) {
         int32_t y = (77 * rc + 150 * gc + 29 * bc) >> 8;
         int32_t sat = (int32_t)((int64_t)t.saturation * 256 / 1000);
         if (sat < 0) sat = 0; if (sat > 1024) sat = 1024;
