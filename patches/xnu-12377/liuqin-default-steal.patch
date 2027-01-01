@@ -1,0 +1,89 @@
+An A510 core that goes idle takes a default priority thread which is queued on the P cluster. liuqin-default-spill.patch looks
+at a thread only as it becomes runnable; in the first six minutes of 0.5.21 default threads still waited on P in 47225 of the
+55145 moments in which an A510 found nothing to do beside a P cluster with more runnable threads than cores. The steal search
+goes by the P -> E edge, which has to stay closed for the buckets above. The same threads stay on P as in that patch, and the
+same switch (sheng_edge_df_spill) turns it off.
+
+Applies after liuqin-default-spill.patch. Has not run on hardware.
+
+diff --git a/osfmk/kern/sched_clutch.c b/osfmk/kern/sched_clutch.c
+index ae6eede..bdd911b 100644
+--- a/osfmk/kern/sched_clutch.c
++++ b/osfmk/kern/sched_clutch.c
+@@ -5299,6 +5299,64 @@ sched_edge_steal_thread(processor_set_t idle_pset, uint64_t candidate_pset_bitma
+ 	return stolen_thread;
+ }
+ 
++#if __AMP__
++/*
++ * liuqin: the second half of sheng_edge_df_spill_pset(), which only looks at a thread as it becomes runnable: an A510 core that
++ * goes idle later takes a default priority thread that is queued on P, while P has more threads of that priority or above than
++ * cores. The steal search cannot do it, as it goes by the closed P -> E edge. Only the first thread of the queue is looked at.
++ * sheng_edge_df_steals counts them. Called without a pset lock, as sched_edge_steal_thread().
++ */
++static inline bool sheng_edge_df_may_use_e(processor_set_t p_pset, thread_t thread);
++extern volatile uint32_t sheng_edge_df_spill;
++extern volatile uint32_t sheng_edge_df_steals;
++volatile uint32_t sheng_edge_df_steals = 0;
++
++static bool
++sheng_edge_df_queued(processor_set_t p_pset)
++{
++	sched_edge_steal_silo_t silo = sched_edge_steal_silo_from_pset_id(p_pset->pset_id, &p_pset->pset_clutch_root);
++	const int p_cpus = pset_available_cpu_count(p_pset);
++	return p_cpus > 0 &&
++	       (os_atomic_load(silo->sess_populated_steal_queues, relaxed) & BIT(TH_BUCKET_SHARE_DF)) != 0 &&
++	       os_atomic_load(&p_pset->pset_runnable_depth[TH_BUCKET_SHARE_DF], relaxed) > (uint32_t)p_cpus;
++}
++
++static thread_t
++sheng_edge_df_steal(processor_set_t idle_pset)
++{
++	if (sheng_edge_df_spill == 0 || idle_pset->pset_type != PSET_AMP_E || !pset_is_recommended(idle_pset)) {
++		return THREAD_NULL;
++	}
++	for (uint32_t pset_id = 0; pset_id < sched_num_psets; pset_id++) {
++		processor_set_t p_pset = pset_array[pset_id];
++		if (p_pset == PROCESSOR_SET_NULL || p_pset->pset_type != PSET_AMP_P || !sheng_edge_df_queued(p_pset)) {
++			continue;
++		}
++		thread_t thread = THREAD_NULL;
++		pset_lock(p_pset);
++		if (sheng_edge_df_queued(p_pset)) {
++			sched_edge_steal_silo_t silo = sched_edge_steal_silo_from_pset_id(p_pset->pset_id, &p_pset->pset_clutch_root);
++			sched_clutch_bucket_t clutch_bucket = priority_queue_max(&silo->sess_steal_queues[TH_BUCKET_SHARE_DF],
++			    struct sched_clutch_bucket, scb_stealqlink);
++			thread = priority_queue_max(&clutch_bucket->scb_thread_runq, struct thread, th_clutch_runq_link);
++			if (sheng_edge_df_may_use_e(p_pset, thread)) {
++				const uint64_t now = mach_absolute_time();
++				sched_clutch_thread_remove(&p_pset->pset_clutch_root, thread, now, SCHED_CLUTCH_BUCKET_OPTIONS_NONE);
++				SCHED(update_pset_load_average)(p_pset, now);
++				os_atomic_inc(&sheng_edge_df_steals, relaxed);
++			} else {
++				thread = THREAD_NULL;
++			}
++		}
++		pset_unlock(p_pset);
++		if (thread != THREAD_NULL) {
++			return thread;
++		}
++	}
++	return THREAD_NULL;
++}
++#endif
++
+ /*
+  * sched_edge_processor_idle()
+  *
+@@ -5337,6 +5395,11 @@ sched_edge_processor_idle(processor_set_t pset)
+ 
+ 	/* No foreign-enqueued threads found; find a thread to steal from all psets based on weights/loads etc. */
+ 	thread = sched_edge_steal_thread(pset, pset->native_psets[0] | pset->foreign_psets[0]);
++#if __AMP__
++	if (thread == THREAD_NULL) {
++		thread = sheng_edge_df_steal(pset);
++	}
++#endif
+ 	if (thread == THREAD_NULL) {
+ 		/* sheng: this core has nothing to run; note when a pset of the other type has threads waiting for a core */
+ 		for (pset_id_t other_id = 0; other_id < sched_num_psets; other_id++) {
