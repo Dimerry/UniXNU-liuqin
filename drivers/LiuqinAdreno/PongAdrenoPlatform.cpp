@@ -655,7 +655,7 @@ static uint64_t gmu_busy_ticks()
 }
 
 // Touches on the screen and input from the keyboard cover.
-extern "C" volatile uint32_t native_legacy_active_hz __attribute__((weak_import));
+extern "C" unsigned native_legacy_refresh_hz(void) __attribute__((weak_import));
 static uint32_t touch_reports()
 {
     return (&native_hid_input_events != nullptr) ? native_hid_input_events[6] : 0;
@@ -758,9 +758,7 @@ static void gpu_dcvs_loop(void *, wait_result_t)
         const bool active = work_came || (busy_ns * 100ull >= ns) ||
                             (rd(windows[PongGpuCore], 0x2018u) != rd(windows[PongGpuCore], 0x201cu));
 
-        const unsigned live_hz = (&native_legacy_active_hz && __atomic_load_n(&native_legacy_active_hz, __ATOMIC_ACQUIRE))
-                                     ? __atomic_load_n(&native_legacy_active_hz, __ATOMIC_ACQUIRE)
-                                     : hz;
+        const unsigned live_hz = &native_legacy_refresh_hz ? native_legacy_refresh_hz() : hz;
         const bool starting = lq_touch_boost(&gesture, touch_reports(), t, start_abs, quiet_abs,
                                              !screen_off && live_hz >= 120 && start_ms != 0);
         unsigned want = cur;

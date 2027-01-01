@@ -1600,7 +1600,7 @@ static const char phase1_e1_name[] __attribute__((section("__DATA_CONST,__const"
 static const char phase1_e1_note[] __attribute__((section("__DATA_CONST,__const"))) = "phase1-e1-budget";
 
 extern _Bool native_legacy_phase1_snapshot(uint64_t *, unsigned) __attribute__((weak_import));
-extern volatile uint32_t native_legacy_active_hz __attribute__((weak_import));
+extern unsigned native_legacy_refresh_hz(void) __attribute__((weak_import));
 extern volatile uint32_t native_legacy_frame_lag[8] __attribute__((weak_import));
 extern volatile uint32_t native_legacy_scan_return[3] __attribute__((weak_import));
 extern volatile uint64_t native_legacy_e1_stats[16] __attribute__((weak_import));
@@ -1618,7 +1618,6 @@ extern uint32_t native_liuqin_handoff[6] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_dcvs[15] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_dcvs_extra[5] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_llcc[16] __attribute__((weak_import));
-extern volatile uint32_t liuqin_int_vblank_stats[4] __attribute__((weak_import));
 extern volatile uint32_t sheng_edge_cross_type_steals[2] __attribute__((weak_import));
 extern volatile uint32_t sheng_edge_idle_beside_excess[2] __attribute__((weak_import));
 extern volatile uint32_t sheng_edge_bg_spills __attribute__((weak_import));
@@ -1670,10 +1669,6 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
 #pragma clang diagnostic ignored "-Wformat-nonliteral"
   static const char f_time[] BL_DC_STR = "[disp clock] uptime_us=%llu mach_abs=%llu\n";
   DD_PUT(f_time, (unsigned long long)(now_ns / 1000), (unsigned long long)now_abs);
-  if (&native_legacy_active_hz) {
-    static const char f_dhz[] BL_DC_STR = "[display] active_hz=%u\n";
-    DD_PUT(f_dhz, __atomic_load_n(&native_legacy_active_hz, __ATOMIC_ACQUIRE));
-  }
   if (&native_legacy_frame_lag) {
     static const char f_lag[] BL_DC_STR = "[mfb lag] -2=%u -1=%u 0=%u +1=%u +2=%u +3=%u 4+=%u unk=%u\n";
     const volatile uint32_t *l = native_legacy_frame_lag;
@@ -1785,12 +1780,6 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
     DD_PUT(f_dcvs, native_gpu_dcvs[1], native_gpu_dcvs[2], native_gpu_dcvs[3], native_gpu_dcvs[4],
            native_gpu_dcvs[13], native_gpu_dcvs[14],
            ex ? ex[0] : 0u, ex ? ex[1] : 0u, ex ? ex[2] : 0u, ex ? ex[3] : 0u, ex ? ex[4] : 0u);
-  }
-  if (&liuqin_int_vblank_stats && liuqin_int_vblank_stats[2]) {
-    static const char f_vb[] BL_DC_STR =
-      "[int vblank] ticks=%u lines=%u frame_ns=%u frame=%u\n";
-    DD_PUT(f_vb, liuqin_int_vblank_stats[0], liuqin_int_vblank_stats[1],
-           liuqin_int_vblank_stats[2], liuqin_int_vblank_stats[3]);
   }
   if (&native_gpu_llcc) {
     static const char f_llcc[] BL_DC_STR =
@@ -1925,10 +1914,10 @@ SYSCTL_PROC(_kern, OID_AUTO, unixnu_disp_diag, CTLTYPE_STRING | CTLFLAG_RD | CTL
             d_disp_diag);
 static int liuqin_refresh_hz_get SYSCTL_HANDLER_ARGS {
 #pragma unused(arg1, arg2)
-  int v = &native_legacy_active_hz ? (int)__atomic_load_n(&native_legacy_active_hz, __ATOMIC_ACQUIRE) : 0;
+  int v = &native_legacy_refresh_hz ? (int)native_legacy_refresh_hz() : 0;
   return sysctl_handle_int(oidp, &v, 0, req);
 }
-static const char d_refresh_hz[] BDE_DC = "Active display refresh rate in Hz (60 or 120)";
+static const char d_refresh_hz[] BDE_DC = "Active display refresh rate in Hz";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_refresh_hz, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, liuqin_refresh_hz_get, "I",
             d_refresh_hz);
 static uint8_t *shot_data[DiagShots];

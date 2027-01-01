@@ -1248,32 +1248,6 @@ if MACOS and (CAM_SRC / 'include/QcomCamPipeline.h').is_file():
                       DEVICE / 'scripts/usb-uvc-26C5035r.json', CAM_SRC / 'kernel/QcomCameraDarwin.cpp',
                       CAM_SRC / 'src/QcomCamHw.c', CAM_SRC / 'src/QcomCamIsp.c']
     print(f'Camera (liuqin SM8475): Front IMX596 + Rear S5KJN1 + Virtual UVC 1.1 ({len(cam_objs)} objects)')
-# The VPU: the iris driver's C parts, the SM8475 video clock controller and apps SMMU domain, the board platform, the iris
-# decoder as a V4L2 decoder device, and VideoToolbox's paravirtualized codec transport and host over it (the transport's classes
-# registered late, after the platform is up).
-IRIS = DEVICE / 'drivers/QcomIris'
-require((IRIS / 'include/QcomIrisDevice.h').exists() and (IRIS / 'kernel/VtParavirt.cpp').exists(), 'QcomIris module directory')
-IRIS_OUT = board_dir / 'qcom-iris'
-IRIS_OUT.mkdir(parents=True, exist_ok=True)
-iris_c_out = run([sys.executable, DEVICE / 'scripts/build-qcom-iris.py', IRIS, IRIS_OUT / 'c', '--tree', ROOT], text=True)
-iris_objs = [Path(line.split(' ', 1)[1]) for line in iris_c_out.splitlines() if line.startswith('OBJ ')]
-for stem in ('Sm8475VideoCc', 'LiuqinAppsSmmu'):
-    compile_c(KITS / (stem + '.c'), IRIS_OUT / (stem + '.o'))
-    iris_objs.append(IRIS_OUT / (stem + '.o'))
-iris_flags = ('-I', str(IRIS / 'include'), '-I', str(IRIS / 'kernel'), '-I', str(IRIS / 'shim'),
-              '-I', str(IRIS / 'deps/linux/drivers/media/platform/qcom/iris'), '-I', str(ROOT / 'kits/ArmSmmu4K'),
-              '-DQCOM_IRIS_SOC_SM8450=1')
-for src in (KITS / 'VideoProbe.cpp', KITS / 'VideoToolboxProbe.cpp', IRIS / 'kernel/IrisMedia.cpp', IRIS / 'kernel/VtHost.cpp',
-            IRIS / 'kernel/VtParavirt.cpp'):
-    compile_cpp(src, IRIS_OUT / (src.stem + '.o'), iris_flags + ('-Os',))
-run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_VtParavirt.cpp',
-     IRIS_OUT / 'VtParavirt.o', IRIS_OUT / 'VtParavirt.late.o'])
-input_objects += iris_objs + [IRIS_OUT / 'VideoProbe.o', IRIS_OUT / 'VideoToolboxProbe.o', IRIS_OUT / 'IrisMedia.o',
-                             IRIS_OUT / 'VtHost.o', IRIS_OUT / 'VtParavirt.late.o']
-video_sources = [KITS / 'Sm8475VideoCc.c', KITS / 'Sm8475VideoCc.h', KITS / 'LiuqinAppsSmmu.c', KITS / 'LiuqinAppsSmmu.h',
-                 KITS / 'VideoProbe.cpp', KITS / 'VideoToolboxProbe.cpp', DEVICE / 'scripts/build-qcom-iris.py',
-                 IRIS / 'tools/source-lock.json']
-print(f'Video (liuqin SM8475): QcomIris VPU + VideoToolbox paravirtualization ({len(iris_objs) + 5} objects)')
 # The side-mounted FPC1264 fingerprint sensor (liuqin): power rail, reset/IRQ and QTEE fpcliu TA channel.
 FINGERPRINT_OUT = board_dir / 'fingerprint'
 FINGERPRINT_OUT.mkdir(parents=True, exist_ok=True)
@@ -1367,7 +1341,6 @@ sources = [
     KITS / 'MemoryVote.h',
     KITS / 'BacklightProbe.cpp',
     KITS / 'DisplayTimingProbe.cpp',
-    KITS / 'LiuqinDfps.h',
     KITS / 'BoardClock.cpp',
     KITS / 'BoardClock.h',
     KITS / 'BootScreen.c', BOOT_SCREEN / 'BootScreen.h', BOOT_SCREEN / 'BootScreenArt.h',
@@ -1426,7 +1399,6 @@ sources = [
     tm_fw,
     *wifi_sources,
     *camera_sources,
-    *video_sources,
     *fingerprint_sources,
 ]
 

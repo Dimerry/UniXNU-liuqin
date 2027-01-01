@@ -10,7 +10,6 @@
 #include <IOKit/IODeviceMemory.h>
 #include <kern/thread.h>
 #include <pexpert/pexpert.h>
-#include "LiuqinDfps.h"
 
 // [0] stage (1 mapped, 2 first sample, 3 second sample; negative: the step that failed), [1] MDP hardware version,
 // per interface i (0, 1) at [2 + 8 * i]: timing engine enable, config, frame/line counter enable, frame count at the first sample,
@@ -29,30 +28,19 @@ extern "C" {volatile uint32_t native_dpu_pipes[54];}
 // [34] flush at the end, [35] interface 1 frame count before, [36] after. Every level: [37] and [38] the horizontal sync control of interfaces
 // 1 and 2 (pulse width, period << 16), which with the vsync period names the panel mode the boot loader set.
 extern "C" {volatile uint32_t native_dpu_more[40];}
-// Opt-in liuqin DFPS telemetry (boot argument dfps=120):
-// [0] action, [1] pre Hz*1000, [2] post Hz*1000, [3] pre vtotal, [4] dsi0 total, [5] dsi1 total,
-// [6] ctl0 intf_active, [7] post vtotal, [8] flush wait us (0xffffffff = timeout).
-extern "C" {volatile uint32_t liuqin_dfps_stats[12];}
-extern "C" void liuqin_int_vblank_start(void) __attribute__((weak_import));
 
 namespace {
 constexpr uint64_t kMdp = 0xae01000, kMdpBytes = 0x8f000;
-constexpr uint64_t kDsi[2] = {0xae94000, 0xae96000};
-constexpr uint32_t kDsiBytes = 0x400;
-constexpr uint32_t kDsiCtrl = 0x004, kDsiActiveV = 0x028, kDsiTotal = 0x02c, kDsiTimingFlush = 0x1e4, kDsiTimingDb = 0x1e8;
 constexpr uint32_t kIntf[2] = {0x35000, 0x36000};
-// DPU 8.1 / 9.x INTF_TIMING_ENGINE_EN is at +0x000 (verified against dpu_hw_intf.c and ShengDisplayStandby.h).
-constexpr uint32_t kTimingEnable = 0x000, kConfig = 0x004, kConfig2 = 0x060, kCountEnable = 0x0a8, kFrameCount = 0x0ac, kLineCount = 0x0b0,
-                   kVsyncPeriod = 0x00c, kStatus = 0x26c, kHsyncControl = 0x008;
-constexpr uint32_t kIntfConfig2DynamicRefresh = (1u << 24) | (1u << 28);
+constexpr uint32_t kTimingEnable = 0x6c, kConfig = 0x04, kCountEnable = 0xa8, kFrameCount = 0xac, kLineCount = 0xb0,
+                   kVsyncPeriod = 0x0c, kStatus = 0x26c, kHsyncControl = 0x08;
 constexpr uint32_t kPipes[10] = {0x4000, 0x6000, 0x8000, 0xa000, 0x24000, 0x26000, 0x28000, 0x2a000, 0x2c000, 0x2e000};
 constexpr uint32_t kSrcSize = 0x00, kSrc0 = 0x14, kStride0 = 0x24, kFormat = 0x30;
-constexpr uint32_t kCtl = 0x15000, kCtlStride = 0x1000, kCtlLayer0 = 0x00, kCtlFlush = 0x18, kCtlIntfActive = 0xf4, kCtlIntfFlush = 0x110;
-constexpr uint32_t kCtlFlushIntf = 1u << 31;
+constexpr uint32_t kCtl = 0x15000, kCtlStride = 0x1000, kCtlLayer0 = 0x00, kCtlFlush = 0x18, kCtlIntfActive = 0xf4;
 constexpr uint32_t kPipeMore[9] = {0x08, 0x0c, 0x10, 0x18, 0x34, 0x38, 0x44, 0x48, 0x70};
 constexpr uint32_t kCtlMore[7] = {0x14, 0x1c, 0xfc, 0x110, 0x12c, 0x130, 0x134};
 constexpr uint32_t kTearCheck = 0x284, kAutorefresh = 0x2b4;
-unsigned gLevel, gDfpsTarget;
+unsigned gLevel;
 
 // The frame period in microseconds on an interface's line counter: the shortest time between two wraps seen within 100 ms. A wrap is a count
 // that fell below half the one before it; one missed while the thread was off the CPU only makes an interval longer, so the shortest
@@ -193,115 +181,15 @@ void dpuThread(void *, wait_result_t) {
         native_dpu_more[34] = rd(kCtl + kCtlFlush);
         native_dpu_more[36] = rd(kIntf[0] + kFrameCount);
     }
-    if (gDfpsTarget == 120u) {
-        IOLog("liuqin-dfps: mapping DSI0/DSI1 for guarded %u Hz VFP check\n", gDfpsTarget);
-        IODeviceMemory *m0 = IODeviceMemory::withRange(kDsi[0], kDsiBytes);
-        IODeviceMemory *m1 = IODeviceMemory::withRange(kDsi[1], kDsiBytes);
-        IOMemoryMap *map0 = m0 ? m0->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
-        IOMemoryMap *map1 = m1 ? m1->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
-        if (m0) m0->release();
-        if (m1) m1->release();
-        if (map0 && map1) {
-            volatile uint32_t *dsi[2] = {
-                reinterpret_cast<volatile uint32_t *>(map0->getVirtualAddress()),
-                reinterpret_cast<volatile uint32_t *>(map1->getVirtualAddress()),
-            };
-            const uint32_t dsiCtrl0 = dsi[0][kDsiCtrl / 4], dsiCtrl1 = dsi[1][kDsiCtrl / 4];
-            const uint32_t dsiActV0 = dsi[0][kDsiActiveV / 4], dsiActV1 = dsi[1][kDsiActiveV / 4];
-            const uint32_t dsiTot0 = dsi[0][kDsiTotal / 4], dsiTot1 = dsi[1][kDsiTotal / 4];
-            const uint32_t htotal = native_dpu_more[37] >> 16;
-            const uint32_t period = native_dpu_stats[8];
-            const uint32_t vtotal = (htotal && (period % htotal == 0u)) ? (period / htotal) : 0u;
-            const uint32_t frames = native_dpu_stats[6] - native_dpu_stats[5], us = native_dpu_stats[18];
-            const uint32_t counted = us ? uint32_t(uint64_t(frames) * 1000000000ull / us) : 0u;
-            const uint32_t dsi0V = (dsiTot0 >> 16) + 1u, dsi1V = (dsiTot1 >> 16) + 1u;
-            const uint32_t intfAct = rd(kCtl + kCtlIntfActive);
-            const struct liuqin_dfps_plan plan = liuqin_dfps_plan_switch(counted, htotal, vtotal, dsi0V, dsi1V, gDfpsTarget);
-            liuqin_dfps_stats[0] = uint32_t(plan.action);
-            liuqin_dfps_stats[1] = counted;
-            liuqin_dfps_stats[3] = vtotal;
-            liuqin_dfps_stats[4] = dsiTot0;
-            liuqin_dfps_stats[5] = dsiTot1;
-            liuqin_dfps_stats[6] = intfAct;
-            IOLog("liuqin-dfps: pre %u.%03u Hz htotal=%u vtotal=%u dsi0(ctrl=%#x actV=%#x tot=%#x v=%u) dsi1(ctrl=%#x actV=%#x tot=%#x v=%u) ctl0_intf=%#x -> %s\n",
-                  counted / 1000, counted % 1000, htotal, vtotal, dsiCtrl0, dsiActV0, dsiTot0, dsi0V,
-                  dsiCtrl1, dsiActV1, dsiTot1, dsi1V, intfAct, liuqin_dfps_action_name(plan.action));
-            if (plan.action == LIUQIN_DFPS_SWITCH_VFP && (intfAct & 0x6u) == 0x6u && (dsiCtrl0 & 3u) == 3u && (dsiCtrl1 & 3u) == 3u) {
-                const uint32_t newTot0 = liuqin_dfps_dsi_total(dsiTot0, plan.to_vtotal);
-                const uint32_t newTot1 = liuqin_dfps_dsi_total(dsiTot1, plan.to_vtotal);
-                // Stage double-buffered DSI host TOTAL update (master first, VFP-only -> ACTIVE_V unchanged).
-                for (unsigned l = 0; l < 2; ++l) {
-                    const uint32_t newTot = (l == 0) ? newTot0 : newTot1;
-                    dsi[l][kDsiTimingDb / 4] = 1u;
-                    __asm__ volatile("dsb sy" ::: "memory");
-                    dsi[l][kDsiTotal / 4] = newTot;
-                    __asm__ volatile("dsb sy" ::: "memory");
-                    dsi[l][kDsiTimingFlush / 4] = 1u;
-                    __asm__ volatile("dsb sy" ::: "memory");
-                }
-                // Update INTF1/INTF2 VSYNC_PERIOD_F0 (for VFP-only change on shared clock, (vtotal - vfp) is identical).
-                for (unsigned i = 0; i < 2; ++i) {
-                    const uint32_t b = kIntf[i];
-                    mdp[(b + kVsyncPeriod) / 4] = plan.new_vsync_period;
-                    mdp[(b + kConfig2) / 4] = rd(b + kConfig2) | kIntfConfig2DynamicRefresh;
-                }
-                __asm__ volatile("dsb sy" ::: "memory");
-                mdp[(kCtl + kCtlIntfFlush) / 4] = (intfAct & 0x6u);
-                __asm__ volatile("dsb sy" ::: "memory");
-                mdp[(kCtl + kCtlFlush) / 4] = kCtlFlushIntf;
-                __asm__ volatile("dsb sy" ::: "memory");
-                const uint64_t flushStart = mach_absolute_time();
-                uint32_t waited = 0xffffffffu;
-                for (unsigned spin = 0; spin < 2000; ++spin) {
-                    if (!(rd(kCtl + kCtlFlush) & kCtlFlushIntf)) {
-                        uint64_t ns = 0;
-                        absolutetime_to_nanoseconds(mach_absolute_time() - flushStart, &ns);
-                        waited = uint32_t(ns / 1000u);
-                        break;
-                    }
-                    IODelay(50);
-                }
-                IOSleep(4);
-                for (unsigned l = 0; l < 2; ++l) {
-                    dsi[l][kDsiTimingFlush / 4] = 0u;
-                    dsi[l][kDsiTimingDb / 4] = 0u;
-                }
-                __asm__ volatile("dsb sy" ::: "memory");
-                liuqin_dfps_stats[8] = waited;
-                // Verify post-switch hardware refresh rate.
-                const uint32_t f0 = rd(kIntf[0] + kFrameCount);
-                const uint64_t t0 = mach_absolute_time();
-                IOSleep(1000);
-                const uint32_t f1 = rd(kIntf[0] + kFrameCount);
-                uint64_t elapsedNs = 0;
-                absolutetime_to_nanoseconds(mach_absolute_time() - t0, &elapsedNs);
-                const uint32_t postUs = uint32_t(elapsedNs / 1000u);
-                const uint32_t postHz = postUs ? uint32_t(uint64_t(f1 - f0) * 1000000000ull / postUs) : 0u;
-                const uint32_t postPeriod = rd(kIntf[0] + kVsyncPeriod);
-                const uint32_t postVt = htotal ? (postPeriod / htotal) : 0u;
-                liuqin_dfps_stats[2] = postHz;
-                liuqin_dfps_stats[7] = postVt;
-                IOLog("liuqin-dfps: post %u.%03u Hz vtotal=%u flush_wait=%u us\n", postHz / 1000, postHz % 1000, postVt, waited);
-            }
-        } else {
-            IOLog("liuqin-dfps: failed to map DSI0/DSI1\n");
-        }
-        if (map0) map0->release();
-        if (map1) map1->release();
-    }
     native_dpu_stats[0] = 3;
     map->release();
 }
 }  // namespace
 
 extern "C" void sheng_dpu_probe(void) {
-    if (&liuqin_int_vblank_start) liuqin_int_vblank_start();
-    unsigned enabled = 0, dfps = 0;
-    PE_parse_boot_argn("dpu", &enabled, sizeof enabled);
-    PE_parse_boot_argn("dfps", &dfps, sizeof dfps);
-    if ((!enabled && !dfps) || enabled > 3 || native_dpu_stats[0]) return;
-    gLevel = enabled ? enabled : 1u;
-    gDfpsTarget = dfps;
+    unsigned enabled = 0;
+    if (!PE_parse_boot_argn("dpu", &enabled, sizeof enabled) || !enabled || enabled > 3 || native_dpu_stats[0]) return;
+    gLevel = enabled;
     thread_t thread = nullptr;
     if (kernel_thread_start(dpuThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
     else native_dpu_stats[0] = uint32_t(-7);

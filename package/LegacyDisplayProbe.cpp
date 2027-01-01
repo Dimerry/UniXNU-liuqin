@@ -543,7 +543,6 @@ extern void sheng_board_clock_probe(void);
 extern void sheng_usb_probe(void);
 extern void sheng_adsp_probe(void);
 extern void sheng_slpi_probe(void) __attribute__((weak_import));
-extern void sheng_video_probe(void) __attribute__((weak_import));
 extern void sheng_camera_probe(void) __attribute__((weak_import));
 extern "C" void sheng_fingerprint_probe(void) __attribute__((weak_import));
 extern void sheng_battery_probe(void);
@@ -747,7 +746,6 @@ void native_legacy_display_late_probe(void) {
     if (sheng_dp_probe) sheng_dp_probe();   // before the battery service, which carries the dock's alt mode notifications
     sheng_battery_probe();
     sheng_audio_probe();
-    if (sheng_video_probe) sheng_video_probe();
     if (sheng_camera_probe) sheng_camera_probe();
     liuqin_adreno_start_optional();
     if (liuqin_wifi_start_optional) liuqin_wifi_start_optional();
