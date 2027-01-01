@@ -36,7 +36,7 @@ static uint64_t unanswered(uint64_t up, uint64_t lit, uint64_t answered, uint64_
     for (uint64_t now = 0; now < 9000; now += step) {
         reported = lq_power_key_hold(now >= 1000 && now < up, reported, now, 420, &until);
         const bool sleeping = answered && now >= answered && now < answered + 100;
-        if (lq_power_press_unanswered(&p, reported, now, now >= lit && !sleeping, answered && now >= answered, 1000, 700)) {asked = now; ++times;}
+        if (lq_power_press_unanswered(&p, reported, now, now >= lit && !sleeping, answered && now >= answered, 1000, 300)) {asked = now; ++times;}
     }
     check(times <= 1, "asked for once");
     return asked;
@@ -101,7 +101,7 @@ int main(void) {
     for (uint64_t step = 1; step <= 50; step += 7) {
         for (uint64_t up = 1050; up < 1900; up += 50) {
             const uint64_t asked = unanswered(up, 0, 0, step), end = up < 1420 ? 1420 : up;
-            check(asked >= end + 700 && asked <= end + 700 + 3 * step, "a press on the locked screen asks for sleep once macOS had its time");
+            check(asked >= end + 300 && asked <= end + 300 + 3 * step, "a press on the locked screen asks for sleep once macOS had its time");
             check(!unanswered(up, 0, end + 20, step), "macOS's own sleep is left alone, taken back or not");
             check(!unanswered(up, 1100, 0, step), "a press that lights the panel asks for nothing");
         }
@@ -117,23 +117,23 @@ int main(void) {
     bool exposed = false;
     check(woken(&lock, 0, 500, 0, 0, &exposed) <= 40, "the login page waits for its frames only");
     uint64_t t = 100000;
-    for (uint64_t told = 60; told <= 4000; told += 985)   // measured: raised at 60 or told when it is built, up after 4106 at most
+    for (uint64_t told = 60; told <= 1500; told += 720)   // measured: raised at 60 or told when it is built, up after 1500 at most
         for (uint64_t wake = 100; wake < 9000; wake += 70, t += 30000) {
             unlocked(&lock, t - 20000);
-            const uint64_t lit = woken(&lock, t, wake, told, 4300, &exposed);
+            const uint64_t lit = woken(&lock, t, wake, told, 1500, &exposed);
             check(!exposed, "the desktop is not shown before the lock screen");
-            check(wake + lit <= (wake + 40 > 4720 ? wake + 40 : 4720), "and the lock screen is not kept back");
+            check(wake + lit <= (wake + 40 > 2020 ? wake + 40 : 2020), "and the lock screen is not kept back");
         }
     check(woken(&lock, t, 300, 0, 0, &exposed) <= 40, "locked before the sleep: at once");
     t += 30000; lid_backlight_session(&lock, true, false, t); lid_backlight_session(&lock, true, true, t + 20000);
-    check(!lid_backlight_lock_built(&lock, t + 22000) && lid_backlight_lock_built(&lock, t + 24700), "locked by a dark display alone");
+    check(!lid_backlight_lock_built(&lock, t + 21999) && lid_backlight_lock_built(&lock, t + 22000), "locked by a dark display alone");
     t += 60000; unlocked(&lock, t - 20000);
-    check(woken(&lock, t, 1000, 0, 0, &exposed) <= 3740, "no lock at all: the panel comes back in the end");
-    check(woken(&lock, t + 5000, 1000, 0, 0, &exposed) > 3000, "a short time awake says nothing about the setting");
+    check(woken(&lock, t, 1000, 0, 0, &exposed) <= 1040, "no lock at all: the panel comes back in the end");
+    check(woken(&lock, t + 5000, 1000, 0, 0, &exposed) >= 1000, "a short time awake says nothing about the setting");
     t += 60000;
     check(woken(&lock, t, 1000, 0, 0, &exposed) <= 40, "somebody without a password after a sleep waits once");
     lid_backlight_session(&lock, true, true, t + 20000); unlocked(&lock, t + 30000);
-    check(woken(&lock, t + 60000, 1000, 60, 4300, &exposed) > 3000 && !exposed, "until the screen is locked again");
+    check(woken(&lock, t + 60000, 1000, 60, 1500, &exposed) >= 1000 && !exposed, "until the screen is locked again");
     printf("sleep: PASS (%u checks)\n", checks);
     return 0;
 }

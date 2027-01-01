@@ -90,6 +90,29 @@ setting('org.unixnu.airdrop-codes', 'com.apple.Sharing', 'PINPairingAirDrop', 'f
 # A restart ends the Finder without its quitting, so AppKit keeps the state of its windows and opens them again at the next login, whatever
 # loginwindow is told about reopening applications. The owner wants the desktop alone.
 setting('org.unixnu.finder-windows', 'com.apple.finder', 'ApplePersistenceIgnoreState', 'true')
+# loginwindow looks up root's per-user cache directory before automatic login changes its euid to the user. Its Metal compiler then tries to
+# create .../C/com.apple.loginwindow/com.apple.metal, which fails because root's cache directory is 0700. The Data seed makes that directory
+# searchable and pre-creates the user's cache directories; this job keeps their owner in step with the auto-login or console user (every user,
+# not one name), also when loginwindow's root phase created a directory first.
+loginwindow_cache = r"""ROOT=/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/C
+PREFS=/Library/Preferences/com.apple.loginwindow.plist
+fix() {
+  user=$(/usr/bin/stat -f '%Su' /dev/console 2>/dev/null || true)
+  case "$user" in ''|root) user=$(/usr/bin/plutil -extract autoLoginUser raw -o - "$PREFS" 2>/dev/null || true);; esac
+  case "$user" in ''|root) return 0;; esac
+  /usr/bin/id "$user" >/dev/null 2>&1 || return 0
+  uid=$(/usr/bin/id -u "$user") || return 0
+  gid=$(/usr/bin/id -g "$user") || return 0
+  /bin/mkdir -p "$ROOT/com.apple.loginwindow/com.apple.metal" "$ROOT/com.apple.loginwindow/com.apple.metalfe" 2>/dev/null || return 0
+  /usr/sbin/chown -R "$uid:$gid" "$ROOT/com.apple.loginwindow" 2>/dev/null || return 0
+  /bin/chmod 755 "$ROOT/com.apple.loginwindow" "$ROOT/com.apple.loginwindow/com.apple.metal" "$ROOT/com.apple.loginwindow/com.apple.metalfe" 2>/dev/null || true
+}
+i=0
+while [ "$i" -lt 10 ]; do fix; /bin/sleep 1; i=$((i + 1)); done
+"""
+cache_job = {'Label': 'org.unixnu.loginwindow-cache', 'RunAtLoad': True, 'UserName': 'root', 'ProcessType': 'Background',
+             'ProgramArguments': ['/bin/sh', '-c', loginwindow_cache]}
+(out / 'daemons/LaunchDaemons/org.unixnu.loginwindow-cache.plist').write_bytes(plistlib.dumps(cache_job))
 liuqin_osk.stage(out, out / 'bin', out / 'daemons', args.page_size)
 rotate_dir = Path(__file__).resolve().parents[1] / 'userland/rotate'
 if (rotate_dir / 'liuqin-rotated.m').is_file():

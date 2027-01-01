@@ -259,7 +259,7 @@ void buttonsThread(void *, wait_result_t) {
     lq_power_press powerPress = {};
     uint64_t powerLongest = 0, powerWait = 0;
     nanoseconds_to_absolutetime(1000ull * NSEC_PER_MSEC, &powerLongest);
-    nanoseconds_to_absolutetime(700ull * NSEC_PER_MSEC, &powerWait);
+    nanoseconds_to_absolutetime(300ull * NSEC_PER_MSEC, &powerWait);
 #endif
     for (;;) {
         uint32_t mask = pressed();
