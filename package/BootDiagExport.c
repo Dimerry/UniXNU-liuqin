@@ -130,6 +130,109 @@ static const char d_rear_cam_flip[] BDE_DC = "Rear camera software flip mask (0=
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_rear_cam_flip, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
             NULL, 0, liuqin_rear_cam_flip_rw, "I", d_rear_cam_flip);
 
+typedef struct {
+  float exposure_ev;
+  float contrast;
+  float saturation;
+  float black_level;
+  float white_level;
+  float wb_auto;
+  float wb_balance;
+  float wb_green_red;
+  float flip_h;
+} QcomCamIspTuning;
+
+typedef void (*liuqin_cam_tuning_get_fn)(QcomCamIspTuning *out);
+typedef void (*liuqin_cam_tuning_set_fn)(const QcomCamIspTuning *in);
+extern void qcom_cam_isp_get_tuning(QcomCamIspTuning *out) __attribute__((weak_import));
+extern void qcom_cam_isp_set_tuning(const QcomCamIspTuning *in) __attribute__((weak_import));
+
+static int liuqin_cam_tuning_sysctl(SYSCTL_HANDLER_ARGS, int which, int scale)
+{
+#pragma unused(arg1, arg2)
+  if (!&qcom_cam_isp_get_tuning || !&qcom_cam_isp_set_tuning) return ENOENT;
+  QcomCamIspTuning t;
+  qcom_cam_isp_get_tuning(&t);
+  float *fields[] = {&t.exposure_ev,&t.contrast,&t.saturation,&t.black_level,&t.white_level,&t.wb_auto,&t.wb_balance,&t.wb_green_red,&t.flip_h};
+  int v = (int)(*fields[which] * (float)scale);
+  const int rc = sysctl_handle_int(oidp, &v, 0, req);
+  if (rc || !req->newptr) return rc;
+  *fields[which] = (float)v / (float)scale;
+  qcom_cam_isp_set_tuning(&t);
+  return 0;
+}
+#define CAM_TUNE(name, which, scale, desc) \
+static int liuqin_cam_##name SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, which, scale); } \
+static const char d_cam_##name[] BDE_DC = desc; \
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_##name, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, \
+            NULL, 0, liuqin_cam_##name, "I", d_cam_##name);
+static int liuqin_cam_exposure_ev SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 0, 1000); }
+static const char d_cam_exposure_ev[] BDE_DC = "Camera exposure EV * 1000 (-2000..2000)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_exposure_ev, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_exposure_ev, "I", d_cam_exposure_ev);
+static int liuqin_cam_contrast SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 1, 1000); }
+static const char d_cam_contrast[] BDE_DC = "Camera contrast * 1000 (250..4000)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_contrast, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_contrast, "I", d_cam_contrast);
+static int liuqin_cam_saturation SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 2, 1000); }
+static const char d_cam_saturation[] BDE_DC = "Camera saturation * 1000 (0..4000)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_saturation, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_saturation, "I", d_cam_saturation);
+static int liuqin_cam_black SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 3, 1000); }
+static const char d_cam_black[] BDE_DC = "Camera black level * 1000 (0..127000)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_black, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_black, "I", d_cam_black);
+static int liuqin_cam_white SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 4, 1000); }
+static const char d_cam_white[] BDE_DC = "Camera white level * 1000 (128000..255000)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_white, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_white, "I", d_cam_white);
+static int liuqin_cam_wb_auto SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 5, 1); }
+static const char d_cam_wb_auto[] BDE_DC = "Camera WB auto (1=auto,0=manual)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_wb_auto, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_wb_auto, "I", d_cam_wb_auto);
+static int liuqin_cam_wb_balance SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 6, 1000); }
+static const char d_cam_wb_balance[] BDE_DC = "Camera WB blue(-)-red(+) * 1000";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_wb_balance, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_wb_balance, "I", d_cam_wb_balance);
+static int liuqin_cam_wb_green_red SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 7, 1000); }
+static const char d_cam_wb_green_red[] BDE_DC = "Camera WB green(-)-red(+) * 1000";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_wb_green_red, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_wb_green_red, "I", d_cam_wb_green_red);
+static int liuqin_cam_flip_h SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 8, 1); }
+static const char d_cam_flip_h[] BDE_DC = "Camera horizontal mirror (0/1)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_flip_h, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_flip_h, "I", d_cam_flip_h);
+
+extern int qcom_camera_set_lens_position(uint32_t pos) __attribute__((weak_import));
+extern int qcom_camera_get_lens_position(uint32_t *out) __attribute__((weak_import));
+extern int qcom_camera_af_trigger(void) __attribute__((weak_import));
+extern int qcom_camera_af_state(void) __attribute__((weak_import));
+
+static int liuqin_cam_lens_pos SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&qcom_camera_get_lens_position || !&qcom_camera_set_lens_position) return ENOENT;
+  uint32_t p = 0; qcom_camera_get_lens_position(&p);
+  int v = (int)p;
+  const int rc = sysctl_handle_int(oidp, &v, 0, req);
+  if (rc || !req->newptr) return rc;
+  if (v < 0 || v > 1023) return EINVAL;
+  return qcom_camera_set_lens_position((uint32_t)v) == 0 ? 0 : EIO;
+}
+static const char d_cam_lens_pos[] BDE_DC = "GT9764 lens position (0..1023)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_lens_pos, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_lens_pos, "I", d_cam_lens_pos);
+
+static int liuqin_cam_af_trigger SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&qcom_camera_af_trigger) return ENOENT;
+  int v = (&qcom_camera_af_state) ? qcom_camera_af_state() : 0;
+  const int rc = sysctl_handle_int(oidp, &v, 0, req);
+  if (rc || !req->newptr) return rc;
+  if (v == 1) return qcom_camera_af_trigger() == 0 ? 0 : EIO;
+  return 0;
+}
+static const char d_cam_af_trigger[] BDE_DC = "Write 1 to start autofocus scan (OnePlus-style CDAF)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_af_trigger, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_af_trigger, "I", d_cam_af_trigger);
+
+static int liuqin_cam_af_state SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2, req)
+  if (!&qcom_camera_af_state) return ENOENT;
+  int v = qcom_camera_af_state();
+  return sysctl_handle_int(oidp, &v, 0, req);
+}
+static const char d_cam_af_state[] BDE_DC = "Autofocus state (0 off,1 wait,2 coarse,3 check,4 fine,5 held)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_af_state, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_af_state, "I", d_cam_af_state);
+
 extern volatile int32_t native_slpi_stats[16] __attribute__((weak_import));
 extern char native_slpi_text[96] __attribute__((weak_import));
 extern char native_slpi_miss[96] __attribute__((weak_import));
