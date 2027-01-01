@@ -6,7 +6,7 @@
 // Backed by the DPU's CTL_1 + DMA2/3 + LM_4/5 + PP_4/5 + MERGE_3D_2 + INTF_0 (ShengDp.cpp). The pixels come from
 //   - MDSS SMMU slots 4..7 with dpu-scanout=1 (slots 4..6 zero-copy direct, slot 7 scratch/RGhA), or
 //   - two buffers the display addresses by their physical address, into which each frame is copied, while the boot loader's
-//     untranslated stream is left as it is (dpu-scanout=0, liuqin's setting).
+//     untranslated stream is left as it is (dpu-scanout=0, liuqin's setting). The GPU copies it (ExternalFrames.h), or else the CPU.
 // Vertical sync: LiuqinExtVblank.cpp.
 // Architecture adapted from breezeczz/UniXNU-caihong (PadExternalDisplay).
 
@@ -14,6 +14,7 @@
 #include "OriginalLegacyFramebufferABI.h"
 #include "NativeHalfCodes.h"
 #include "ShengDp.h"
+#include "ExternalFrames.h"
 
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
@@ -99,6 +100,8 @@ IOReturn shengExtSendAsyncResult(io_user_reference_t *reference, IOReturn result
                                  io_user_reference_t *args, UInt32 count, IOOptionBits options)
     __asm("__ZN12IOUserClient28sendAsyncResult64WithOptionsEPyiS0_jj");
 
+class ShengExternalDisplay;
+
 namespace {
 
 constexpr unsigned kIOAVElementID    = 16;
@@ -124,6 +127,9 @@ static_assert(3840u * 2160u * 4u <= kExtPlainEach && kExtPlainBase % PAGE_SIZE =
 // [8]=flips [9]=retires [10]=vsync [11]=hotplugs
 static volatile uint32_t gExtStats[12];
 static uint8_t *volatile gExtHalfLut = nullptr;
+static ExternalFrames gExtFrames;
+static volatile uint32_t gExtByGpu;         // frames the GPU copied
+static ShengExternalDisplay *volatile gExtDisplay;  // the one there is, from its start to its stop
 
 inline bool extIsBgra(uint32_t fmt, uint32_t planes) {
     return (fmt == 0x42475241u && planes == 0u) || (fmt == 0x26424741u && planes <= 1u);
@@ -281,6 +287,10 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
     uint32_t scratchH;
     IOMemoryMap *plainMap;                  // the two buffers of the untranslated way; scratchIova is the one written next
     uint32_t plainBytes;                    // of one of them
+    bool turned;                            // scratchIova is not on the screen yet
+    uint64_t gpuFrame;                      // the number of the frame the GPU copies, and its swap
+    const OriginalLegacySwapRequest *gpuRequest;
+    const OriginalLegacySwapRequest *cpuRequest;    // the swap the GPU did not copy
     bool frameLogged;
     bool lateLogged;
 
@@ -419,6 +429,59 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
         const uint32_t at = scratchIova == kExtPlainBase ? kExtPlainEach : 0u;
         scratchIova = kExtPlainBase + at;
         scratchVa = reinterpret_cast<void *>(plainMap->getVirtualAddress() + at);
+    }
+
+    // The GPU copies a frame that is plain rows, as large as the screen, in groups of 8 by 8 pixels. Without an answer in kGpuWaitNs, or with
+    // a bad one, the CPU copies it.
+    bool offerToGpu(const OriginalLegacySwapRequest *request, OSObject *surface, IOMemoryDescriptor *memory) {
+        if (!plainBytes || cpuRequest == request || !fenceTimer) return false;
+        const uint64_t stride = native_legacy_surface_stride(surface);
+        if (native_legacy_surface_format(surface) != 0x42475241u || native_legacy_surface_planes(surface) || (activeWidth | activeHeight) & 7u ||
+            stride < activeWidth * 4ull || stride > UINT32_MAX || stride & 3u || stride * activeHeight > memory->getLength() ||
+            !ensureScratch(activeWidth, activeHeight)) return false;
+        if (!turned) turnPlain();
+        turned = true;
+        gpuFrame = gExtFrames.offer(memory, {0, activeWidth, activeHeight, static_cast<uint32_t>(stride), scratchStride, scratchIova - kExtPlainBase});
+        if (!gpuFrame) return false;
+        gpuRequest = request;
+        fenceTimer->setTimeoutMS(static_cast<UInt32>(kGpuWaitNs / 1000000ull));
+        return true;
+    }
+    void withdrawFromGpu() {
+        if (gpuFrame) gExtFrames.withdraw();
+        gpuFrame = 0;
+        gpuRequest = cpuRequest = nullptr;
+    }
+    void gpuCopied(uint64_t sequence, IOReturn status) {
+        if (!gpuFrame || sequence != gpuFrame) return;
+        const OriginalLegacySwapRequest *request = gpuRequest;
+        withdrawFromGpu();
+        if (fenceTimer) fenceTimer->cancelTimeout();
+        if (!connected || pendingDpuStop) return;
+        transferred = false;
+        if (request == pendingSwapRequest() && isValidated(request)) {
+            if (status != kIOReturnSuccess) cpuRequest = request;
+            else if (dispClockReady()) {
+                transferred = true;
+                showPlain(request);
+                if (!__atomic_fetch_add(&gExtByGpu, 1u, __ATOMIC_RELAXED)) IOLog("sheng ext: the GPU copies the frames\n");
+                return;
+            }
+        }
+        kickSwapQueue();
+    }
+    // The buffer that was written goes on the screen with the next refresh.
+    void showPlain(const OriginalLegacySwapRequest *request) {
+        pendingSlot = -1;
+        latchRequest = request;
+        latchStart = mach_absolute_time();
+        latchFrameCount = sheng_dp_dpu_frame_count();
+        if (!frameLogged && &boot_log_step) boot_log_step("dp 6: first frame from memory");
+        frameLogged = true;
+        turned = false;
+        sheng_dp_dpu_flip(scratchIova, scratchStride, activeWidth, activeHeight, false);
+        __atomic_fetch_add(&gExtStats[8], 1u, __ATOMIC_RELAXED);
+        if (latchTimer) latchTimer->setTimeoutUS(2000);
     }
 
     bool ensureScratch(uint32_t w, uint32_t h) {
@@ -979,6 +1042,12 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
 
     static void fenceTimerFired(OSObject *owner, IOTimerEventSource *) {
         auto *self = static_cast<ShengExternalDisplay *>(owner);
+        if (self->gpuFrame) {
+            if (!self->lateLogged) IOLog("sheng ext: the GPU did not copy a frame in time\n");
+            self->lateLogged = true;
+            self->gpuCopied(self->gpuFrame, kIOReturnTimeout);
+            return;
+        }
         self->transferred = false;
         self->kickSwapQueue();
     }
@@ -1014,6 +1083,7 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
     }
 
     void finishTransfer(const OriginalLegacySwapRequest *request) {
+        if (cpuRequest == request) cpuRequest = nullptr;
         if (activateOnlyPendingSwap(request)) {
             removeValidated(request);
             IOMobileFramebufferLegacy::completeCurrentSwap();
@@ -1060,13 +1130,17 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
             return;
         }
 
+        IOMemoryDescriptor *memory = native_legacy_surface_descriptor(surface);
+        if (!memory) { finishTransfer(request); return; }
+        // Its copy waits for the GPU's own writes.
+        if (offerToGpu(request, surface, memory)) {
+            transferred = true;
+            return;
+        }
         if (!gpuWrote(request, surface)) {
             transferred = true;
             return;
         }
-
-        IOMemoryDescriptor *memory = native_legacy_surface_descriptor(surface);
-        if (!memory) { finishTransfer(request); return; }
 
         const uint32_t fmt = native_legacy_surface_format(surface);
         const uint32_t planes = native_legacy_surface_planes(surface);
@@ -1116,7 +1190,8 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
             if (view && view->getVirtualAddress() && view->getLength() >= allocBytes) {
                 flush_dcache64(static_cast<addr64_t>(view->getVirtualAddress()),
                                static_cast<unsigned>(view->getLength()), 0);
-                turnPlain();
+                if (!turned) turnPlain();
+                turned = plainBytes != 0u;
                 void *dst = scratchVa;
                 bool ok = false;
                 if (isHalf) {
@@ -1138,16 +1213,9 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
                 if (ok) {
                     extCleanDcachePoC(reinterpret_cast<uintptr_t>(dst), scratchBytes);
                     transferred = true;
-                    pendingSlot = -1;
-                    latchRequest = request;
-                    latchStart = mach_absolute_time();
-                    latchFrameCount = sheng_dp_dpu_frame_count();
-                    if (!frameLogged && &boot_log_step) boot_log_step("dp 6: first frame from memory");
-                    frameLogged = true;
-                    sheng_dp_dpu_flip(scratchIova, scratchStride, activeWidth, activeHeight, false);
-                    __atomic_fetch_add(&gExtStats[8], 1u, __ATOMIC_RELAXED);
+                    cpuRequest = nullptr;
                     OSSafeReleaseNULL(view);
-                    if (latchTimer) latchTimer->setTimeoutUS(2000);
+                    showPlain(request);
                     return;
                 }
             }
@@ -1248,6 +1316,8 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
             if (latchTimer) latchTimer->cancelTimeout();
             fenceFor = nullptr;
             fenceCaptured = false;
+            withdrawFromGpu();
+            turned = false;
             if (latchRequest) {
                 const OriginalLegacySwapRequest *req = latchRequest;
                 latchRequest = nullptr;
@@ -1268,7 +1338,7 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
             if (!tryStopDpuAndReleaseSlots()) {
                 IOLog("sheng ext: dpu stop deferred on unplug (slots kept pinned)\n");
             }
-            IOLog("sheng ext: unplug\n");
+            IOLog("sheng ext: unplug, %u of %u frames copied by the GPU\n", gExtByGpu, gExtStats[8]);
             announcePowered(false);
             native_legacy_hotplug_notify(this, 0);
         }
@@ -1338,7 +1408,19 @@ public:
         IOMobileFramebufferLegacy::free();
     }
 
+    // From the client's thread.
+    static void gpuAnswered(uint64_t sequence, IOReturn status) {
+        ShengExternalDisplay *self = __atomic_load_n(&gExtDisplay, __ATOMIC_ACQUIRE);
+        IOWorkLoop *loop = self ? self->getWorkLoop() : nullptr;
+        if (!loop) return;
+        loop->runAction([](OSObject *owner, void *a0, void *a1, void *, void *) -> IOReturn {
+            static_cast<ShengExternalDisplay *>(owner)->gpuCopied(reinterpret_cast<uintptr_t>(a0), static_cast<IOReturn>(reinterpret_cast<uintptr_t>(a1)));
+            return kIOReturnSuccess;
+        }, self, reinterpret_cast<void *>(static_cast<uintptr_t>(sequence)), reinterpret_cast<void *>(static_cast<uintptr_t>(static_cast<uint32_t>(status))));
+    }
+
     void stop(IOService *provider) override {
+        __atomic_store_n(&gExtDisplay, nullptr, __ATOMIC_RELEASE);
         if (&sheng_ext_vblank_register) sheng_ext_vblank_register(nullptr, nullptr);
         sheng_dp_clear_hotplug_cb(this);
         if (IOWorkLoop *loop = getWorkLoop()) {
@@ -1406,6 +1488,11 @@ public:
             return false;
         }
         takePlainBuffers();
+        if (IODeviceMemory *memory = plainBytes ? IODeviceMemory::withRange(kExtPlainBase, 2u * kExtPlainEach) : nullptr) {
+            gExtFrames.begin(memory);
+            memory->release();
+        }
+        __atomic_store_n(&gExtDisplay, this, __ATOMIC_RELEASE);
 
         announcePowered(true);
 
@@ -1515,6 +1602,8 @@ public:
             if (latchTimer) latchTimer->cancelTimeout();
             fenceFor = nullptr;
             fenceCaptured = false;
+            withdrawFromGpu();
+            turned = false;
             if (latchRequest) {
                 const OriginalLegacySwapRequest *req = latchRequest;
                 latchRequest = nullptr;
@@ -1678,6 +1767,7 @@ public:
         fenceTarget = 0;
         fenceSince = 0;
         fenceCaptured = false;
+        withdrawFromGpu();
         latchRequest = nullptr;
         clearValidated();
         transferred = false;
@@ -1826,6 +1916,17 @@ OSDefineMetaClassAndStructors(ShengExternalDisplay, IOMobileFramebufferLegacy)
 extern "C" {
 IOService *sheng_external_display_allocate(void) {
     return new ShengExternalDisplay;
+}
+IOMemoryDescriptor *sheng_ext_frames_memory(void) { return gExtFrames.memory(); }
+IOReturn sheng_ext_frames_wait(uint64_t milliseconds, ExternalFrame *out) { return gExtFrames.wait(milliseconds, out); }
+IOMemoryDescriptor *sheng_ext_frames_surface(uint64_t sequence) { return gExtFrames.delivered_surface(sequence); }
+IOReturn sheng_ext_frames_done(uint64_t sequence, IOReturn status) {
+    if (!gExtFrames.finish(sequence)) return kIOReturnNotFound;
+    ShengExternalDisplay::gpuAnswered(sequence, status);
+    return kIOReturnSuccess;
+}
+void sheng_ext_frames_abandon(void) {
+    if (const uint64_t sequence = gExtFrames.abandon()) ShengExternalDisplay::gpuAnswered(sequence, kIOReturnAborted);
 }
 void sheng_ext_display_stats(uint32_t out[12]) {
     if (!out) return;

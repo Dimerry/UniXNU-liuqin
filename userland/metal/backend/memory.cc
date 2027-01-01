@@ -109,7 +109,7 @@ static kern_return_t import(Device *d, GpuBoSource source, uint64_t object, VkDe
 kern_return_t importSurface(Device *d, uint32_t surfaceID, Allocation *out) { return import(d, GpuBoSurface, surfaceID, 0, nullptr, out); }
 
 kern_return_t importFrame(Device *d, uint64_t sequence, Allocation *out) { return import(d, GpuBoFrame, sequence, 0, nullptr, out); }
-kern_return_t importScreen(Device *d, Allocation *out) { return import(d, GpuBoScreen, 0, 0, nullptr, out); }
+kern_return_t importScreen(Device *d, uint32_t id, Allocation *out) { return import(d, GpuBoScreen, id, 0, nullptr, out); }
 
 kern_return_t importPages(Device *d, void *pages, VkDeviceSize bytes, Allocation *out) {
     return import(d, GpuBoPages, reinterpret_cast<uintptr_t>(pages), bytes, pages, out);

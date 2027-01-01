@@ -20,6 +20,7 @@ unsigned calls[GpuMethodCount];
 uint64_t budget = UINT64_MAX;
 bool refuseSubmit;
 GpuScreen screen;
+uint64_t external;
 std::vector<GpuFrame> frames;
 std::vector<GpuFrameDone> shown;
 uint64_t frameBytes;
@@ -123,9 +124,9 @@ static kern_return_t create(const GpuBoCreate &in, GpuBoCreated &out) {
     uint64_t bytes = in.source == GpuBoSurface ? 1 << 20 : pages(in.bytes);
     if (in.source == GpuBoFrame || in.source == GpuBoScreen) {
         const bool frame = in.source == GpuBoFrame;
-        if (in.bytes || (frame ? shown.size() == frames.size() || in.object != frames[shown.size()].sequence : in.object || !screen.width))
+        if (in.bytes || (frame ? shown.size() == frames.size() || in.object != frames[shown.size()].sequence : in.object != (external ? GpuScreenExternal : GpuScreenPanel) || !(external || screen.width)))
             return kIOReturnNotFound;
-        bytes = frame ? uint64_t(frames[shown.size()].bytes_per_row) * frames[shown.size()].height : uint64_t(screen.bytes_per_row) * screen.height;
+        bytes = frame ? uint64_t(frames[shown.size()].bytes_per_row) * frames[shown.size()].height : external ? external : uint64_t(screen.bytes_per_row) * screen.height;
         if (frame && frameBytes)
             bytes = frameBytes;
     }
@@ -237,9 +238,10 @@ static kern_return_t call(uint32_t method, const char *in, size_t inBytes, void 
     case GpuMethodWait:
         return wait(lock, *reinterpret_cast<const GpuWait *>(in), reinterpret_cast<const GpuPoint *>(in + sizeof(GpuWait)));
     case GpuMethodScreen:
-        if (!screen.width)
+        assert(!reinterpret_cast<const GpuScreenAsk *>(in)->zero);
+        if (reinterpret_cast<const GpuScreenAsk *>(in)->screen != (external ? GpuScreenExternal : GpuScreenPanel) || !(external || screen.width))
             return kIOReturnNotReady;
-        *static_cast<GpuScreen *>(out) = screen;
+        *static_cast<GpuScreen *>(out) = external ? GpuScreen{} : screen;
         return KERN_SUCCESS;
     case GpuMethodFrameWait:
         assert(reinterpret_cast<const GpuFrameWait *>(in)->milliseconds <= 1000);
@@ -251,7 +253,7 @@ static kern_return_t call(uint32_t method, const char *in, size_t inBytes, void 
         return KERN_SUCCESS;
     case GpuMethodFrameDone: {
         const auto &done = *reinterpret_cast<const GpuFrameDone *>(in);
-        assert(!done.zero && done.sequence == (shown.size() < frames.size() ? frames[shown.size()].sequence : 0));
+        assert(done.screen == (external ? GpuScreenExternal : GpuScreenPanel) && done.sequence == (shown.size() < frames.size() ? frames[shown.size()].sequence : 0));
         shown.push_back(done);
         return KERN_SUCCESS;
     }

@@ -227,6 +227,7 @@ struct Test : IOMobileFramebufferLegacy {
     uint32_t sheng_dp_dpu_frame_count() { return count; }
     void clearValidated() {}
     void kickSwapQueue() { ++kicks; }
+    void withdrawFromGpu() {}
     void finishTransfer(const OriginalLegacySwapRequest *) { assert(false); }
 ''' + latch + queue + r'''
 };
@@ -675,6 +676,81 @@ int main() {
                         '-o', str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
     print("PASS: a frame waits for the GPU driver that runs, and not for ever")
+
+# The external display's frames on their way to the GPU: one at a time, back exactly once, and none for a client that is gone.
+with tempfile.TemporaryDirectory() as tmp:
+    t = Path(tmp)
+    for name in ('IOKit/IOLocks.h', 'IOKit/IOMemoryDescriptor.h', 'IOKit/IOReturn.h', 'kern/clock.h'):
+        (t / name).parent.mkdir(exist_ok=True)
+        (t / name).write_text('#include "host.h"\n')
+    (t / 'host.h').write_text(r"""#pragma once
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <mutex>
+using IOReturn = int;
+enum : int {kIOReturnSuccess, kIOReturnNotReady, kIOReturnAborted, kIOReturnTimeout, kIOReturnNotFound};
+enum {THREAD_AWAKENED, THREAD_TIMED_OUT, THREAD_ABORTSAFE};
+struct IOMemoryDescriptor {int held = 1; void retain() {++held;} void release() {--held;}};
+struct IOLock {std::mutex m; std::condition_variable_any c;};
+inline IOLock *IOLockAlloc() {static IOLock one; return &one;}
+inline void IOLockLock(IOLock *l) {l->m.lock();}
+inline void IOLockUnlock(IOLock *l) {l->m.unlock();}
+inline void IOLockWakeup(IOLock *l, void *, bool) {l->c.notify_all();}
+using Clock = std::chrono::steady_clock;
+#define __OSAbsoluteTime(t) (t)
+inline void clock_interval_to_deadline(uint32_t n, uint32_t scale, uint64_t *out) {*out = (Clock::now().time_since_epoch() + std::chrono::nanoseconds(uint64_t(n) * scale)).count();}
+inline int IOLockSleepDeadline(IOLock *l, void *, uint64_t until, int) {
+    return l->c.wait_until(l->m, Clock::time_point(Clock::duration(until))) == std::cv_status::timeout ? THREAD_TIMED_OUT : THREAD_AWAKENED;
+}
+""")
+    (t / 'frames.cpp').write_text(r"""#include "ExternalFrames.h"
+#include <cassert>
+#include <cstdio>
+#include <thread>
+static ExternalFrames f;
+int main() {
+    IOMemoryDescriptor both, a, b; ExternalFrame got{};
+    const ExternalFrame what = {0, 1920, 1080, 7680, 7680, 4096};
+    assert(!f.memory() && !f.offer(&a, what) && !f.finish(1) && !f.abandon() && f.wait(1, &got) == kIOReturnNotReady);
+    assert(f.begin(&both) && both.held == 2 && f.memory() == &both && both.held == 3);
+    assert(!f.offer(&a, what) && a.held == 1);                          // nobody takes frames yet
+    assert(f.wait(1, &got) == kIOReturnTimeout);
+    const uint64_t first = f.offer(&a, what);
+    assert(first & kExternalFrame && a.held == 2 && !f.offer(&b, what) && b.held == 1);
+    assert(!f.delivered_surface(first) && !f.finish(first));            // not handed out
+    assert(!f.wait(1, &got) && got.sequence == first && got.target == 4096 && got.width == 1920);
+    assert(f.wait(1, &got) == kIOReturnTimeout);                        // and only once
+    assert(f.delivered_surface(first) == &a && a.held == 3 && !f.delivered_surface(first + 1));
+    a.release();
+    assert(!f.finish(first + 1) && f.finish(first) && !f.finish(first) && a.held == 1);
+    // The display no longer waits for a late one, whose answer is not the next one's.
+    const uint64_t late = f.offer(&a, what);
+    assert(!f.wait(1, &got) && late != first);
+    f.withdraw();
+    assert(a.held == 1);
+    const uint64_t next = f.offer(&b, what);
+    assert(!f.finish(late) && !f.wait(1, &got) && got.sequence == next && !f.finish(late) && f.finish(next) && b.held == 1);
+    // A client that waits is woken by a frame, and by its own end.
+    IOReturn status = -1;
+    std::thread client([&] {status = f.wait(1000, &got);});
+    uint64_t sequence = 0;
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    sequence = f.offer(&a, what);
+    client.join();
+    assert(sequence && !status && got.sequence == sequence);
+    assert(f.abandon() == sequence && a.held == 1 && !f.abandon() && !f.offer(&a, what));
+    std::thread gone([&] {status = f.wait(1000, &got);});
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    assert(!f.abandon());
+    gone.join();
+    assert(status == kIOReturnAborted && both.held == 3);
+    std::puts("PASS: an external display's frames on their way to the GPU");
+}
+""")
+    subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-Wno-attributes', '-Wno-changes-meaning', '-g', '-fsanitize=address,undefined', '-I', tmp, '-I', str(PACKAGE),
+                    str(t / 'frames.cpp'), '-pthread', '-o', str(t / 'frames')], check=True)
+    subprocess.run([str(t / 'frames')], check=True)
 
 # A second screen without memory for its frames is never shown to macOS.
 plug = extract_brace_block(ext_src, 'void handleHotplugOnGate(')
