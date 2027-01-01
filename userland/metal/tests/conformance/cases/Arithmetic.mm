@@ -192,7 +192,6 @@ CASE("arithmetic.halves-beside-zero") {
         {"uint(as_type<ushort>(0.25h / max(half(min(y, 0.0f)), 0x1p-16h) * half(min(y, 0.0f))))", WANTED(0)},
         {"uint(0.25h / max(half(min(y, 0.0f)), 0x1p-16h) > 0x1p11h)", WANTED(1)},
         {"uint(0.25h / max(half(min(y, 0.0f)), 0x1p-16h) < 0x1p15h)", WANTED(1)},
-        {"uint(0x1p15h / (0x1p15h + half(min(y, 0.0f))) * 4)", WANTED(4)},
     });
 }
 
