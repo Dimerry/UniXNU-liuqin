@@ -16,7 +16,7 @@ Options:
   --page-size <16k|4k>    CPU page size (default: 16k = 16 KiB CPU + 4 KiB GPU hybrid).
   --gpu-backend <m2v|native>
                           Metal GPU backend (default/qualified for liuqin: m2v metal2vulkan/Turnip).
-  --ram <12gb|8gb>        Hardware variant: default 12 GB + 256 GB CSOT; 8gb selects the 8 GB + 128 GB Tianma map (or LIUQIN_RAM_GB).
+  --ram <12gb|8gb|16gb>   Hardware variant: default 12 GB + 256 GB CSOT; 8gb selects the 8 GB + 128 GB Tianma map, 16gb the 16 GB map (or LIUQIN_RAM_GB).
   --uefi <path>           Path to uefi-sheng checkout (forwarded to unixnu).
   --init-data             Create a new installation Data seed if none exists (forwarded).
   --dry-run               Print resolved paths, defconfig and command without building.
@@ -64,7 +64,7 @@ while [ $# -gt 0 ]; do
     --gpu-backend=*)
       GPU_BACKEND="${1#*=}"; shift ;;
     --ram)
-      [ $# -ge 2 ] || { echo "error: --ram requires 12gb or 8gb" >&2; exit 2; }
+      [ $# -ge 2 ] || { echo "error: --ram requires 12gb, 8gb or 16gb" >&2; exit 2; }
       RAM_RAW="$2"; shift 2 ;;
     --ram=*)
       RAM_RAW="${1#*=}"; shift ;;
@@ -117,8 +117,9 @@ esac
 case "$RAM_RAW" in
   12|12gb|12GB) RAM_LABEL="12gb" ;;
   8|8gb|8GB) RAM_LABEL="8gb" ;;
+  16|16gb|16GB) RAM_LABEL="16gb" ;;
   *)
-    echo "error: unsupported --ram '$RAM_RAW' (expected 12gb or 8gb)" >&2
+    echo "error: unsupported --ram '$RAM_RAW' (expected 12gb, 8gb or 16gb)" >&2
     exit 2 ;;
 esac
 
@@ -151,8 +152,8 @@ export UNIXNU_UNIQUE_CHIP_ID="${UNIXNU_UNIQUE_CHIP_ID:-00000001}"
 export LIUQIN_RAM_GB="${RAM_LABEL%gb}"
 export UNIXNU_ROOT="$ROOT"
 BUILD_DEVICE="$DEVICE"
-if [ "$LIUQIN_RAM_GB" = 8 ]; then
-  BUILD_DEVICE=$(python3 "$DEVICE/scripts/liuqin_variant.py" --ram 8 --prepare "$DEVICE/build/liuqin-device-8gb")
+if [ "$LIUQIN_RAM_GB" != 12 ]; then
+  BUILD_DEVICE=$(python3 "$DEVICE/scripts/liuqin_variant.py" --ram "$LIUQIN_RAM_GB" --prepare "$DEVICE/build/liuqin-device-$RAM_LABEL")
 fi
 export UNIXNU_DEVICE="$BUILD_DEVICE"
 # Apple's original kernel cache for the prelink step: the copy that the release step extracts from the IPSW.

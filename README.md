@@ -95,6 +95,7 @@
 | 12 GB | 不限 | 天马屏 | 🟡 **社区适配**，[@ClozyA](https://github.com/ClozyA) 的 512 GB 平板用自己改的 0.1.7 进过桌面 |
 | 8 GB | 不限 | 天马屏 | 🟡 **社区适配**，要用 0.3.0 或更新的安装包。一台 128 GB 的（HyperOS 3.0.7）用 0.1.20 装好后卡在苹果标志，更新到 0.3.0 以后[进了桌面](reports/ram-starts.md#8-gb-天马屏0120-装好后卡在苹果标志)；[@Dimerry](https://github.com/Dimerry) 自己的 128 GB 平板用以前的版本就能进 macOS |
 | 8 GB | 不限 | 华星屏 | 🟡 **社区适配**，要用 0.3.0 或更新的安装包，0.3.0 还没有在这种平板上试过。两台 128 GB 的用 0.1.20 装好后都卡在苹果标志（[#17](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/17)、[#18](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/18)）；[@Cocoeasy](https://github.com/Cocoeasy) 查到了原因，自己的平板用带同一个修复的 0.1.20 [进了桌面](reports/ram-starts.md#8-gb-华星屏社区实测)；另一台用自己编译的、带这个修复的安装包，进度条越过了原来卡住的位置，有没有进桌面还在等消息。[@qyxxw998](https://github.com/qyxxw998) 的 256 GB 平板也没有确认进过桌面 |
+| 16 GB | 不限 | 不限 | 🟡 **社区适配，还没有人试过**，要等带 16 GB 版本的安装包；0.4.10 和更早的会提示“没有适合这台平板的版本”。内存表按一台 16 GB + 512 GB 华星屏平板读出的数据写成（[#40](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/40)），只在电脑上检查过。以前的安装程序把它显示成“14.0 GB 内存（没见过）” |
 | 其他内存、没见过的屏幕 | | | ❌ 安装程序会提示并停下 |
 
 **社区适配**的意思是：由贡献者按自己的平板写成，项目作者没有这种平板，没有测试过。可能有功能不正常，也可能进不了 macOS。安装程序会先说明，由你决定要不要继续。安装会清空平板，请先备份，准备好小米的官方线刷包；试过以后欢迎提 Issue 说说结果。
