@@ -638,7 +638,7 @@ def pages():
     for tablet, models, title in (((12, 256, CSOT), None, '有新版本 1.3.0'), ((12, 512, TIANMA), None, '新版本不适合这台平板'), ((8, 128, TIANMA), None, '新版本不适合这台平板'),
                                   ((8, 128, TIANMA), dict(memory=[12, 8], touch=[0, 1]), '有新版本 1.3.0'), ((8, 128, TIANMA), dict(memory=[12], touch=[0, 1]), '新版本不适合这台平板'),
                                   ((12, 512, TIANMA), dict(memory=[12], touch=[0, 1]), '有新版本 1.3.0')):
-        one, ui, _ = home(*tablet, 'back')
+        one, ui, _ = home(*tablet, 'go:ours', 'back')
         ui.show = lambda *_, **__: None
         one.network, one.image = lambda: None, lambda *_: (_ for _ in ()).throw(AssertionError('downloaded'))
         def web(name, most, source, models=models):
@@ -646,7 +646,8 @@ def pages():
             return json.dumps(dict(version=version, size=5, sha256='', **(dict(models=models) if models and source['id'] == 'ours' else {}))).encode()
         one.web = web
         refused(one.newer, f'{tablet} went on', setup.Back)
-        expect([seen[0] for seen in ui.seen] == [title], f'{tablet}, {models}: {ui.seen}')
+        expect([seen[0] for seen in ui.seen] == ['选择要更新的版本', title], f'{tablet}, {models}: {ui.seen}')
+        expect(ui.seen[0][2] == ['go:ours', 'none:upstream'], f'{tablet}: the channels are {ui.seen[0]}')
     print('PASS: a tablet without a build is told so and nothing goes on; one that contributors adapted is called that first')
 
 
@@ -770,6 +771,56 @@ def networks():
     expect(why() == 'proxy', 'a proxy that is not there was accepted')
     expect(net.use_proxy('') and net.proxy() == '' and why() == 'internet', 'a network without the internet was accepted')
     print('PASS: a network is accepted only when Apple answers through it, or through the proxy')
+
+
+def wifi_proxy():
+    """A Wi-Fi connection that just succeeded asks for an HTTP proxy; blank and confirm means none."""
+    class Ui:
+        def __init__(self, proxy_answer):
+            self.answers, self.seen, self.status = ['secret', proxy_answer], [], ''
+
+        def show(self, page, **fields):
+            self.seen.append(('show', page, fields.get('title')))
+
+        def ask(self, page, **fields):
+            self.seen.append(('ask', page, fields.get('title')))
+            return {'text': self.answers.pop(0)}
+
+        def choose(self, title, text='', items=(), **fields):
+            self.seen.append(('choose', title))
+            return '0'
+
+    class Tablet:
+        battery = lambda self: None
+
+    class Wifi:
+        def connected(self):
+            return False
+
+        def scan(self):
+            return [dict(name='ASUS', bars=4, secure=True)]
+
+        def connect(self, name, password):
+            self.name = name
+
+        def leave(self):
+            pass
+
+    old = net.cable, net.Wifi, net.reach
+    net.cable, net.Wifi, net.reach = lambda: False, Wifi, lambda: None
+    try:
+        for answer, expected in (('', ''), ('192.168.1.10:7890', '192.168.1.10:7890')):
+            net.use_proxy('')
+            ui = Ui(answer)
+            one = setup.Installer(ui, Tablet(), None)
+            one.network()
+            asked = [entry[2] for entry in ui.seen if entry[0] == 'ask']
+            expect(asked == ['ASUS', 'HTTP 代理'], f'questions after Wi-Fi connection: {asked}')
+            expect(one.online and net.proxy() == expected, f'proxy after Wi-Fi connection: {net.proxy()!r}')
+    finally:
+        net.cable, net.Wifi, net.reach = old
+        net.use_proxy('')
+    print('PASS: after Wi-Fi connects the proxy field is shown; blank and confirm leaves no proxy')
 
 
 def crowded():
@@ -996,15 +1047,24 @@ def updates():
     ui, chosen = run('0.4.12', ['go:upstream', 'go'], dict(ours=info('0.4.13'), upstream=info('0.5.26')))
     expect('上游 fangjiejiee 不带我们的版本' in ui.seen[1][1] and '手动刷入' in ui.seen[1][1] and '0.5.26 的更新' in ui.seen[1][1] and chosen == ['upstream'],
            f'the upstream update page is {ui.seen}')
-    # Only the upstream one is newer: still offered, with the warning.
-    ui, chosen = run('0.4.12', ['go'], dict(ours=info('0.4.12'), upstream=info('0.5.26')))
-    expect([page[0] for page in ui.seen] == ['有新版本 0.5.26'] and '手动刷入' in ui.seen[0][1] and chosen == ['upstream'], f'the upstream page is {ui.seen}')
+    # Only the upstream one is newer: both channels are still shown, ours as a placeholder, which does nothing when tapped.
+    ui, chosen = run('0.4.12', ['none:ours', 'go:upstream', 'go'], dict(ours=info('0.4.12'), upstream=info('0.5.26')))
+    expect([page[0] for page in ui.seen[:3]] == ['选择要更新的版本'] * 2 + ['有新版本 0.5.26'], f'the upstream pages are {ui.seen}')
+    expect([one[0] for one in ui.seen[0][2]] == ['none:ours', 'go:upstream'], f'the one-sided channels are {ui.seen[0]}')
+    expect(ui.seen[0][2][0][1] == '我们的版本 0.4.12' and ui.seen[0][2][0][2] == '暂无更新', f'the placeholder is {ui.seen[0]}')
+    expect('手动刷入' in ui.seen[2][1] and chosen == ['upstream'], f'the upstream page is {ui.seen}')
+    # Only ours is newer: upstream is the placeholder.
+    ui, chosen = run('0.4.12', ['go:ours', 'go'], dict(ours=info('0.4.13'), upstream=info('0.4.12')))
+    expect([one[0] for one in ui.seen[0][2]] == ['go:ours', 'none:upstream'] and ui.seen[0][2][1][1:] == ('上游 fangjiejiee 版本 0.4.12', '暂无更新'),
+           f'the other one-sided channels are {ui.seen[0]}')
+    expect(ui.seen[1][0] == '有新版本 0.4.13' and chosen == ['ours'], f'our one-sided update page is {ui.seen}')
     # Neither is newer.
     ui, chosen = run('0.5.26', ['back'], dict(ours=info('0.4.12'), upstream=info('0.5.26')))
     expect(ui.seen[0][0] == '已经是最新版本' and not chosen, f'the up-to-date page is {ui.seen}')
     # One source fails: the other is still offered, and the page says which was not checked.
-    ui, chosen = run('0.4.12', ['go'], dict(ours=info('0.4.13'), upstream=OSError('down')))
-    expect('未能检查：上游 fangjiejiee 版本' in ui.seen[0][1] and chosen == ['ours'], f'the partial check is {ui.seen}')
+    ui, chosen = run('0.4.12', ['go:ours', 'go'], dict(ours=info('0.4.13'), upstream=OSError('down')))
+    expect([one[0] for one in ui.seen[0][2]] == ['go:ours', 'none:upstream'] and ui.seen[0][2][1][2] == '暂无更新', f'the partial channels are {ui.seen[0]}')
+    expect('未能检查：上游 fangjiejiee 版本' in ui.seen[1][1] and chosen == ['ours'], f'the partial check is {ui.seen}')
     # Nothing can be checked: the retry page appears.
     ui, chosen = run('0.4.12', ['back'], dict(ours=OSError('down'), upstream=OSError('down')))
     expect(ui.seen[0][0] == '检查更新没有成功' and not chosen, f'the failed check page is {ui.seen}')
@@ -1019,6 +1079,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='check-installer-') as folder:
         folder = Path(folder)
         networks()
+        wifi_proxy()
         crowded()
         passwords()
         releases(folder)

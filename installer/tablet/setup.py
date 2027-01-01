@@ -118,11 +118,12 @@ class Work:
             return
         self.last = now
         text = ''
-        if unit == 'bytes':
+        if unit in ('bytes', 'megabytes'):
             if self.began is None:
                 self.began = (now, done)
             passed, more = now - self.began[0], done - self.began[1]
-            text = f'{done / 1e9:.1f} / {total / 1e9:.1f} GB'
+            text = (f'{done / 1e6:.1f} / {total / 1e6:.1f} MB' if unit == 'megabytes'
+                    else f'{done / 1e9:.1f} / {total / 1e9:.1f} GB')
             if passed > 20 and more > 0:
                 left = (total - done) * passed / more
                 text += f'  ·  {more / passed / 1e6:.1f} MB/s  ·  还要约 ' + (f'{left / 60:.0f} 分钟' if left >= 90 else '1 分钟')
@@ -445,16 +446,17 @@ class Installer:
                 self.wifi.connect(one['name'], password)
                 self.online = True
                 self.status()
+                self.proxy()     # the network is up: ask for a proxy, blank and confirm for none
                 return
             except (net.Failed, OSError) as problem:
                 print('Wi-Fi:', getattr(problem, 'why', type(problem).__name__), flush=True)
                 error = why.get(getattr(problem, 'why', ''), why['timeout'])
 
     def proxy(self):
-        text = '填 主机:端口，比如 192.168.1.10:7890。留空就是不用代理。'
+        text = '留空后点“确定”就不启用代理。有代理就填 主机:端口，比如 192.168.1.10:7890。'
         try:
             while not net.use_proxy(self.ui.ask('type', title='HTTP 代理', text=text, button='确定', value=net.proxy(), back=True)['text']):
-                text = '写法不对，要写成 主机:端口，比如 192.168.1.10:7890。'
+                text = '写法不对，要写成 主机:端口，比如 192.168.1.10:7890；留空再点“确定”就不用代理。'
         except Back:
             pass
 
@@ -776,14 +778,23 @@ class Installer:
             self.message('已经是最新版本', f'现在是 {have}。', back=True)
             return
         failed_note = '未能检查：' + '、'.join(source['title'] for source, _ in failed) + '。' if failed else ''
-        if len(candidates) > 1:
-            items = [dict(id='go:' + source['id'], kind='main' if source['id'] == 'ours' else 'plain',
-                          title=f'{source["title"]} {info["version"]}', text=source['brief']) for source, info in candidates]
-            choice = self.ui.choose('选择要更新的版本', '检查上游和我们的发布页，有一个以上的新版本，请选择要从哪个来源更新。', items,
+        newer = {source['id']: info for source, info in candidates}
+        known = {source['id']: info for source, info in found}
+        items = []
+        for source in RELEASES:
+            if source['id'] in newer:
+                items.append(dict(id='go:' + source['id'], kind='main' if source['id'] == 'ours' else 'plain',
+                                  title=f'{source["title"]} {newer[source["id"]]["version"]}', text=source['brief']))
+            else:
+                version = known.get(source['id'], {}).get('version')
+                items.append(dict(id='none:' + source['id'], kind='plain',
+                                  title=source['title'] + (f' {version}' if version else ''), text='暂无更新'))
+        while True:
+            choice = self.ui.choose('选择要更新的版本', '检查上游和我们的发布页，请选择要从哪个来源更新；暂无更新的渠道是占位，不能选择。', items,
                                     note=(failed_note + ' ' if failed_note else '') + f'现在 {have}。', back=True)
-            source, info = next((source, info) for source, info in candidates if 'go:' + source['id'] == choice)
-        else:
-            source, info = candidates[0]
+            if choice.startswith('go:'):
+                source, info = next((source, info) for source, info in candidates if 'go:' + source['id'] == choice)
+                break
         version, size, digest = info['version'], int(info['size']), info['sha256']
         lacks = self.tablet.model.lacks(info.get('models') or model.BEFORE)
         if lacks:
@@ -844,7 +855,7 @@ class Installer:
         with reply, open(path, 'ab' if reply.status == 206 else 'wb') as out:
             while data := reply.read(1 << 18):
                 out.write(data)
-                work.report(out.tell(), size, unit='bytes')
+                work.report(out.tell(), size, unit='megabytes')
         if path.stat().st_size < size:
             raise OSError('the connection ended early')
 
