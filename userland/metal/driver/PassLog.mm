@@ -14,7 +14,7 @@ namespace {
 constexpr uint64_t second = 24000000;                  // of mach_absolute_time
 constexpr uint64_t windowTicks = 10 * second, reportTicks = 30 * second, startTicks = 30 * second, allTicks = 2400 * second;
 constexpr const char *names[] = {"own choice", "memory", "tiles", "as is best"};
-constexpr size_t shown = 12, shownInside = 3, shownShaders = 10;
+constexpr size_t shown = 12, shownInside = 3, shownInSlowest = 6, shownShaders = 10;
 constexpr uint32_t encodersApart = 23;                 // no multiple of the few passes a picture has
 
 struct Sum {
@@ -29,6 +29,8 @@ struct Sums {
     Sum buffers;
     std::map<std::string, std::pair<uint64_t, std::map<std::string, Inside>>> inside;      // the slowest pass of a kind whose draws were timed
     std::map<std::string, Sum> passes;
+    uint64_t slowest, inPasses;                        // the command buffer that took the longest, and what of it its passes took
+    std::vector<std::pair<uint64_t, std::string>> slowestPasses;
 };
 std::mutex mutex;
 Sums sums[4];
@@ -42,6 +44,10 @@ void report() {
         if (!all.count) continue;
         os_log(OS_LOG_DEFAULT, "Adreno passes: %{public}s: %llu command buffers, %.2f ms each, longest %.1f", names[i], all.count,
                ms(all.ticks) / all.count, ms(all.longest));
+        os_log(OS_LOG_DEFAULT, "Adreno passes:  the slowest, %.1f ms: %.1f in %zu passes, the rest before, between and after them", ms(sums[i].slowest),
+               ms(sums[i].inPasses), sums[i].slowestPasses.size());
+        for (size_t n = 0; n < std::min(shownInSlowest, sums[i].slowestPasses.size()); n++)
+            os_log(OS_LOG_DEFAULT, "Adreno passes:     %.2f ms: %{public}s", ms(sums[i].slowestPasses[n].first), sums[i].slowestPasses[n].second.c_str());
         std::vector<std::pair<std::string, Sum>> most(sums[i].passes.begin(), sums[i].passes.end());
         std::ranges::sort(most, [](const auto &a, const auto &b) { return a.second.ticks > b.second.ticks; });
         for (size_t n = 0; n < std::min(shown, most.size()); n++) {
@@ -97,6 +103,16 @@ void PassLog::add(uint64_t start, uint64_t end, std::span<const Pass> passes, st
     std::lock_guard lock(mutex);
     Sums &to = sums[drawing ? size_t(*drawing) : 3];
     if (end > start) to.buffers.add(end - start);
+    const bool timesDraws = std::ranges::any_of(passes, [](const Pass &pass) { return !pass.draws.empty(); });       // that alone makes it slow
+    if (end > start && end - start > to.slowest && !timesDraws) {
+        to.slowest = end - start, to.inPasses = 0, to.slowestPasses.clear();
+        for (const Pass &pass : passes) {
+            if (pass.ticks[1] <= pass.ticks[0]) continue;
+            to.inPasses += pass.ticks[1] - pass.ticks[0];
+            to.slowestPasses.emplace_back(pass.ticks[1] - pass.ticks[0], pass.what);
+        }
+        std::ranges::sort(to.slowestPasses, std::greater{}, &std::pair<uint64_t, std::string>::first);
+    }
     for (const Pass &pass : passes) {
         if (pass.draws.empty()) continue;
         const uint64_t all = pass.ticks[1] - pass.ticks[0];
