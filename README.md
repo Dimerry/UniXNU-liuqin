@@ -1,21 +1,47 @@
 <div align="center">
 
-# 小米平板 6 pro运行原生macOS
+# 小米平板 6 Pro 运行原生 macOS
 
-小米平板 6 Pro（`liuqin`，骁龙 8+ Gen 1）直接运行 macOS 27，支持 120 Hz 高刷、前后双摄像头、自动旋转与自动亮度、小米灵感触控笔 2 代及磁吸充电弹窗、触屏、弹出式屏幕键盘、键盘保护套和快充，可以登录 Apple 账户。
+小米平板 6 Pro（`liuqin`，骁龙 8+ Gen 1）直接运行 macOS 27，支持高刷新率、前后双摄像头、自动旋转与自动亮度、小米灵感触控笔 2 代及磁吸充电弹窗、触屏、弹出式屏幕键盘、键盘保护套和快充，可以登录 Apple 账户。
 
 不是虚拟机、远程桌面或模拟器：macOS 的内核直接运行在平板上。
 
 [![最新版本](https://img.shields.io/github/v/release/Dimerry/UniXNU-liuqin?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC)](https://github.com/Dimerry/UniXNU-liuqin/releases/latest) ![macOS](https://img.shields.io/badge/macOS-27.3_beta-lightgrey) ![设备](https://img.shields.io/badge/liuqin-12_GB-orange) [![许可](https://img.shields.io/badge/license-BSD--2--Clause--Patent-blue)](LICENSE)
 
-[支持状态](#支持状态) · [已知问题](#已知问题) · [支持的机型](#支持的机型) · [安装](#安装) · [关于 Mac & Android 双系统](#关于-mac--android-双系统) · [关于更新](#关于更新) · [赞助](#赞助) · [更新历史](#更新历史) · [鸣谢](#鸣谢)
+[移植阶段](#移植阶段) · [本 fork 与主线的区别](#本-fork-与主线的区别) · [支持状态](#支持状态) · [已知问题](#已知问题) · [支持的机型](#支持的机型) · [安装](#安装) · [关于 Mac & Android 双系统](#关于-mac--android-双系统) · [关于更新](#关于更新) · [鸣谢](#鸣谢)
 
 </div>
 
-> **分支说明（`0.5.27`）**
-> 本分支已合入上游 [fangjiejiee/xiaomi-pad-6pro-2-macos](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos) `0.5.26`（USB 3、内屏 60/120/144 Hz、硬件视频编解码、外接显示器 GPU 复制、合成器优化、天气修复和 16 GB 支持），并保留本分支此前的社区功能与实机调优：**120 Hz 高刷新率与 60/120 Hz 菜单栏切换**、**前后双摄像头与相机调优（CDAF 自动对焦、ISP AE/AWB/LSC）**、**SLPI 传感器四向自动旋转与连续自动亮度**、**小米灵感触控笔 2 代**、**磁吸充电检测与顶部悬浮弹窗 (`liuqin-pen-hud`)**、**麦克风降噪**、**8 GB 低位内存**、QcomIris 硬件视频编解码和 **FPC1264 触控 ID（指纹解锁）**；安装器检查更新会同时检查我们的发布页与上游发布页，可选择更新渠道，连接 Wi-Fi 后可填写 HTTP 代理。
-> - 下载地址：[Release `0.5.27`](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.5.27)（同时包含 **12 GB / 8 GB / 16 GB** 配置，兼容华星屏与天马屏）
-> - 本分支额外参考与移植的全部开源项目均列于文末 [鸣谢](#鸣谢)。
+> **当前版本：`0.5.27`**。下载地址：[Release `0.5.27`](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.5.27)（包含 **12 GB / 8 GB / 16 GB** 配置，兼容华星屏与天马屏）。
+
+## 移植阶段
+
+这个项目按以下阶段推进，目前处于**功能补全和测试**阶段：
+
+1. **之前的阶段：底层 bring-up**（已完成）
+   让 macOS 内核在这台平板上启动，逐个打通显示、触控、存储、USB、键盘保护套、电源与充电、音频、Wi‑Fi、蓝牙、睡眠唤醒等底层硬件和启动链，做到能够安装、能够进入桌面并保持日常基本可用。
+2. **当前阶段：功能补全和测试**（`0.5.27`）
+   合入上游 `0.5.26` 的 USB 3、60/120/144 Hz 面板速率、硬件视频编解码、外接显示器 GPU 复制、合成器优化、天气修复和 16 GB 支持，并保留本 fork 的相机调优、SLPI 传感器、手写笔、磁吸充电 HUD、触控 ID、8 GB 低位内存、麦克风降噪等功能；安装器也补上双发行渠道检查更新、HTTP 代理提示等体验。当前工作重点是补齐功能、做真机验证和回归测试。
+3. **下一阶段：性能优化**
+   在功能稳定的基础上继续优化 GPU/合成器、CPU 调度与温控、内存、I/O、外接显示器和功耗续航等表现。
+4. **再下一阶段：稳定版发布**
+   经过长期稳定性、多配置兼容性和安装更新流程验证后，发布稳定版。
+
+## 本 fork 与主线的区别
+
+- **上游主线**：[`fangjiejiee/xiaomi-pad-6pro-2-macos`](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos)（当前主线 `0.5.26`）。
+- **本 fork**：[`Dimerry/UniXNU-liuqin`](https://github.com/Dimerry/UniXNU-liuqin)（当前版本 `0.5.27`）。
+
+本 fork 已合入上游 `0.5.26` 的内容，并在此基础上保留和扩展以下功能：
+
+- **相机**：前置 IMX596 + 后置 S5KJN1 双摄像头，Virtual UVC 1.1，后置正向无镜像；新增相机调优（CDAF 自动对焦、ISP AE/AWB/LSC）。
+- **传感器与输入**：SLPI 环境光与重力传感器，支持连续自动亮度、四向自动旋转；小米灵感触控笔 2 代（压感、倾斜、悬停、按键、16 ms 平滑拖拽）及磁吸充电检测和顶部悬浮弹窗（`liuqin-pen-hud`）。
+- **触控 ID**：侧边 FPC1264 指纹传感器，支持系统设置录入指纹与锁屏指纹解锁（AKS BioUnlock）。
+- **8 GB 低位内存**：8 GB + 128 GB 天马屏实机验证，安装包同时包含 12 GB / 8 GB / 16 GB 配置。
+- **音频与显示调优**：麦克风降噪；MiPadTools 菜单栏状态工具（60/120 Hz 切换、自动旋转/自动亮度开关等）。
+- **安装器与更新**：同时检查本 fork 与上游的发布页，用户可选择发行渠道；无新版本的渠道显示“暂无更新”占位；选择上游时提醒上游不带本 fork 的功能、想再回本 fork 需要手动刷入 `installer.img`；连接 Wi‑Fi 后提示填写 HTTP 代理（留空确定则不启用）；更新包大小以 MB 显示。
+
+**注意**：上游 `fangjiejiee` 不带我们的版本，不包含本分支的功能和修复。如果从安装器选择了上游版本，之后想再更新回我们的版本，需要用电脑下载我们的 `installer.img`，平板进 fastboot 后运行 `fastboot boot installer.img` 手动刷入更新。本 fork 的发布页为 [`Dimerry/UniXNU-liuqin/releases`](https://github.com/Dimerry/UniXNU-liuqin/releases)。
 
 ## 支持状态
 
@@ -182,62 +208,26 @@ macOS 和安卓装在同一台平板里，各用各的空间，每次开机选�
 
 更新在平板上直接做，不用电脑，需要连着 Wi‑Fi。文件、软件、设置、账户和密码都保留，安卓也不动。
 
+**更新来源**：安装器的“检查更新”会同时检查我们的发布页（`Dimerry/UniXNU-liuqin`）和上游发布页（`fangjiejiee/xiaomi-pad-6pro-2-macos`），并列出两个发行渠道供你选择；某个渠道没有新版本时会显示“暂无更新”的占位。
+
+- **我们的版本**：包含本 fork 的功能和修复。
+- **上游 fangjiejiee 版本**：不带我们的版本，不包含本分支的功能和修复；如果选择了上游版本，以后想再更新回我们的版本，需要用电脑下载我们的 `installer.img`，平板进 fastboot 后运行 `fastboot boot installer.img` 手动刷入。
+- 连上 Wi‑Fi 成功后，安装器会先弹出 HTTP 代理输入界面：没有代理就留空并点“确定”，有代理就填 `主机:端口`（例如 `192.168.1.10:7890`）后点“确定”。
+
 **从 macOS 里更新**（0.1.3 或更新的版本）
 
 1. 点开菜单栏的 MiPadTools。有新版本时，它的图标前面有一个绿色标记（从 0.2.6 起），面板里标题旁边的版本号会变成“↑ 新版本号”；想马上查，点它右上角的 ⋯，再点“检查更新”
 2. 点“↑ 新版本号”，会打开更新说明的窗口。右下角有“重启并更新”，点它并确认，平板会直接打开更新页。已经是最新版本时没有这个按钮；面板上的“重启到 Fastboot”是用电脑刷机时用的，不是更新
-3. 连上 Wi‑Fi，点“下载并更新”，约 110 MB，下载完会接着更新；如果停在“你想做什么？”这一页，点“更新 macOS”
+3. 连上 Wi‑Fi，按提示填写 HTTP 代理（或留空确定），选择要更新的渠道，点“下载并更新”；下载大小以 MB 显示。如果停在“你想做什么？”这一页，点“更新 macOS”
 4. 显示“更新好了”以后点“重新启动”，在选择页进 macOS
 
 **从选择页更新**：重新启动，点“安装与更新”（或按**电源键**），再点“检查更新”，后面和上面的第 3、4 步一样。进不了 macOS 时也可以这样更新。
 
-**连不上 GitHub**：先再试一次，或者换一个网络，比如手机热点；0.1.4 开始还可以填 HTTP 代理。都不行就在电脑上下载新的 `installer.img`，平板进 fastboot，运行 `fastboot boot installer.img`，点“更新 macOS”。
+**连不上 GitHub**：先再试一次，或者换一个网络，比如手机热点；也可以填写 HTTP 代理。都不行就在电脑上下载新的 `installer.img`，平板进 fastboot，运行 `fastboot boot installer.img`，点“更新 macOS”。
 
 **更新中断或想退回旧版**：中断了就再打开“安装与更新”，点“继续安装”，数据还在。想退回去，从电脑启动旧版的 `installer.img`，点“更新 macOS”。
 
 macOS 自己的“软件更新”装不上，请在系统设置里关掉自动更新。
-
-## 赞助
-
-下方为上游作者 [@fangjiejiee](https://github.com/fangjiejiee) 的微信赞赏码。适配和调试都在真机上一点点试出来，如果这个项目对你有帮助，欢迎支持上游作者，完全自愿。
-
-<div align="center">
-<table>
-<tr><th>微信赞赏</th></tr>
-<tr><td align="center"><img src="docs/images/sponsor-wechat.jpg" height="300" alt="微信赞赏码"></td></tr>
-</table>
-</div>
-
-## 更新历史
-
-| 日期 | 变化 |
-| --- | --- |
-| 2027-01-01 | [0.5.27](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.5.27)（合入上游 0.5.26 + 相机调优 + 双渠道更新器）：合入上游 0.5.26 的 USB 3、内屏 60/120/144 Hz、硬件视频编解码、外接显示器 GPU 复制、合成器优化、天气修复和 16 GB 支持；加入相机调优（CDAF 自动对焦、ISP AE/AWB/LSC）；安装器检查更新同时检查我们的发布页与上游发布页，可选择更新渠道并提示上游版本不含我们的功能，连上 Wi-Fi 后提示填写 HTTP 代理，更新包大小以 MB 显示；修复面板速率先行更新内核预链接失败与 `-Wno-volatile` 主机检查 |
-| 2027-01-01 | [0.4.12](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.4.12)（触控 ID + 睡眠/电源键修复）：新增 FPC1264 侧边指纹录入、匹配与锁屏指纹解锁（AKS BioUnlock）；修复 `loginwindow` Metal 缓存目录不可写导致的首次唤醒约 5 秒黑屏，锁屏准备降至约 1–2 秒；统一桌面/锁屏电源键息屏响应；缓存目录启动任务按当前用户动态授权，新安装数据卷预置通用权限 |
-| 2026-12-31 | [0.4.11](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.4.11)（硬件视频解码）：合入 QcomIris 驱动、SM8475 视频时钟与 apps SMMU、VPU 固件 `vpu20_4v.mbn` 和 VideoToolbox paravirtual 解码；默认开放 H.264 / HEVC / VP9，AV1 保持关闭 |
-| 2026-12-31 | [0.4.10](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.4.10)：接扩展坞可以用鼠标、键盘、2.4G 接收器和硬盘，12 GB 的平板还能接显示器。内屏可以换分辨率，不再闪。充电时系统电量会跟着涨，离充满的时间也对了。MiPadTools 的读数可以常驻菜单栏。有的平板快充一直不到 20 W，这一版换了认固件的办法，还没有在那样的平板上试过 |
-| 2026-12-31 | [0.4.4](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos/releases/tag/0.4.4)（社区功能融合版，12 GB 机型）：新增 120 Hz 原生刷新率与 MiPadTools 60/120 Hz 切换；前后双摄像头（IMX596 + S5KJN1，Virtual UVC 1.1，已修正后置正向无镜像）；SLPI 四向自动旋转与连续自动亮度（含菜单栏开关）；小米灵感触控笔 2 代（悬停/压感/倾斜/16 ms 平滑拖拽）；ADSP PMIC GLINK 磁吸充电检测与类 Apple Pencil 顶部悬浮弹窗（`liuqin-pen-hud`）；麦克风降噪、GPU/TurnipMetal 调优与 Core Image 修复 |
-| 2026-12-30 | [0.3.0](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.3.0)：修好 8 GB 内存的平板装好后卡在苹果标志。12 GB 的平板没有功能变化 |
-| 2026-12-30 | [0.2.6](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.2.6)：可以登录 Apple 账户，iCloud 云盘、App Store 和“查找”都能用。快充默认打开，太热、合盖或关掉开关时会停下来。每台平板用自己的 Wi‑Fi 地址，开机后更稳定地自动连上。开机只显示桌面，不再打开上次的访达窗口。MiPadTools 可以点叉或点旁边收起，有新版本时菜单栏显示绿色标记，去掉了鼠标和触控板反向 |
-| 2026-12-30 | [0.1.20](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.1.20)：输完密码不再黑屏，从登录到壁纸画好由约 23 秒缩短到约 6 秒；忙的时候内存跑得更快。睡眠唤醒后自动重连 Wi‑Fi，亮屏时直接是锁屏，不会先露出桌面。可以在系统设置里改用户名和密码，登录页有屏幕键盘。安装程序会自动检测机型，支持社区适配的 8 GB 内存和天马屏，安装时可以自己设账户、语言和地区，或者只装 macOS |
-| 2026-12-28 | [0.1.7](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.1.7)：修好安装程序里 Wi‑Fi 识别不全、macOS 里搜不到手机热点的问题 |
-| 2026-12-28 | [0.1.6](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.1.6)：没有活动时隐藏灵动岛的黑胶囊；让出 HyperOS 3 底层固件占用的内存 |
-| 2026-12-28 | [0.1.5](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.1.5)：进 macOS 后也能搜到 2.4 GHz 的 12、13 频道的 Wi‑Fi |
-| 2026-12-28 | [0.1.4](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.1.4)：开机选择页改成三张一样大的卡片，点一下或者按一下对应的键就进，没有倒计时。检查更新改走更容易连上的地址，连不上时可以重试、换网络或填 HTTP 代理 |
-| 2026-12-28 | [0.1.3](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.1.3)：在平板上更新。菜单栏的 MiPadTools 显示版本号、提示新版本，一键重启进更新页 |
-| 2026-12-28 | [0.1.2](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/tag/0.1.2)：第一次在平板上完整装好并自己开机。修好 0.1.0 的安装程序黑屏、用不了 Wi‑Fi、接着键盘保护套时触摸失灵；连上的 Wi‑Fi 不能上网会当场说明，下载时可以停下换网络 |
-| 2026-12-28 | 第一个安装包 0.1.0。它在平板上是黑屏，请用 0.1.2 |
-| 2026-12-27 | 新的安装方式：电脑只运行一条 `fastboot boot installer.img`，其余在平板上点；可以选给安卓留多少空间；开机选 macOS 或安卓；在平板上更新 |
-| 2026-12-27 | 隔空投送可以接收照片和视频；修好屏幕键盘和网页小图标缺块的问题 |
-| 2026-12-27 | 状态栏软件改名 MiPadTools，有了自己的图标，随镜像自带并在登录后打开 |
-| 2026-12-27 | 可用内存从 9.62 GiB 增加到 10.98 GiB；蓝牙可用；显卡驱动预先编译常用着色器，桌面不再长时间停顿 |
-| 2026-12-27 | 换用一加平板项目的 TurnipMetal 显卡驱动；屏幕键盘改成 MacBook 布局；每台平板有自己的编号 |
-| 2026-12-26 | 过热自动降频；弹出式屏幕键盘，锁屏可用；新的 Wi-Fi 协议栈；状态栏软件；睡眠后重新锁屏 |
-| 2026-12-26 | Wi-Fi 联网，Safari 和“照片”能打开；亮度可调；电源键睡眠和唤醒；键盘保护套的按键和触控板可用 |
-| 2026-12-25 | 显卡启动，第一次看到桌面；改为横屏，触屏可用 |
-| 2026-12-25 | 第一次在平板上启动内核，第一次把 macOS 写入内置存储 |
-
-逐次启动的记录见 [reports/ram-starts.md](reports/ram-starts.md)，和一加平板项目的功能对照见 [reports/onepluspad-gap.md](reports/onepluspad-gap.md)。
 
 ## 鸣谢
 
