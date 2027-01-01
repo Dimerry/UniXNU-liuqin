@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The host role of the USB-C port on this computer: which role a cable gets, the port manager's side of it, the power parents of what is
+"""The host role of the USB-C port on this computer: which role a cable gets, the port manager's side of it, USB 3 and the display on one PHY, the power parents of what is
 plugged in (UniXNU/ArmDTPlatform's own test, from the patch), and the text of the keyboard and mouse fallbacks."""
 import plistlib
 import re
@@ -27,9 +27,11 @@ def main():
             flags += sanitize
         patch, = (DEVICE / 'patches/armdtplatform').glob('*.patch')
         subprocess.run(['git', 'apply', '--include=ArmDTPowerTree.h', '--include=Test/*', str(patch)], cwd=folder, check=True)
-        for test in (DRIVER / 'tests/port_role.cpp', DRIVER / 'tests/ucsi_host.cpp', folder / 'Test/power-tree-host.cpp'):
+        driver = (DRIVER / 'QcomDwc3.cpp').read_text()
+        (folder / 'combo-phy.inc').write_text(driver[driver.index('static struct {Region phy;'):driver.index("// A removed PCI controller's path:")])
+        for test in (DRIVER / 'tests/port_role.cpp', DRIVER / 'tests/combo_phy.cpp', DRIVER / 'tests/ucsi_host.cpp', folder / 'Test/power-tree-host.cpp'):
             program = folder / test.stem
-            subprocess.run([*flags, '-I', str(DRIVER), str(test), '-o', str(program)], check=True)
+            subprocess.run([*flags, '-I', str(DRIVER), '-I', str(folder), str(test), '-o', str(program)], check=True)
             subprocess.run([str(program)], check=True)
     source = (DRIVER / 'QcomDwc3.cpp').read_text()
     body = source[source.index('void addInputFallbacks()'):]

@@ -698,6 +698,15 @@ static inline int sheng_dp_altmode_is_dp_active(const struct ShengDpAltmodeEvent
     return active;
 }
 
+// Whether two of the cable's four fast pairs are USB 3's, and the way the plug is in. Nothing is said without the orientation.
+static inline int sheng_dp_altmode_usb3_pairs(const struct ShengDpAltmodeEvent *ev, int *out_reverse)
+{
+    int four = 0;
+    const int dp = sheng_dp_altmode_is_dp_active(ev, &four, out_reverse);
+    if (!ev || ev->orientation == SHENG_DP_ORI_NONE) return 0;
+    return dp ? !four : (ev->mux_ctrl == SHENG_DP_MUX_USB3_ONLY || ev->mux_ctrl == SHENG_DP_MUX_USB3_DP);
+}
+
 // Plans FSA4480 register writes matching mainline drivers/usb/typec/mux/fsa4480.c.
 static inline void sheng_dp_plan_fsa4480(int dp_active, int reverse, uint8_t cur_enable,
                                          struct ShengDpFsaPlan *out)
