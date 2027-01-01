@@ -631,7 +631,7 @@ class Installer:
             blob, size, identity = seed.for_size(pack.seeds, system.largest_seed(target.bytes, pack.system['image_bytes']))
             blob, identity = seedcfg.apply(blob, identity, settings)
             target.new_store(size, identity)
-            image = self.boot_image(blob, number, work)
+            image = self.boot_image(blob, number, work, charger_only=(android == 0 and self.tablet.present.android is not None))
             target.finish(pack.manifest())
         finally:
             target.close()
@@ -642,7 +642,7 @@ class Installer:
                      '第一次进 macOS 要多等一两分钟。' + account, '重新启动')
         restart()
 
-    def boot_image(self, blob, number, work):
+    def boot_image(self, blob, number, work, charger_only=False):
         with bootimage.scratch() as folder:
             size = self.pack.info['kernelcache']['size']
             got = [0]
@@ -653,9 +653,10 @@ class Installer:
             volume = self.pack.volume(lambda start, length: self.fetch(start, length, count), folder)
         touch = self.tablet.model.touch
         installer = bootimage.environment(self.pack, INITRD.read_bytes(), touch) if INITRD.exists() else None
-        android = self.tablet.present.android if self.tablet.storage.userdata else None
+        # Keep Android's boot image for charging even with 0 GB for Android: the system partitions stay untouched.
+        android = self.tablet.present.android
         return bootimage.build(self.pack, volume, blob, number, android, installer, touch,
-                               lambda done, total: work.report(total + 2 * done, 3 * total))
+                               lambda done, total: work.report(total + 2 * done, 3 * total), charger_only=charger_only)
 
     def write_boot(self, image, work):
         tablet = self.tablet
@@ -686,7 +687,8 @@ class Installer:
         try:
             self.put_system(target, work)
             work.next()
-            image = self.boot_image(*own, work)
+            about = (self.tablet.present.parts or {}).get('about') or {}
+            image = self.boot_image(*own, work, charger_only=bool(about.get('charger_only')))
             target.finish(pack.manifest())
         finally:
             target.close()
