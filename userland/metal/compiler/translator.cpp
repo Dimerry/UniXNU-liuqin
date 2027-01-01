@@ -420,10 +420,14 @@ Value Translator::emit(const llvm::Instruction &i) {
     const unsigned bits = t->isPtrOrPtrVectorTy() ? 0 : heldBits(t->getScalarSizeInBits());
     if (auto *c = dyn_cast<llvm::CallInst>(&i)) return invoke(*c);
     switch (i.getOpcode()) {
-    case I::FAdd: return {nir_fadd(&b, x(0), x(1))};
+    case I::FAdd: return {nir_fadd(&b, precise::keptFromZero(&b, x(0)), precise::keptFromZero(&b, x(1)))};
     case I::FSub: return {nir_fsub(&b, x(0), x(1))};
     case I::FMul: return {nir_fmul(&b, x(0), x(1))};
-    case I::FDiv: return {cast<llvm::FPMathOperator>(i).hasAllowReciprocal() ? nir_fdiv(&b, x(0), x(1)) : precise::divide(&b, x(0), x(1))};
+    case I::FDiv: {
+        // The reciprocal of a half above 2^14 is zero to the hardware, and that of one below 2^-16 infinite: halves never divide as such.
+        const bool fast = cast<llvm::FPMathOperator>(i).hasAllowReciprocal() && t->getScalarSizeInBits() != 16;
+        return {fast ? nir_fdiv(&b, x(0), x(1)) : precise::divide(&b, x(0), x(1))};
+    }
     case I::FRem: return {nir_frem(&b, x(0), x(1))};
     case I::FNeg: return {nir_fneg(&b, x(0))};
     case I::Add: return {nir_iadd(&b, x(0), x(1))};

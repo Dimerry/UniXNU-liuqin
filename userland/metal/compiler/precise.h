@@ -18,6 +18,10 @@ struct Exact : Math {
 
 namespace precise {
 
+// A constant for a sum or a maximum of halves. The hardware takes halves below 2^-14 for zero, and shaders keep their divisors away from
+// zero with such: max(alpha, 0x1p-16h). The least that it does not lose stands in for them.
+nir_def *keptFromZero(nir_builder *, nir_def *);
+
 nir_def *divide(nir_builder *, nir_def *x, nir_def *y);              // also of halves
 nir_def *squareRoot(nir_builder *, nir_def *);
 nir_def *remainder(nir_builder *, nir_def *x, nir_def *y);            // with the sign of x
