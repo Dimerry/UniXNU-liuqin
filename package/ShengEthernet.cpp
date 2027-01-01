@@ -658,8 +658,8 @@ bool ShengEthernet::start(IOService *provider)
         interface->setProperty("IO80211InterfaceRole", "Infrastructure");
         static_cast<ShengWifiInterface *>(interface)->markBuiltIn();
     }
-    // The daemons whose profiles allow the original Wi-Fi/P2P user clients and that open this one.
-    interface->setProperty("NativeSandboxGrantProcess", "airportd,sharingd,wifivelocityd,wifip2pd,rapportd");
+    // The daemons whose profiles allow the original Wi-Fi/P2P user clients and that open this one (including locationd for Wi-Fi geolocation).
+    interface->setProperty("NativeSandboxGrantProcess", "airportd,sharingd,wifivelocityd,wifip2pd,rapportd,locationd");
     interface->registerService();
     return true;
 }
