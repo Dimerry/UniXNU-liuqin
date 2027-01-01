@@ -1,0 +1,72 @@
+liuqin: Touch ID daemon addon and libexec union mount
+
+The sheng Touch ID runtime installs sheng-biometricd as libexec/biometrickitd
+through the owner addon. Extend the fingerprint runtime builder for the
+Touch ID-only layout, mount libexec over /usr/libexec on macOS, and update its
+host check. Ported from UniXNU commit 2521bdfd9e (PR #461).
+
+--- a/scripts/build-boot-runtime.py
++++ b/scripts/build-boot-runtime.py
+@@ -383,15 +383,17 @@
+     firmware = work / 'fingerprint-firmware'
+     run(sys.executable, Path(request['device']) / 'scripts/stage-fingerprint-firmware.py', firmware)
+     run(sys.executable, builder, fingerprint)
+-    jobs = work / 'fingerprint-jobs'
+-    jobs.mkdir()
+-    plist_candidates = sorted(fingerprint.glob('org.unixnu.*fingerprint*.plist'))
+-    if not plist_candidates:
+-        raise ValueError('fingerprint runtime builder produced no LaunchDaemon plist')
+-    shutil.copy2(plist_candidates[0], jobs)
++    # Touch ID only: keep the BiometricKit daemon and its /usr/libexec union-mount copy
++    # plus the FPC TA firmware. Legacy Finger ID app/helper/PAM/LaunchDaemon stay out.
++    touchid = work / 'fingerprint-touchid'
++    touchid.mkdir()
++    shutil.copy2(fingerprint / 'sheng-biometricd', touchid / 'sheng-biometricd')
++    libexec = work / 'fingerprint-libexec'
++    libexec.mkdir()
++    shutil.copy2(fingerprint / 'sheng-biometricd', libexec / 'biometrickitd')
+     candidate = work / 'fingerprint-addon.bin'
+-    script('addon-add-dir.py', addon, candidate, 'fingerprint', fingerprint,
+-           'Library/LaunchDaemons', jobs, 'firmware', firmware / 'firmware')
++    script('addon-add-dir.py', addon, candidate, 'fingerprint', touchid,
++           'libexec', libexec, 'firmware', firmware / 'firmware')
+     addon = out / 'fingerprint-addon.bin'
+     candidate.replace(addon)
+     return addon
+--- a/scripts/check-fingerprint-runtime-host.py
++++ b/scripts/check-fingerprint-runtime-host.py
+@@ -9,18 +9,15 @@
+ with tempfile.TemporaryDirectory(prefix='fp-runtime-',dir='/private/tmp') as td:
+  w=Path(td);base=w/'empty.bin';base.write_bytes(b'NGPUADD2'+struct.pack('<IIQ',0,0,24));(w/'out').mkdir()
+  addon=m.build_fingerprint_runtime(dict(target='macos27',device=str(device)),base,w,w/'out')
+- hashes=m.addon_hashes(addon,w/'verify');assert len(hashes)==6,len(hashes)
++ hashes=m.addon_hashes(addon,w/'verify');assert len(hashes)==1,len(hashes)
+  b=addon.read_bytes();at=24;files={}
+  for i in range(struct.unpack_from('<I',b,8)[0]):
+   n,mode,size,packed=struct.unpack_from('<IIQQ',b,at);at+=24;name=b[at:at+n-1].decode();at+=(n+7)&~7;files[name]=zlib.decompress(b[at:at+packed]);at+=(packed+7)&~7
+- assert 'fingerprint/ShengFingerprint.bundle/Contents/MacOS/ShengFingerprint' in files
+- assert 'fingerprint/sheng-fp-login-policy' in files
+- assert 'firmware/qcom/sm8550/sheng/fpcsheng.mbn' in files
+- assert 'firmware/qcom/sm8550/sheng/keymint.mbn' in files
+- assert 'fingerprint/Xiaomi Fingerprint.app/Contents/MacOS/XiaomiFingerprint' in files
+- job=plistlib.loads(files['Library/LaunchDaemons/org.unixnu.sheng-fingerprint.plist']);assert job['RunAtLoad'] and job['KeepAlive'];assert job['ProgramArguments'][1]=='/private/var/ngpu/fingerprint/bootstrap.sh'
++ assert sorted(k for k in files if k.startswith('fingerprint/'))==['fingerprint/sheng-biometricd']
++ assert 'libexec/biometrickitd' in files
++ assert not any(k.startswith('Library/LaunchDaemons/') for k in files)
+  for target in ['ios27', 'other']:
+   try:m.build_fingerprint_runtime(dict(target=target),base,w,w/'out')
+   except ValueError:pass
+   else:raise AssertionError('unsupported OS accepted')
+- print('PASS real fingerprint addon: App/helper/CLI/PAM signatures, 6 CDHashes, launchd bootstrap, unsupported targets rejected')
++ print('PASS Touch ID-only fingerprint addon: daemon/libexec signatures, 1 CDHash, legacy app/bootstrap excluded, unsupported targets rejected')
+--- a/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-addon-sbin.patch
++++ b/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-addon-sbin.patch
+@@ -35,7 +35,7 @@
+ +static void
+ +native_owner_macos_addon_sbin(proc_t p, user_addr_t scratch)
+ +{
+-+	static const char *const binds[][2] = {{"/private/var/ngpu/lib", "/usr/lib"}, {"/private/var/ngpu/sbin", "/usr/sbin"}};
+++	static const char *const binds[][2] = {{"/private/var/ngpu/lib", "/usr/lib"}, {"/private/var/ngpu/sbin", "/usr/sbin"}, {"/private/var/ngpu/libexec", "/usr/libexec"}};
+ +	int status = 0;
+ +	for (size_t i = 0; i < sizeof(binds) / sizeof(binds[0]); ++i) {
+ +		vnode_t directory = NULLVP;

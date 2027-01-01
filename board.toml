@@ -203,6 +203,8 @@
 # The liuqin SM8475/Adreno 730 port uses the reviewed metal2vulkan/Turnip backend; NativeMetal targets Adreno 740/750.
 "gpu_backend" = "m2v"
 "gpu_addon" = true
+# Touch ID daemon (NativeTouchID) and liuqin FPC1264 probe (FingerprintProbe.cpp).
+"fingerprint" = true
 "data_gib" = 200
 "skip_setup" = false
 "data_seed_tool" = "scripts/make-macos-data-seed.py"

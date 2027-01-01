@@ -1,0 +1,144 @@
+diff --git a/NativeKeyStoreEvents.cpp b/NativeKeyStoreEvents.cpp
+index 80938b4..9e2406d 100644
+--- a/NativeKeyStoreEvents.cpp
++++ b/NativeKeyStoreEvents.cpp
+@@ -55,6 +55,8 @@ extern "C" void native_aks_call(uint32_t selector, int32_t result);
+ extern "C" void native_aks_call_detail(uint32_t selector, uint32_t scalar_in_count, uint64_t scalar_in0, int32_t result) __attribute__((weak_import));
+ extern "C" void native_aks_opened(void);
+ extern "C" size_t native_aks_device_id(uint8_t *out, size_t capacity);
++extern "C" __attribute__((weak)) uint64_t native_aks_keybag_now_seconds(void) { return 0; }
++extern "C" __attribute__((weak)) int native_aks_caller_is_lastatus(void) { return 0; }
+ 
+ namespace {
+ constexpr uint32_t kSelLockState = 7, kSelLockDevice = 8, kSelUnlockDevice = 9, kSelGetSystem = 14;
+@@ -71,6 +73,34 @@ constexpr IOReturn kAksUnsupported = (IOReturn)0xe00002c7;
+ constexpr IOReturn kAksNotPermitted = (IOReturn)0xe00002e2;
+ constexpr IOReturn kAksNotFound = (IOReturn)0xe00002f0;
+ volatile uint32_t gSoftDeviceLocked = 0;
++volatile uint32_t gBioUnlockValid = 0;
++volatile uint64_t gBioUnlockDeadlineSec = 0;
++enum { kBioUnlockSlState = 7u, kBioUnlockLifetimeSec = 30u, kBioUnlockTokenFlag = 0x10u };
++
++static bool bio_unlock_active(void) {
++    if (__atomic_load_n(&gBioUnlockValid, __ATOMIC_ACQUIRE) == 0) return false;
++    const uint64_t deadline = __atomic_load_n(&gBioUnlockDeadlineSec, __ATOMIC_ACQUIRE);
++    const uint64_t now = native_aks_keybag_now_seconds();
++    if (deadline && now && now > deadline) {
++        __atomic_store_n(&gBioUnlockValid, 0u, __ATOMIC_RELEASE);
++        return false;
++    }
++    return true;
++}
++static void bio_unlock_clear(void) {
++    __atomic_store_n(&gBioUnlockValid, 0u, __ATOMIC_RELEASE);
++}
++// BioUnlocked (sls=7) exists for pam_aks's lastatus helper. Other callers that query per-user
++// state during the 30 s window (LocalAuthenticationRemoteService) would see an unknown state and
++// verify the password through MobileKeyBag, whose AKS call this software keybag does not answer.
++static bool caller_is_lastatus(void) {
++    return native_aks_caller_is_lastatus() != 0;
++}
++static bool bio_unlock_visible_to_caller(bool userScoped) {
++    const bool active = bio_unlock_active();
++    if (!active || !userScoped) return active;
++    return caller_is_lastatus();
++}
+ 
+ bool perUserNotFoundEnabled() {
+     if (&native_aks_per_user_not_found) {
+@@ -379,10 +409,27 @@ void putOctetEntry(DerWriter &w, const char *key, const uint8_t *val, size_t vl)
+ }
+ }  // namespace
+ 
++// Called from the root-only fingerprint control channel after a real forUnlock Touch ID match. Arms a
++// short-lived BioUnlocked token (sls=7, token flag 0x10) for pam_aks's lastatus helper and clears the
++// soft screen-lock latch so empty-passcode MKBUnlockDevice succeeds. Locking or a password unlock clears it.
++extern "C" int native_aks_bio_unlocked(void) {
++    const uint64_t now = native_aks_keybag_now_seconds();
++    __atomic_store_n(&gBioUnlockDeadlineSec, now ? now + kBioUnlockLifetimeSec : 0u, __ATOMIC_RELEASE);
++    __atomic_store_n(&gBioUnlockValid, 1u, __ATOMIC_RELEASE);
++    __atomic_store_n(&gSoftDeviceLocked, 0u, __ATOMIC_RELEASE);
++    return (int)kIOReturnSuccess;
++}
++
+ // DER SET of SEQUENCE{UTF8String, INTEGER}. Returns the length, or 0 when the buffer is too small.
+-extern "C" size_t native_aks_encode_state(uint8_t *out, size_t capacity, uint32_t lockState) {
++static size_t encodeStateInternal(uint8_t *out, size_t capacity, uint32_t lockState, bool bioUnlock) {
++    uint32_t flags = kStateFlags;
++    uint32_t sls = lockState;
++    if (bioUnlock) {
++        sls = kBioUnlockSlState;
++        flags |= kBioUnlockTokenFlag;
++    }
+     struct Entry { const char *key; uint64_t value; };
+-    const Entry entries[] = {{"ss", kStateFlags}, {"sls", lockState}, {"sb", 0}, {"sfa", 0}, {"sgs", 0},
++    const Entry entries[] = {{"ss", flags}, {"sls", sls}, {"sb", 0}, {"sfa", 0}, {"sgs", 0},
+                              {"sas", 0}, {"sgpe", 0}, {"srcd", 0}, {"sms", 0}, {"bh", 0}};
+     size_t total = 0;
+     for (const Entry &e : entries) total += entrySize(e.key, e.value);
+@@ -392,6 +439,10 @@ extern "C" size_t native_aks_encode_state(uint8_t *out, size_t capacity, uint32_
+     return w.ok ? w.n : 0;
+ }
+ 
++extern "C" size_t native_aks_encode_state(uint8_t *out, size_t capacity, uint32_t lockState) {
++    return encodeStateInternal(out, capacity, lockState, bio_unlock_active());
++}
++
+ // DER SET of SEQUENCE{UTF8String, INTEGER|OCTET STRING} for aks_get_configuration (selector 31).
+ // Matches macOS AppleKeyStore defaults (gp=0 -> MKBDeviceGetGracePeriod returns { GracePeriod = 0; }).
+ extern "C" size_t native_aks_encode_config(uint8_t *out, size_t capacity, const uint8_t *groupUuid, const uint8_t *userUuid) {
+@@ -436,6 +487,7 @@ public:
+             break;
+         case kSelLockDevice:
+         case kSelLockDeviceNow:
++            bio_unlock_clear();
+             if (!softScreenLockEnabled()) break;
+             if (args->scalarInputCount != 1 || !args->scalarInput || args->scalarOutputCount != 0) {
+                 rc = kIOReturnBadArgument;
+@@ -451,6 +503,7 @@ public:
+         case kSelUnlockDevice: {
+             args->scalarOutputCount = 0;
+             if (!softScreenLockEnabled()) {
++                bio_unlock_clear();
+                 rc = kIOReturnSuccess;
+                 break;
+             }
+@@ -462,6 +515,7 @@ public:
+                 break;
+             }
+             if (hasPasscode) __atomic_store_n(&gSoftDeviceLocked, 0u, __ATOMIC_RELEASE);
++            bio_unlock_clear();
+             rc = kIOReturnSuccess;
+             break;
+         }
+@@ -474,7 +528,11 @@ public:
+         case kSelLockState:
+             rc = (args->scalarInputCount == 1 && args->scalarOutputCount == 1 && args->scalarOutput)
+                      ? kIOReturnSuccess : kIOReturnBadArgument;
+-            if (rc == kIOReturnSuccess) args->scalarOutput[0] = kUnlockedSinceBoot;
++            if (rc == kIOReturnSuccess) {
++                uint64_t outFlags = kUnlockedSinceBoot;
++                if (bio_unlock_active()) outFlags |= kBioUnlockTokenFlag;
++                args->scalarOutput[0] = outFlags;
++            }
+             break;
+         case kSelDeviceState:
+         case kSelExtendedDeviceState: {
+@@ -483,12 +541,15 @@ public:
+                 rc = kIOReturnBadArgument;
+                 break;
+             }
+-            if (args->scalarInputCount == 1 && isPerUserBag(args->scalarInput[0]) && perUserNotFoundEnabled()) {
++            const uint64_t handle = args->scalarInputCount == 1 ? args->scalarInput[0] : 0;
++            const bool perUserHandle = args->scalarInputCount == 1 && isPerUserBag(handle);
++            const bool bioUnlock = bio_unlock_visible_to_caller(perUserHandle);
++            if (perUserHandle && perUserNotFoundEnabled() && !bioUnlock) {
+                 rc = kAksNotFound;
+                 break;
+             }
+             uint8_t der[160];
+-            size_t n = native_aks_encode_state(der, sizeof der, native_aks_lock_state());
++            size_t n = encodeStateInternal(der, sizeof der, native_aks_lock_state(), bioUnlock);
+             if (!n) { rc = kIOReturnNoSpace; break; }
+             rc = writeOutput(args, der, n);
+             break;

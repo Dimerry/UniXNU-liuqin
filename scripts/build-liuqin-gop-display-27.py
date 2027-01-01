@@ -1274,6 +1274,16 @@ video_sources = [KITS / 'Sm8475VideoCc.c', KITS / 'Sm8475VideoCc.h', KITS / 'Liu
                  KITS / 'VideoProbe.cpp', KITS / 'VideoToolboxProbe.cpp', DEVICE / 'scripts/build-qcom-iris.py',
                  IRIS / 'tools/source-lock.json']
 print(f'Video (liuqin SM8475): QcomIris VPU + VideoToolbox paravirtualization ({len(iris_objs) + 5} objects)')
+# The side-mounted FPC1264 fingerprint sensor (liuqin): power rail, reset/IRQ and QTEE fpcliu TA channel.
+FINGERPRINT_OUT = board_dir / 'fingerprint'
+FINGERPRINT_OUT.mkdir(parents=True, exist_ok=True)
+compile_cpp(KITS / 'FingerprintProbe.cpp', FINGERPRINT_OUT / 'FingerprintProbe.o', ('-Oz',))
+input_objects.append(FINGERPRINT_OUT / 'FingerprintProbe.o')
+fingerprint_sources = [KITS / 'FingerprintProbe.cpp', KITS / 'ShengFingerprint.h', KITS / 'QcomTeeWire.h',
+                       KITS / 'QcomTeeMsg.h', KITS / 'QcomScm.h', KITS / 'ShengScm.h', KITS / 'ShengRpmb.h',
+                       KITS / 'ShengDevauth.h', KITS / 'TouchBoard.h', KITS / 'QcomRpmh.h', KITS / 'QcomRpmh.c',
+                       KITS / 'AppsSmmuLock.h']
+print('Fingerprint (liuqin SM8475): FPC1264 + QTEE fpcliu TA (1 object)')
 # macOS: the display on a dock (DisplayPort over the USB-C connector) as a second IOMobileFramebufferLegacy (/arm-io/dispext0, boot
 # argument dp=3), from UniXNU-sheng with its build step.
 if MACOS:
@@ -1415,6 +1425,7 @@ sources = [
     *wifi_sources,
     *camera_sources,
     *video_sources,
+    *fingerprint_sources,
 ]
 
 

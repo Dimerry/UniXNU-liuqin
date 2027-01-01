@@ -1,14 +1,13 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
-/* Xiaomi Pad 6S Pro (sheng, SM8550) side-mounted FPC1020 fingerprint sensor board facts and pure state machine.
+/* Xiaomi Pad 6 Pro (liuqin, SM8475) side-mounted FPC1264 fingerprint sensor board facts and pure state machine.
  *
- * Hardware parameters extracted from stock firmware OS3.0.306.0.WNXCNXM dtbo.img entry 47
- * (/fragment@28/__overlay__/fingerprint_fpc and /fragment@32):
- *   - Sensor: compatible = "fpc,fpc1020" ("xiaomi-fingerprint")
- *   - Supply: fp_vdd_vreg-supply = <&L9B> ("ldob9" in RPMh cmd-db), 3300000 uV (0x325aa0)
- *   - Reset GPIO: TLMM GPIO 41 (0x29), active low pulse >= 3 ms then release high >= 3 ms
- *   - IRQ GPIO:   TLMM GPIO 40 (0x28), input, rising-edge / active-high sensor interrupt
+ * Hardware parameters from the liuqin mainline DTS (sm8475-xiaomi-liuqin.dts):
+ *   - Sensor: compatible = "fpc,fpc1020" on SPI10 CS0 (drives the FPC1264)
+ *   - Supply: pm8350c_l9, RPMh cmd-db "ldoc9", 2960000-3008000 uV (3.0 V HPM)
+ *   - Reset GPIO: TLMM GPIO 41, active low pulse >= 3 ms then release high >= 3 ms
+ *   - IRQ GPIO:   TLMM GPIO 40, input, rising-edge / active-high sensor interrupt
  *
- * Scope boundary: on SM8550, SPI image transfer and template matching execute inside QSEE TrustZone (fpctzapp),
+ * Scope boundary: on SM8475, SPI image transfer and template matching execute inside QSEE TrustZone (fpcliu TA),
  * and macOS native Touch ID (AppleMesa/BiometricKit) requires Apple SEP. This module owns only the REE-side
  * power rail, reset timing, IRQ observation, and read-only status reporting. Host-tested by fingerprint_host.c. */
 #ifndef SHENG_FINGERPRINT_H
@@ -22,11 +21,11 @@
 #endif
 #include <string.h>
 
-#define SHENG_FP_SUPPLY_NAME    "ldob9"
-#define SHENG_FP_SUPPLY_MV      3300u   /* dtbo.img entry 47 /fragment@32: 0x325aa0 uV */
+#define SHENG_FP_SUPPLY_NAME    "ldoc9"
+#define SHENG_FP_SUPPLY_MV      3000u   /* pm8350c_l9: 2960-3008 mV, 3.0 V HPM */
 #define SHENG_FP_SUPPLY_MODE    7u      /* RPMh LDO HPM */
-#define SHENG_FP_GPIO_IRQ       40u     /* dtbo.img entry 47: fpc,gpio_irq = <&tlmm 0x28 0> */
-#define SHENG_FP_GPIO_RESET     41u     /* dtbo.img entry 47: fpc,gpio_rst = <&tlmm 0x29 0> */
+#define SHENG_FP_GPIO_IRQ       40u     /* DTS: interrupts = <40 IRQ_TYPE_EDGE_RISING> */
+#define SHENG_FP_GPIO_RESET     41u     /* DTS: reset-gpios = <&tlmm 41 GPIO_ACTIVE_LOW> */
 #define SHENG_FP_POWER_SETTLE_MS 3u
 #define SHENG_FP_RESET_LOW_MS    3u
 #define SHENG_FP_RESET_HIGH_MS   3u
@@ -51,7 +50,7 @@ enum {
     ShengFpQseeSensorInit = 7,
 };
 
-/* fpcsheng.mbn QSEE command router protocol (verified from stock fpcsheng.mbn PT_LOAD#1 disassembly):
+/* fpcliu TA QSEE/QTEE command router protocol (same FPC OEM layout as fpcsheng):
  *   Outer send_req (12 bytes): uint32_t size (<= 0x100000) + uint64_t shm_paddr
  *   Outer send_rsp (4 bytes):  int32_t  ta_status (0 == OK)
  *   Inner SHM payload:         uint32_t target_id (+0x00), uint32_t cmd_id (+0x04), module-specific fields. */
@@ -64,6 +63,7 @@ enum {
 #define SHENG_FP_CTL_RESET          2
 #define SHENG_FP_CTL_LOAD_KM        3
 #define SHENG_FP_CTL_SELECT_TA      4
+#define SHENG_FP_CTL_BIO_UNLOCKED   5
 #define SHENG_FP_TA_SEL_FPC         0u
 #define SHENG_FP_TA_SEL_KM          1u
 #define SHENG_FP_CTL_MIN_CMD_BYTES  4u
@@ -71,6 +71,29 @@ enum {
 #define SHENG_FP_KM_MAX_CMD_BYTES   (64u * 1024u)
 #define SHENG_FP_CTL_REQ_HDR_BYTES  4u
 #define SHENG_FP_CTL_RSP_HDR_BYTES  8u
+#define SHENG_FP_CTL_ACM_MATCH      6
+
+#define SHENG_FP_ACM_MAX_CTX        256u
+#define SHENG_FP_ACM_CRED_TYPE_BIOMETRY_MATCHED 3u
+#define SHENG_FP_ACM_BIO_FLAG_TOUCHID 0x04u
+#define SHENG_FP_ACM_SCOPE_CONTEXT  1u
+#define SHENG_FP_ACM_PROP_BIO_FLAGS 0x0065u
+#define SHENG_FP_ACM_PROP_KEYBAG_UUID 0x0064u
+#define SHENG_FP_ACM_PROP_BIO_IDENTITY_UUID 0x012Cu
+#define SHENG_FP_ACM_PROP_BIO_DB_HASH 0x012Du
+#define SHENG_FP_ACM_PROP_BIO_CATACOMB_UUID 0x012Eu
+#define SHENG_FP_ACM_PROP_BIO_USER_ID 0x0131u
+
+typedef struct {
+    uint32_t user_id;
+    uint32_t acm_scope;
+    uint32_t acm_context_len;
+    uint8_t acm_context[SHENG_FP_ACM_MAX_CTX];
+    uint8_t identity_uuid[16];
+    uint8_t catacomb_uuid[16];
+    uint8_t db_hash[32];
+    uint8_t keybag_uuid[16];
+} ShengFpAcmMatch;
 
 #define SHENG_FP_TA_TARGET_DB       4u
 #define SHENG_FP_TA_TARGET_TEST     5u
@@ -204,7 +227,7 @@ static inline uint32_t sheng_fp_pack_ta_common_ver(uint8_t *buf, uint32_t cap)
     if (!sheng_fp_pack_ta_cmd(buf, cap, SHENG_FP_TA_TARGET_COMMON, SHENG_FP_TA_COMMON_GET_VER,
                               SHENG_FP_TA_COMMON_VER_SIZE))
         return 0;
-    sheng_fp_put_le32(buf + 0x1c, SHENG_FP_TA_COMMON_VER_MAX);
+    sheng_fp_put_le32(buf + 0x14, SHENG_FP_TA_COMMON_VER_MAX);
     return SHENG_FP_TA_COMMON_VER_SIZE;
 }
 
@@ -273,11 +296,11 @@ static inline size_t sheng_fp_parse_ta_common_ver(const uint8_t *buf, uint32_t c
     if (!out || out_cap == 0) return 0;
     out[0] = '\0';
     if (!buf || cap < SHENG_FP_TA_COMMON_VER_SIZE) return 0;
-    uint32_t raw_len = sheng_fp_get_le32(buf + 0x1c);
+    uint32_t raw_len = sheng_fp_get_le32(buf + 0x14);
     if (raw_len > SHENG_FP_TA_COMMON_VER_MAX) raw_len = SHENG_FP_TA_COMMON_VER_MAX;
     size_t w = 0;
     for (uint32_t i = 0; i < raw_len && w + 1 < out_cap; ++i) {
-        const uint8_t c = buf[0x20 + i];
+        const uint8_t c = buf[0x18 + i];
         if (c == 0) break;
         if (c >= 0x20 && c < 0x7f) out[w++] = (char)c;
     }
@@ -377,7 +400,7 @@ static inline int sheng_fp_format_status(const ShengFpState *st, char *buf, size
     if (!st || !buf || cap == 0) return -1;
     if (st->qsee_stage >= ShengFpQseeTaLoaded) {
         return snprintf(buf, cap,
-                        "sensor=fpc1020 rail=%s(%umV) rst=%u irq=%u stage=%d powered=%u resets=%u irq_lvl=%u edges=%u err=%u qsee=%d ta=0x%x fw=%u qerr=%d qres=0x%x vrc=0x%x src=0x%x ver=%s",
+                        "sensor=fpc1264 rail=%s(%umV) rst=%u irq=%u stage=%d powered=%u resets=%u irq_lvl=%u edges=%u err=%u qsee=%d ta=0x%x fw=%u qerr=%d qres=0x%x vrc=0x%x src=0x%x ver=%s",
                         SHENG_FP_SUPPLY_NAME, SHENG_FP_SUPPLY_MV, SHENG_FP_GPIO_RESET, SHENG_FP_GPIO_IRQ,
                         st->stage, st->powered, st->reset_count, st->irq_level, st->irq_edges, st->last_error,
                         st->qsee_stage, st->qsee_ta_obj, st->qsee_fw_bytes, st->qsee_err, st->qsee_res,
@@ -385,7 +408,7 @@ static inline int sheng_fp_format_status(const ShengFpState *st, char *buf, size
                         st->ta_ver[0] ? st->ta_ver : "-");
     }
     return snprintf(buf, cap,
-                    "sensor=fpc1020 rail=%s(%umV) rst=%u irq=%u stage=%d powered=%u resets=%u irq_lvl=%u edges=%u err=%u qsee=%d ta=0x%x fw=%u qerr=%d qres=0x%x",
+                    "sensor=fpc1264 rail=%s(%umV) rst=%u irq=%u stage=%d powered=%u resets=%u irq_lvl=%u edges=%u err=%u qsee=%d ta=0x%x fw=%u qerr=%d qres=0x%x",
                     SHENG_FP_SUPPLY_NAME, SHENG_FP_SUPPLY_MV, SHENG_FP_GPIO_RESET, SHENG_FP_GPIO_IRQ,
                     st->stage, st->powered, st->reset_count, st->irq_level, st->irq_edges, st->last_error,
                     st->qsee_stage, st->qsee_ta_obj, st->qsee_fw_bytes, st->qsee_err, st->qsee_res);
