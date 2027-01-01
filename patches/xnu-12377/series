@@ -51,3 +51,4 @@ liuqin-macos-boot-screen.patch
 liuqin-cpu-topology.patch
 liuqin-background-spill.patch
 liuqin-default-spill.patch
+liuqin-default-steal.patch
