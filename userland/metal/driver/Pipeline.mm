@@ -5,8 +5,6 @@
 #include "Hazards.h"
 
 #include <algorithm>
-#include <chrono>
-#include <os/log.h>
 #include <bit>
 #include <math.h>
 
@@ -243,8 +241,6 @@ Pipeline *_Nullable findVariant(PipelineVariants<Pipeline *> &variants, uint64_t
     for (unsigned i = 0; i < 8 && fragment; i++) {
         const shader::CompiledStage &compiled = fragment->_compiled;
         const bool writes = compiled.writesAttachments >> i & 1 && descriptor.colorAttachments[i].writeMask != MTLColorWriteMaskNone;
-        if (writes && blendState(descriptor.colorAttachments[i]).blendEnable) _blendsColor = true;
-        if (compiled.readsAttachments >> i & 1) _fetchesColor = true;
         if (writes || compiled.readsAttachments >> i & 1) _usedColors |= 1 << i;
     }
     _takesCommands = vertex->_compiled.key.takesCommands;
@@ -344,15 +340,9 @@ Pipeline *_Nullable findVariant(PipelineVariants<Pipeline *> &variants, uint64_t
         .depthAttachmentFormat = depth.aspects & VK_IMAGE_ASPECT_DEPTH_BIT ? depth.format : VK_FORMAT_UNDEFINED,
         .stencilAttachmentFormat = stencil.aspects & VK_IMAGE_ASPECT_STENCIL_BIT ? stencil.format : VK_FORMAT_UNDEFINED,
     };
-    VkPipelineCreationFeedback feedback = {};
-    const VkPipelineCreationFeedbackCreateInfo feedbackInfo = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO,
-        .pNext = &rendering,
-        .pPipelineCreationFeedback = &feedback,
-    };
     const VkGraphicsPipelineCreateInfo info = {
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-        .pNext = &feedbackInfo,
+        .pNext = &rendering,
         .flags = VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT,
         .stageCount = stageCount,
         .pStages = stages,
@@ -367,26 +357,7 @@ Pipeline *_Nullable findVariant(PipelineVariants<Pipeline *> &variants, uint64_t
         .pDynamicState = &dynamic,
         .layout = _device->_gpu->layout,
     };
-    using namespace std::chrono;
-    const auto start = steady_clock::now();
-    auto *gpu = _device->_gpu;
-    VkResult result = vkCreateGraphicsPipelines(gpu->handle, gpu->pipelineCache, 1, &info, nullptr, &_pipeline);
-    if (result != VK_SUCCESS) return false;
-    struct Stats { unsigned count, valid, hits; uint64_t total, peak; };
-    static thread_local Stats stats{};
-    const uint64_t us = duration_cast<microseconds>(steady_clock::now() - start).count();
-    stats.total += us;
-    stats.peak = std::max(stats.peak, us);
-    if (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT) {
-        ++stats.valid;
-        if (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ++stats.hits;
-    }
-    if (++stats.count == 32 || us >= 8333) {
-        os_log(OS_LOG_DEFAULT, "liuqin-pipeline n=%u cache=%d valid=%u hits=%u total_us=%llu peak_us=%llu",
-               stats.count, gpu->pipelineCache != VK_NULL_HANDLE, stats.valid, stats.hits, stats.total, stats.peak);
-        stats = {};
-    }
-    return true;
+    return vkCreateGraphicsPipelines(_device->_gpu->handle, VK_NULL_HANDLE, 1, &info, nullptr, &_pipeline) == VK_SUCCESS;
 }
 
 - (void)dealloc {
@@ -446,7 +417,7 @@ REFUSED_OBJECT(newFragmentShaderDebugInfo)
             .stage = stageInfo(link, VK_SHADER_STAGE_COMPUTE_BIT),
             .layout = device->_gpu->layout,
         };
-        if (vkCreateComputePipelines(device->_gpu->handle, device->_gpu->pipelineCache, 1, &info, nullptr, &_pipeline) != VK_SUCCESS)
+        if (vkCreateComputePipelines(device->_gpu->handle, VK_NULL_HANDLE, 1, &info, nullptr, &_pipeline) != VK_SUCCESS)
             problem = noMemory;
     }
     if (problem) {

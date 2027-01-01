@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include "device.h"
 
-extern "C" void tu_liuqin_set_tuning_flags(uint64_t flags);
-
 namespace adreno {
 
 static bool makeDevice(Device *d) {
@@ -61,11 +59,6 @@ static State *make(io_service_t accelerator) {
         return nullptr;
     }
     d->tu = tu_device_from_handle(d->handle);
-    // Use Vulkan's internally synchronized cache. Allocation failure is nonfatal.
-    const VkPipelineCacheCreateInfo cache = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-    VkPipelineCache created;
-    if (vkCreatePipelineCache(d->handle, &cache, nullptr, &created) == VK_SUCCESS)
-        d->pipelineCache = created;
     const VkCommandPoolCreateInfo pool = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     if (vkCreateCommandPool(d->handle, &pool, nullptr, &d->commands) != VK_SUCCESS || !makeHeap(d)) {
         note("no command pool or heap");
@@ -92,26 +85,18 @@ void note(const char *text) {
     kernel::call(GpuMethodNote, line);
 }
 
-uint64_t gpuDurationNs(uint64_t start, uint64_t end) {
-    // Reject a reset or stale record before multiplying. Ten seconds is the watchdog horizon.
-    if (!start || end <= start || end - start > GpuNsToTicks(10000000000ULL)) return 0;
-    return GpuTicksToNs(end - start);
-}
-
 uint64_t hostTime(const Device *, uint64_t timestamp) {
     mach_timebase_info_data_t host;
     mach_timebase_info(&host);
-    return __atomic_load_n(&kernel::page()->clock_zero, __ATOMIC_ACQUIRE) + GpuTicksToNs(timestamp) * host.denom / host.numer;
+    return kernel::page()->clock_zero + GpuTicksToNs(timestamp) * host.denom / host.numer;
 }
 
 uint64_t gpuTime(const Device *, uint64_t hostTime) {
     mach_timebase_info_data_t host;
     mach_timebase_info(&host);
-    return GpuNsToTicks((hostTime - __atomic_load_n(&kernel::page()->clock_zero, __ATOMIC_ACQUIRE)) * host.numer / host.denom);
+    return GpuNsToTicks((hostTime - kernel::page()->clock_zero) * host.numer / host.denom);
 }
 
 bool lost(const Device *) { return kernel::lost(); }
-
-void setTuningFlags(uint64_t flags) { tu_liuqin_set_tuning_flags(flags); }
 
 }  // namespace adreno

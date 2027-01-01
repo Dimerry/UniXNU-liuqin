@@ -21,7 +21,6 @@ struct Device {
     VkDevice handle;
     VkPipelineLayout layout;                           // of every pipeline: the heap and the push constants of shader_abi.h
     Limits limits;
-    VkPipelineCache pipelineCache = VK_NULL_HANDLE;    // process lifetime, same as handle
 };
 
 // The process's device, opened on the first call; null when the kernel has none.
@@ -167,14 +166,10 @@ bool wait(Device *, const Queue *, uint64_t value, uint64_t deadline);  // mach_
 bool wait(Device *, const Event *, uint64_t value, uint64_t deadline);  // the same
 constexpr size_t mostWaitPoints = 255;                 // that one call to the kernel can name
 bool waitAny(Device *, std::span<const EventPoint>);   // sleeps at once, until one is reached; false when the GPU is lost
-// Elapsed time needs no host clock pairing. Zero means missing, reversed or implausible.
-uint64_t gpuDurationNs(uint64_t start, uint64_t end);
 uint64_t hostTime(const Device *, uint64_t timestamp);                  // as mach_absolute_time
 uint64_t gpuTime(const Device *, uint64_t hostTime);                    // the timestamp of then
 constexpr uint64_t timestampsPerSecond = 19200000;
 bool lost(const Device *);
-// Runtime A/B/A tuning flags forwarded to Turnip autotune (bit 0 disables linear/cold GMEM).
-void setTuningFlags(uint64_t flags);
 
 // ---- the screens, for the compositor
 
