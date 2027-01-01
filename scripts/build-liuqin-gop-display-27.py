@@ -1238,7 +1238,7 @@ sources = [
     KITS / 'BatteryProbe.cpp',
     KITS / 'ShengBattery.cpp',
     *[KITS / name for name in ('ShengDp.cpp', 'ShengDp.h', 'ShengDpCore.h', 'ShengQmpDpTables.h', 'LiuqinQmpDpTables.h',
-                               'LiuqinExtVblank.cpp', 'LiuqinExtVblank.h', 'LiuqinPanelRate.cpp', 'LiuqinPanelRate.h', 'ShengExternalDisplay.cpp') if MACOS],
+                               'LiuqinExtVblank.cpp', 'LiuqinExtVblank.h', 'LiuqinPanelRate.cpp', 'LiuqinPanelRate.h', 'ShengExternalDisplay.cpp', 'ExternalFrames.h') if MACOS],
     KITS / 'LiuqinStatus.cpp',
     KITS / 'LiuqinStatus.h',
     KITS / 'SoftwareAesProbe.cpp', aes_src, aes_src.with_name('OriginalAESABI.h'),

@@ -79,8 +79,8 @@ IOReturn GpuDevice::createBo(GpuConnection *c,void *task,const GpuBoCreate &requ
             importSurface(c,task,uint32_t(request.object),out);
     if(request.source==GpuBoFrame || request.source==GpuBoScreen) {
         if(!c->render_server)return kIOReturnNotPrivileged;
-        if(request.bytes || request.flags || (request.source==GpuBoScreen && request.object))return kIOReturnBadArgument;
-        return request.source==GpuBoFrame?importFrame(c,request.object,out):importScreen(c,out);
+        if(request.bytes || request.flags || (request.source==GpuBoScreen && request.object>=GpuScreenCount))return kIOReturnBadArgument;
+        return request.source==GpuBoFrame?importFrame(c,request.object,out):importScreen(c,uint32_t(request.object),out);
     }
     const bool made=request.source==GpuBoNew;
     const unsigned allowed=made?GpuBoCached|GpuBoNoCpu|GpuBoGpuReadOnly|GpuBoUnbacked:unsigned(GpuBoGpuReadOnly);
@@ -226,9 +226,9 @@ IOReturn GpuDevice::importFrame(GpuConnection *c,uint64_t sequence,GpuBoCreated 
 }
 /* Not RAM the kernel manages, so nothing is wired or charged; the CPU does not cache it. Its last page is mapped whole: the firmware gave the
  * display more than the panel's rows. */
-IOReturn GpuDevice::importScreen(GpuConnection *c,GpuBoCreated *out)
+IOReturn GpuDevice::importScreen(GpuConnection *c,uint32_t id,GpuBoCreated *out)
 {
-    IOMemoryDescriptor *memory=config_.services.screen?config_.services.screen():nullptr;
+    IOMemoryDescriptor *memory=config_.services.screen?config_.services.screen(id):nullptr;
     if(!memory)return kIOReturnNotReady;
     const uint64_t length=memory->getLength(),bytes=pageUp(length,GpuPageSize);
     IOByteCount run=0;

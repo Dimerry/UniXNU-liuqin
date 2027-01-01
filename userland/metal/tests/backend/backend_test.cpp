@@ -1126,7 +1126,7 @@ static adreno::ScreenRows rowsOf(const fake::Job &job) {
 
 static void framesGoToThePanel() {
     const size_t before = fake::live(), jobs = fake::jobs.size();
-    showFrames(device);                                // no display that hands frames out
+    showFrames(device, GpuScreenPanel);                                // no display that hands frames out
     CHECK(fake::live() == before && fake::shown.empty());
 
     fake::screen = {1800, 2880, 7232, 0};
@@ -1134,7 +1134,7 @@ static void framesGoToThePanel() {
                     {3, 2880, 1800, 23104, GpuFrameHalfEncoded}, {4, 2880, 1800, 11520, 9},
                     {5, 1800, 2880, 7200, GpuFrameBgra},         {6, 2880, 1800, 11516, GpuFrameBgra},
                     {7, 2880, 1800, 11520, GpuFrameHalfLinear},  {9, 2880, 1800, 11584, GpuFrameBgra}};
-    showFrames(device);
+    showFrames(device, GpuScreenPanel);
     CHECK(fake::shown.size() == 9 && !fake::shown[8].sequence && !fake::shown[8].status);
     const bool turned[] = {true, true, true, false, false, false, false, true};
     for (size_t i = 0, job = jobs; i < 8; i++) {
@@ -1155,7 +1155,7 @@ static void framesGoToThePanel() {
     fake::shown.clear();
     fake::frames = {{10, 2880, 1800, 11520, GpuFrameBgra}};
     fake::frameBytes = 2880 * 1800 * 4 - 4096;
-    showFrames(device);
+    showFrames(device, GpuScreenPanel);
     CHECK(fake::shown.size() == 2 && fake::shown[0].status && fake::jobs.size() == jobs + 4);
     fake::frameBytes = 0;
     fake::shown.clear();
@@ -1168,12 +1168,35 @@ static void framesGoToThePanel() {
             fake::fault(1);
         }
     });
-    showFrames(device);
+    showFrames(device, GpuScreenPanel);
     through = true;
     gpu.join();
     fake::finishAtOnce(true);
     CHECK(fake::shown.size() == 2 && fake::shown[0].status == kIOReturnError);
     fake::screen = {};
+    fake::frames.clear();
+    fake::shown.clear();
+}
+
+static void framesGoToAnExternalDisplay() {
+    const size_t before = fake::live(), jobs = fake::jobs.size();
+    showFrames(device, GpuScreenExternal);
+    CHECK(fake::live() == before && fake::shown.empty());
+
+    constexpr uint64_t bit = 1ull << 63, other = 32 << 20;
+    fake::external = 64 << 20;
+    fake::frames = {{bit | 1, 1920, 1080, 7680, GpuFrameBgra, other, 7680, 0},      {bit | 2, 1920, 1080, 7744, GpuFrameBgra, 0, 7680, 0},
+                    {bit | 3, 1920, 1080, 15360, GpuFrameHalfLinear, 0, 7680, 0},   {bit | 4, 1366, 768, 5504, GpuFrameBgra, 0, 5504, 0},
+                    {bit | 5, 1920, 1080, 7680, GpuFrameBgra, 60 << 20, 7680, 0},   {bit | 6, 1920, 1080, 7676, GpuFrameBgra, 0, 7680, 0},
+                    {bit | 7, 1920, 1080, 7680, GpuFrameBgra, other, 7676, 0},      {bit | 8, 3840, 2160, 15360, GpuFrameBgra, other, 15360, 0}};
+    showFrames(device, GpuScreenExternal);
+    const bool copied[] = {true, true, false, false, false, false, false, true};
+    CHECK(fake::shown.size() == 9 && !fake::shown[8].sequence && !fake::shown[8].status && fake::jobs.size() == jobs + 3);
+    for (size_t i = 0; i < 8; i++)
+        CHECK(fake::shown[i].sequence == fake::frames[i].sequence && !fake::shown[i].status == copied[i]);
+    for (size_t job = jobs; job < jobs + 3; job++)
+        CHECK(fake::jobs[job].surfaces.size() == 1 && fake::jobs[job].surfaces[0].access == GpuSurfaceRead);
+    fake::external = 0;
     fake::frames.clear();
     fake::shown.clear();
 }
@@ -1411,6 +1434,7 @@ int main(int, char **arguments) {
     theShaderSeesTheThreadgroup(queue);
     conversionsCoverEveryTexel(queue);
     framesGoToThePanel();
+    framesGoToAnExternalDisplay();
     aJobNamesWhatItTouches(queue);
     aJobEndsWhereACommandBufferDoes(queue);
     aSubmissionNamesAnyNumberOfSurfaces(queue);

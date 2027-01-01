@@ -229,11 +229,19 @@ static void presenting()
     auto *panel=Rig::panel=new IOMemoryDescriptor(pixels,kIODirectionInOut,0,shown);
     CHECK(!panel->prepare());
     CHECK(app.create(&out,{0,0,GpuBoScreen,0})==kIOReturnNotPrivileged && app.create(&out,{1,0,GpuBoFrame,0})==kIOReturnNotPrivileged);
-    CHECK(server.create(&out,{1,0,GpuBoScreen,0})==kIOReturnBadArgument && server.create(&out,{0,Page,GpuBoScreen,0})==kIOReturnBadArgument);
+    CHECK(server.create(&out,{GpuScreenCount,0,GpuBoScreen,0})==kIOReturnBadArgument && server.create(&out,{GpuScreenExternal,0,GpuBoScreen,0})==kIOReturnNotReady);
+    CHECK( server.create(&out,{0,Page,GpuBoScreen,0})==kIOReturnBadArgument);
     CHECK(server.create(&out,{1,0,GpuBoFrame,GpuBoCached})==kIOReturnBadArgument);
     const uint64_t wired=rig.device.wiredBytes();
     GpuBoCreated screen{};
     CHECK(!server.create(&screen,{0,0,GpuBoScreen,0}) && screen.bytes==shown && !screen.cpu && rig.device.wiredBytes()==wired);
+    /* Another display's memory is its own. */
+    auto second=std::make_shared<Pages>(4*Page);
+    second->contiguous=true;
+    auto *external=Rig::external=new IOMemoryDescriptor(second,kIODirectionInOut);
+    GpuBoCreated dock{};
+    CHECK(!external->prepare() && !server.create(&dock,{GpuScreenExternal,0,GpuBoScreen,0}) && dock.bytes==4*Page && dock.iova!=screen.iova);
+    CHECK(ram.at(rig.reach(dock.iova,true))==second->bytes && !rig.device.closeHandle(server.c,dock.handle));
     CHECK(ram.at(rig.reach(screen.iova+shown-4,true))==pixels->bytes+shown-4 && !rig.reach(screen.iova+2*Page+Granule));
 
     /* A frame no program ever imported is not the GPU's; one it draws is the same surface, and the copy waits for the drawing. */
@@ -263,8 +271,8 @@ static void presenting()
     /* Memory in pieces is no panel's. */
     auto *pieces=Rig::panel=new IOMemoryDescriptor(std::make_shared<Pages>(2*Page),kIODirectionInOut);
     CHECK(!pieces->prepare() && server.create(&out,{0,0,GpuBoScreen,0})==kIOReturnUnsupported && !out.handle);
-    Rig::panel=Rig::shown=nullptr;
-    for(auto *memory:{panel,pieces}) {memory->complete();memory->release();}
+    Rig::panel=Rig::external=Rig::shown=nullptr;
+    for(auto *memory:{panel,external,pieces}) {memory->complete();memory->release();}
 }
 
 static void surfacePages()

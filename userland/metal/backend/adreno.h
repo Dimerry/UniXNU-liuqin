@@ -53,7 +53,7 @@ bool allocate(Device *, VkDeviceSize bytes, VkDeviceSize alignment, Storage, All
 // KERN_SUCCESS, or why the kernel refused.
 kern_return_t importSurface(Device *, uint32_t surfaceID, Allocation *);
 kern_return_t importFrame(Device *, uint64_t sequence, Allocation *);   // of screen.cc, as is the next
-kern_return_t importScreen(Device *, Allocation *);
+kern_return_t importScreen(Device *, uint32_t id, Allocation *);           // a GpuScreenId
 kern_return_t importPages(Device *, void *pages, VkDeviceSize bytes, Allocation *);
 void free(Device *, const Allocation &);
 enum class Purgeable : uint8_t { Keep, Volatile, Empty };
@@ -177,10 +177,11 @@ uint64_t gpuTime(const Device *, uint64_t hostTime);                    // the t
 constexpr uint64_t timestampsPerSecond = 19200000;
 bool lost(const Device *);
 
-// ---- the panel, for the compositor
+// ---- the screens, for the compositor
 
-// Puts each frame the compositor shows on the panel, a quarter turned. Returns when it cannot, or no longer; the display driver then does.
-void showFrames(Device *);
+// Puts each frame the compositor shows on the screen of this GpuScreenId: on the panel a quarter turned. Returns when it cannot, or no
+// longer; the display driver then does.
+void showFrames(Device *, uint32_t id);
 
 // ---- windows of OpenGL, which the window server's library opens in this process: GpuWindow in gpu_abi.h
 

@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/kernel_types.h>
 #include "NativeGOPWire.h"
+#include "ExternalFrames.h"
 
 extern "C" {
 void proc_name(int pid,char *,int);
@@ -124,9 +125,10 @@ class LiuqinGpuUserClient final : public IOUserClient {
     task_t task_=nullptr;
     GpuConnection *connection_=nullptr;
     IOMemoryMap *page_=nullptr;
-    uint32_t closed_=0,presents_=0;                    /* presents_: it asked for frames, so the display driver counts on it */
+    uint32_t closed_=0,presents_[GpuScreenCount]={};   /* presents_: it asked for a screen's frames, so the display driver counts on it */
     bool render_server_=false;
-    IOReturn screen(GpuScreen *);
+    IOReturn screen(uint32_t id,GpuScreen *);
+    void abandon(uint32_t id);
     IOReturn nextFrame(const GpuFrameWait &,GpuFrame *);
     IOReturn call(uint32_t method,const void *in,uint32_t in_bytes,void *out,uint32_t out_bytes);
 public:
@@ -156,10 +158,33 @@ void LiuqinGpuUserClient::close()
 {
     if(__atomic_exchange_n(&closed_,1,__ATOMIC_ACQ_REL))return;
     if(connection_)gDevice->close(connection_);
-    if(__atomic_exchange_n(&presents_,0,__ATOMIC_ACQ_REL))native_gop_handoff_abandon();
+    for(uint32_t id=0;id<GpuScreenCount;++id)abandon(id);
 }
-IOReturn LiuqinGpuUserClient::screen(GpuScreen *out)
+void LiuqinGpuUserClient::abandon(uint32_t id)
 {
+    if(!__atomic_exchange_n(&presents_[id],0,__ATOMIC_ACQ_REL))return;
+    if(id==GpuScreenPanel)native_gop_handoff_abandon();
+    else if(&sheng_ext_frames_abandon)sheng_ext_frames_abandon();
+}
+static IOMemoryDescriptor *screenMemory(uint32_t id)
+{
+    if(id==GpuScreenPanel)return native_gop_handoff_memory();
+    return &sheng_ext_frames_memory?sheng_ext_frames_memory():nullptr;
+}
+static IOMemoryDescriptor *frameMemory(uint64_t sequence)
+{
+    if(!(sequence&kExternalFrame))return native_gop_handoff_frame(sequence);
+    return &sheng_ext_frames_surface?sheng_ext_frames_surface(sequence):nullptr;
+}
+IOReturn LiuqinGpuUserClient::screen(uint32_t id,GpuScreen *out)
+{
+    if(id==GpuScreenExternal) {
+        IOMemoryDescriptor *memory=screenMemory(id);
+        if(!memory)return kIOReturnNotReady;
+        memory->release();
+        *out={};
+        return kIOReturnSuccess;
+    }
     NGPMode mode{};
     const IOReturn status=native_gop_handoff_call(NGP_METHOD_MODE,TASK_NULL,nullptr,0,&mode,sizeof mode);
     static uint32_t asked;
@@ -174,13 +199,21 @@ IOReturn LiuqinGpuUserClient::screen(GpuScreen *out)
 IOReturn LiuqinGpuUserClient::nextFrame(const GpuFrameWait &request,GpuFrame *out)
 {
     if(__atomic_load_n(&closed_,__ATOMIC_ACQUIRE))return kIOReturnAborted;
-    __atomic_store_n(&presents_,1,__ATOMIC_RELEASE);
+    if(request.screen==GpuScreenExternal) {
+        if(!&sheng_ext_frames_wait)return kIOReturnNotReady;
+        __atomic_store_n(&presents_[GpuScreenExternal],1,__ATOMIC_RELEASE);
+        ExternalFrame given{};
+        const IOReturn status=sheng_ext_frames_wait(request.milliseconds,&given);
+        if(!status)*out={given.sequence,given.width,given.height,given.bytesPerRow,GpuFrameBgra,given.target,given.targetBytesPerRow,0};
+        return status;
+    }
+    __atomic_store_n(&presents_[GpuScreenPanel],1,__ATOMIC_RELEASE);
     const NGPWait wait={request.milliseconds};
     NGPSwap frame{};
     const IOReturn status=native_gop_handoff_call(NGP_METHOD_WAIT_SWAP,TASK_NULL,&wait,sizeof wait,&frame,sizeof frame);
     if(status)return status;
     if(frame.stride<=UINT32_MAX) {
-        *out={frame.sequence,frame.width,frame.height,uint32_t(frame.stride),frame.format};
+        *out={frame.sequence,frame.width,frame.height,uint32_t(frame.stride),frame.format,0,0,0};
         return kIOReturnSuccess;
     }
     const NGPComplete refused={frame.sequence,uint32_t(kIOReturnUnsupported),0};
@@ -213,7 +246,7 @@ IOReturn LiuqinGpuUserClient::call(uint32_t method,const void *in,uint32_t in_by
         {sizeof(GpuEventCreate),sizeof(GpuEventCreated)},{sizeof(GpuHandle),sizeof(GpuPort)},{sizeof(GpuPoint),0},
         {Arrays,sizeof(GpuSubmitted)},{Arrays,0},{sizeof(GpuHandle),0},{sizeof(GpuWindow),sizeof(GpuWindow)},
         {sizeof(GpuWindowImage),sizeof(GpuWindowImage)},{sizeof(GpuNote),0},
-        {0,sizeof(GpuScreen)},{sizeof(GpuFrameWait),sizeof(GpuFrame)},{sizeof(GpuFrameDone),0}};
+        {sizeof(GpuScreenAsk),sizeof(GpuScreen)},{sizeof(GpuFrameWait),sizeof(GpuFrame)},{sizeof(GpuFrameDone),0}};
     if(method>=GpuMethodCount)return kIOReturnUnsupported;
     if(method>=GpuMethodScreen && !render_server_)return kIOReturnNotPrivileged;
     if((sizes[method].in!=Arrays && in_bytes!=sizes[method].in) || out_bytes!=sizes[method].out)return kIOReturnBadArgument;
@@ -299,26 +332,31 @@ IOReturn LiuqinGpuUserClient::call(uint32_t method,const void *in,uint32_t in_by
         return gDevice->note(connection_,note);
     }
     case GpuMethodScreen: {
+        GpuScreenAsk ask;
         GpuScreen what;
-        status=screen(&what);
+        request(&ask);
+        if(ask.screen>=GpuScreenCount || ask.zero)return kIOReturnBadArgument;
+        status=screen(ask.screen,&what);
         return status?status:reply(what);
     }
     case GpuMethodFrameWait: {
         GpuFrameWait wait;
         GpuFrame frame;
         request(&wait);
+        if(wait.screen>=GpuScreenCount)return kIOReturnBadArgument;
         status=nextFrame(wait,&frame);
         return status?status:reply(frame);
     }
     case GpuMethodFrameDone: {
         GpuFrameDone done;
         request(&done);
-        if(done.zero)return kIOReturnBadArgument;
+        if(done.screen>=GpuScreenCount)return kIOReturnBadArgument;
         if(!done.sequence) {                           /* the first frame has number 1 */
             if(done.status)return kIOReturnBadArgument;
-            if(__atomic_exchange_n(&presents_,0,__ATOMIC_ACQ_REL))native_gop_handoff_abandon();
+            abandon(done.screen);
             return kIOReturnSuccess;
         }
+        if(done.screen==GpuScreenExternal)return &sheng_ext_frames_done?sheng_ext_frames_done(done.sequence,IOReturn(done.status)):kIOReturnNotFound;
         countFrame(done.status);
         const NGPComplete complete={done.sequence,done.status,0};
         return native_gop_handoff_call(NGP_METHOD_COMPLETE_SWAP,TASK_NULL,&complete,sizeof complete,nullptr,0);
@@ -357,7 +395,7 @@ IOReturn GpuPublish(GpuDevice *device,GpuDeviceConfig config,IOService *accelera
     if(!GpuWindowsStart())return kIOReturnNoMemory;
     GpuSurfaceCachesStart(device,accelerator,&config.services);
     config.services.surface=findSurface;
-    config.services.screen=native_gop_handoff_memory;config.services.frame=native_gop_handoff_frame;
+    config.services.screen=screenMemory;config.services.frame=frameMemory;
     config.services.map=mapIn;config.services.unmap=unmap;config.services.page_done=pageDone;
     const IOReturn status=device->start(config);
     if(!status)__atomic_store_n(&gDevice,device,__ATOMIC_RELEASE);

@@ -118,7 +118,7 @@ public:
     std::vector<uint64_t> faults;
     int cut_off=0;                                     /* times the space gave the GPU up */
     std::vector<std::string> lines;
-    inline static IOMemoryDescriptor *panel,*shown;    /* what the panel shows, and the frame the compositor was handed as number 1 */
+    inline static IOMemoryDescriptor *panel,*external,*shown;    /* what the panel shows, and the frame the compositor was handed as number 1 */
     static std::map<uint32_t,std::unique_ptr<IOSurface>> &surfaces() {static std::map<uint32_t,std::unique_ptr<IOSurface>> all;return all;}
     static Rig *&current() {static Rig *rig;return rig;}
 
@@ -150,9 +150,9 @@ public:
             [](void *c) {return self(c)->polled;},[](void *c) {++self(c)->ring_failures;},
             [](const char *line) {current()->lines.push_back(line);},
             look,nullptr,nullptr,nullptr,map,[](IOMemoryMap *m) {delete m;},[](void *page) {std::free(page);++current()->pages_done;},
-            [] {if(panel)panel->retain();return panel;},
+            [](uint32_t id) {IOMemoryDescriptor *of=id==GpuScreenPanel?panel:external;if(of)of->retain();return of;},
             [](uint64_t sequence) {if(sequence!=1 || !shown)return static_cast<IOMemoryDescriptor *>(nullptr);shown->retain();return shown;}};
-        panel=shown=nullptr;
+        panel=external=shown=nullptr;
         GpuSurfaceCachesStart(&device,this,&config.services);
         mark_=config.services.surface_written;config.services.surface_written=written;
         CHECK(!device.start(config));

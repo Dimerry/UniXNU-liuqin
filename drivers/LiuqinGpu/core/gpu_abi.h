@@ -23,8 +23,9 @@ enum GpuMethod {               /* input -> output */
     GpuMethodWindowImage,      /* GpuWindowImage -> GpuWindowImage, NotReady when the window has another size by now */
     GpuMethodNote,             /* GpuNote -> none: a line for the kernel's log, for a start whose picture does not come up; NoSpace after
                                 * a connection's 16th */
-    /* The compositor's alone, NotPrivileged for others. The panel shows one place in memory, and the GPU puts the frames there. */
-    GpuMethodScreen,           /* none -> GpuScreen; NotReady while the display driver hands no frames out */
+    /* The compositor's alone, NotPrivileged for others. The panel shows one place in memory, a display on the USB-C connector one of two in
+     * turn, and the GPU puts the frames there. */
+    GpuMethodScreen,           /* GpuScreenAsk -> GpuScreen; NotReady while that screen's driver hands no frames out */
     GpuMethodFrameWait,        /* GpuFrameWait -> GpuFrame, the next the compositor wants shown; Timeout, also early */
     GpuMethodFrameDone,        /* GpuFrameDone -> none; the frame comes back this way, whatever became of it */
     GpuMethodCount
@@ -70,7 +71,7 @@ enum GpuBoSource {
                                                       * pages, whatever the task later maps there */
     GpuBoFrame,                                      /* object is a GpuFrame's sequence, until its FrameDone; else as Surface. NotFound:
                                                       * no program ever gave the frame's surface to the GPU */
-    GpuBoScreen                                      /* what the panel shows, write only; object, bytes and flags are zero */
+    GpuBoScreen                                      /* what a screen shows, write only; object is a GpuScreenId, bytes and flags are zero */
 };
 enum {
     GpuBoCached = 1,                                 /* New: CPU write-back and the GPU snoops. Otherwise CPU write-combined */
@@ -108,14 +109,18 @@ struct GpuSubmitted { uint64_t value; };             /* the queue's value once t
 
 struct GpuNote { char text[112]; };                  /* up to its first zero */
 
-struct GpuScreen { uint32_t width, height, bytes_per_row, zero; };       /* of 32 bits a pixel: blue, green, red, and 0xff on top */
-struct GpuFrameWait { uint64_t milliseconds; };      /* at most a second */
+enum GpuScreenId { GpuScreenPanel, GpuScreenExternal, GpuScreenCount };
+struct GpuScreenAsk { uint32_t screen, zero; };
+/* Of 32 bits a pixel: blue, green, red, and 0xff on top. All zero for the external display, whose size changes: each frame has it. */
+struct GpuScreen { uint32_t width, height, bytes_per_row, zero; };
+struct GpuFrameWait { uint32_t milliseconds, screen; };      /* at most a second */
 /* GpuFrame.format: 32 bits a pixel as the screen's, or 16-bit floats, red first, of linear light or already encoded with sRGB's curve. */
 enum { GpuFrameBgra = 1, GpuFrameHalfLinear, GpuFrameHalfEncoded };
-struct GpuFrame { uint64_t sequence; uint32_t width, height, bytes_per_row, format; };
-/* status: zero once the GPU has it on the screen, else the display driver puts it there itself. All zero: the caller takes no more frames, and
- * the display driver puts all of them there, until the next FrameWait. */
-struct GpuFrameDone { uint64_t sequence; uint32_t status, zero; };
+/* target: for the external display, which shows the frame upright, its first pixel's offset in the screen's memory and the bytes of its rows. */
+struct GpuFrame { uint64_t sequence; uint32_t width, height, bytes_per_row, format; uint64_t target; uint32_t target_bytes_per_row, zero; };
+/* status: zero once the GPU has it on the screen, else the display driver puts it there itself. Zero but for the screen: the caller takes no
+ * more frames, and the display driver puts all of them there, until the next FrameWait. */
+struct GpuFrameDone { uint64_t sequence; uint32_t status, screen; };
 
 enum { GpuWaitAny = 1 };
 struct GpuWait { uint64_t deadline; uint32_t count, flags; };        /* mach_absolute_time, UINT64_MAX for none; then GpuPoint[count] */
@@ -131,7 +136,8 @@ static_assert(sizeof(GpuWindow) == 16 && sizeof(GpuWindowImage) == 24);
 static_assert(sizeof(GpuPage) == GpuPageBytes);
 static_assert(sizeof(GpuInfo) == 72 && sizeof(GpuBoCreate) == 24 && sizeof(GpuBoCreated) == 32 && sizeof(GpuBoState) == 16);
 static_assert(sizeof(GpuQueueCreated) == 16 && sizeof(GpuEventCreate) == 16 && sizeof(GpuEventCreated) == 16);
-static_assert(sizeof(GpuScreen) == 16 && sizeof(GpuFrame) == 24 && sizeof(GpuFrameDone) == 16);
+static_assert(sizeof(GpuScreen) == 16 && sizeof(GpuFrame) == 40 && sizeof(GpuFrameDone) == 16 && sizeof(GpuScreenAsk) == 8 &&
+              sizeof(GpuFrameWait) == 8);
 static_assert(sizeof(GpuSubmit) == 16 && sizeof(GpuIb) == 16 && sizeof(GpuSurfaceUse) == 16 && sizeof(GpuWait) == 16);
 #endif
 #endif
