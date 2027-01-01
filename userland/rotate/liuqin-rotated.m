@@ -434,6 +434,7 @@ int main(int argc, char **argv) {
         __block uint64_t pendingSince = 0;
         __block uint64_t lastApply = 0;
         __block int lastShownDeg = -1;
+        __block bool orientationResolved = false;
         __block int lastAlsAuto = -1;
         __block int lastPref60 = -1;
         __block int lastObservedHz = 0;
@@ -480,8 +481,27 @@ int main(int argc, char **argv) {
             if (readSysctlInt("kern.liuqin_kbd_attached", 0) != 0) {
                 want = 0; // hold landscape while keyboard folio is docked
             } else {
-                int raw = readSysctlInt("kern.liuqin_slpi_orient", -1);
-                want = mapDegrees(raw);
+                const int raw = readSysctlInt("kern.liuqin_slpi_orient", -1);
+                if (raw == -2) {
+                    /* Flat on a table: never rotate because of transient tilt. At boot the
+                     * default flat orientation is untouched landscape (0 degrees); after the
+                     * first resolved orientation, flat simply holds whatever is shown. */
+                    if (!orientationResolved) {
+                        want = 0;
+                    } else {
+                        pendingDeg = -1;
+                        return;
+                    }
+                } else if (raw == -1) {
+                    if (!orientationResolved) {
+                        want = 0; // boot before the first stable sample: default landscape
+                    } else {
+                        pendingDeg = -1; // shake / no valid gravity vector: hold current orientation
+                        return;
+                    }
+                } else {
+                    want = mapDegrees(raw);
+                }
             }
 
             if (!validDeg(want)) {
@@ -489,6 +509,7 @@ int main(int argc, char **argv) {
                 return;
             }
             if (want == shown) {
+                orientationResolved = true;
                 pendingDeg = -1;
                 return;
             }
@@ -504,6 +525,7 @@ int main(int argc, char **argv) {
 
             if (applyDisplayRotation(d, want)) {
                 writeSysctlInt("kern.liuqin_touch_rot", want);
+                orientationResolved = true;
                 lastShownDeg = want;
                 notify_post("org.liuqin.rotated.orientation");
                 lastApply = now;

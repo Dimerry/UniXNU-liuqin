@@ -86,7 +86,10 @@ struct CameraBridge {
 };
 
 CameraBridge gCam;
-
+static volatile uint32_t gLensPos = 0;
+static volatile int32_t  gAfState = QCOM_AF_OFF;
+static volatile uint32_t gAfTrigger = 0;
+static volatile uint32_t gAfRunning = 0;
 #if defined(__aarch64__) && !defined(QCOM_CAM_HOST_STUB)
 inline size_t dcacheLineSize()
 {
@@ -568,6 +571,8 @@ extern "C" int qcom_camera_probe(void)
 extern "C" void qcom_camera_shutdown(void)
 {
     if (!gCam.initialized && !gCam.lock) return;
+    __atomic_store_n(&gAfTrigger, 0u, __ATOMIC_RELEASE);
+    for (unsigned i = 0; i < 200u && __atomic_load_n(&gAfRunning, __ATOMIC_ACQUIRE) != 0u; ++i) IOSleep(5);
     if (gCam.lock) IOLockLock(gCam.lock);
     stopCamPoller();
     qcom_cam_pipeline_idle(&gCam.pipe);
@@ -641,6 +646,7 @@ extern "C" int qcom_camera_start(uint32_t idx)
 extern "C" void qcom_camera_stop(uint32_t idx)
 {
     if (!gCam.initialized || idx >= QCOM_CAM_ACTIVE_STREAMS) return;
+    if (idx == 0u) __atomic_store_n(&gAfTrigger, 0u, __ATOMIC_RELEASE);
     IOLockLock(gCam.lock);
     const bool wasStreaming = (gCam.pipe.streams[idx].streaming != 0);
     if (wasStreaming || __atomic_load_n(&gCam.pollActiveIdx, __ATOMIC_ACQUIRE) == idx) {
@@ -881,10 +887,6 @@ extern "C" int qcom_camera_set_gain(uint32_t idx, uint16_t gain_reg)
     return err == 0u ? 0 : -2;
 }
 
-static volatile uint32_t gLensPos = 0;
-static volatile int32_t  gAfState = QCOM_AF_OFF;
-static volatile uint32_t gAfTrigger = 0;
-static volatile uint32_t gAfRunning = 0;
 
 static uint32_t lensWriteDac(uint32_t pos)
 {
@@ -915,7 +917,6 @@ extern "C" int qcom_camera_get_lens_position(uint32_t *out)
 static void afThread(void *, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "liuqin af");
-    __atomic_store_n(&gAfRunning, 1u, __ATOMIC_RELEASE);
     QcomAf af; memset(&af, 0, sizeof(af));
     /* liuqin GT9764 typical range: infinity ~150, near ~450 (coarse ~60). Conservative defaults. */
     af.infinity = 180u;
@@ -924,48 +925,63 @@ static void afThread(void *, wait_result_t)
     __atomic_store_n(&gAfState, (int32_t)af.state, __ATOMIC_RELEASE);
 
     while (__atomic_load_n(&gAfTrigger, __ATOMIC_ACQUIRE) != 0u) {
+        QcomAfSample m = {0, 0, 0, QCOM_AF_ONE};
         IOLockLock(gCam.lock);
+        const bool streaming = gCam.initialized && gCam.pipe.powered_up &&
+                               __atomic_load_n(&gCam.pipe.streams[0].streaming, __ATOMIC_ACQUIRE) &&
+                               gCam.sharedDma[0].va != nullptr;
+        if (!streaming) {
+            IOLockUnlock(gCam.lock);
+            break;
+        }
         (void)lensWriteDac(af.want);
         __atomic_store_n(&gLensPos, af.want, __ATOMIC_RELEASE);
+        /* Measure sharpness from the latest rear RAW ping-pong buffer. The DMA pool is only
+         * valid while stream 0 is running, so snapshot and read it under gCam.lock. */
+        const QcomCamStreamState &s = gCam.pipe.streams[0];
+        const QcomCamSensorDesc *d = qcom_cam_sensor_desc(s.sensor_id);
+        if (s.dma_va[s.ready_buf & 1u] && d) {
+            const uint8_t *raw = s.dma_va[s.ready_buf & 1u];
+            dcacheInval(raw, frameInvalBytes(s));
+            const uint32_t stride = d->raw_stride;
+            const uint32_t y0 = (d->raw_height > 600u ? (d->raw_height / 2u - 300u) : 0u);
+            const uint32_t hh = d->raw_height > 600u ? 600u : d->raw_height;
+            const uint32_t gain256 = yudi_cam_isp_stats.gain_g ? yudi_cam_isp_stats.gain_g : 256u;
+            if (d->raw_bytes >= (size_t)(y0 + hh) * stride) {
+                m = qcom_af_measure(raw + (size_t)y0 * stride, d->raw_width, hh,
+                                    stride, d->bayer_fmt, 64u, gain256, 1024u);
+            }
+        }
         IOLockUnlock(gCam.lock);
         IOSleep(40); /* lens settle + frame */
 
-        /* Measure sharpness from latest raw DMA buffer if available. */
-        QcomAfSample m = {0, 0, 0, QCOM_AF_ONE};
-        if (gCam.sharedDma[0].va && gCam.pipe.streams[0].streaming) {
-            const QcomCamSensorDesc *d = qcom_cam_sensor_desc(gCam.pipe.streams[0].sensor_id);
-            const uint32_t w = d ? d->raw_width : 4080u;
-            const uint32_t h = d ? d->raw_height : 2296u;
-            const uint32_t stride = d ? d->raw_stride : ((w + 3u) / 4u) * 5u;
-            const uint32_t bayer = d ? (uint32_t)d->bayer_fmt : (uint32_t)QCOM_CAM_BAYER_GRBG;
-            const uint32_t black = 64u;
-            const uint32_t gain256 = yudi_cam_isp_stats.gain_g ? yudi_cam_isp_stats.gain_g : 256u;
-            /* Use a small center crop by pointing into the middle of the frame */
-            const uint32_t y0 = (h > 600u ? (h/2u - 300u) : 0u);
-            const uint8_t *raw = gCam.sharedDma[0].va + (size_t)y0 * stride;
-            const uint32_t hh = h > 600u ? 600u : h;
-            m = qcom_af_measure(raw, w, hh, stride, bayer, black, gain256, 1024u);
-        } else {
-            /* No raw frame access: fallback coarse sweep then hold. */
-            m.sharpness = QCOM_AF_ONE; m.mean = 32 * QCOM_AF_ONE; m.clipped = 0; m.light = QCOM_AF_ONE;
-        }
         qcom_af_next(&af, &m);
         __atomic_store_n(&gAfState, (int32_t)af.state, __ATOMIC_RELEASE);
         if (af.state == QCOM_AF_HELD) break;
     }
 
-    __atomic_store_n(&gAfRunning, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&gAfState, QCOM_AF_OFF, __ATOMIC_RELEASE);
     __atomic_store_n(&gAfTrigger, 0u, __ATOMIC_RELEASE);
-    thread_deallocate(current_thread());
+    __atomic_store_n(&gAfRunning, 0u, __ATOMIC_RELEASE);
+    thread_terminate(current_thread());
 }
 
 extern "C" int qcom_camera_af_trigger(void)
 {
-    if (__atomic_load_n(&gAfRunning, __ATOMIC_ACQUIRE)) return 0;
-    __atomic_store_n(&gAfTrigger, 1u, __ATOMIC_RELEASE);
+    if (!gCam.lock || !gCam.initialized) return -1;
+    if (__atomic_exchange_n(&gAfRunning, 1u, __ATOMIC_ACQ_REL) != 0u) return 0;
+    IOLockLock(gCam.lock);
+    const bool can_run = gCam.pipe.powered_up && __atomic_load_n(&gCam.pipe.streams[0].streaming, __ATOMIC_ACQUIRE);
+    if (can_run) __atomic_store_n(&gAfTrigger, 1u, __ATOMIC_RELEASE);
+    IOLockUnlock(gCam.lock);
+    if (!can_run) {
+        __atomic_store_n(&gAfRunning, 0u, __ATOMIC_RELEASE);
+        return -1;
+    }
     thread_t t = nullptr;
     if (kernel_thread_start(afThread, nullptr, &t) != KERN_SUCCESS) {
         __atomic_store_n(&gAfTrigger, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&gAfRunning, 0u, __ATOMIC_RELEASE);
         return -1;
     }
     thread_deallocate(t);

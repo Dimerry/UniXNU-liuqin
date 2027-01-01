@@ -14,8 +14,6 @@
 #import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
 #include <math.h>
-#include <notify.h>
-#include <signal.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <time.h>
@@ -855,24 +853,6 @@ static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
 
 #pragma mark - App
 
-static BOOL LiuqinReadPrefBool(CFStringRef domain, CFStringRef key)
-{
-    CFPreferencesAppSynchronize(domain);
-    CFPropertyListRef value = CFPreferencesCopyAppValue(key, domain);
-    BOOL result = NO;
-    if (value) {
-        if (CFGetTypeID(value) == CFBooleanGetTypeID()) result = CFBooleanGetValue((CFBooleanRef)value);
-        else if (CFGetTypeID(value) == CFNumberGetTypeID()) { int n = 0; CFNumberGetValue((CFNumberRef)value, kCFNumberIntType, &n); result = n != 0; }
-        CFRelease(value);
-    }
-    return result;
-}
-static void LiuqinWritePrefBool(CFStringRef domain, CFStringRef key, BOOL value)
-{
-    CFPreferencesSetAppValue(key, value ? kCFBooleanTrue : kCFBooleanFalse, domain);
-    CFPreferencesAppSynchronize(domain);
-}
-
 @interface LiuqinCameraApp : NSObject <NSApplicationDelegate, NSWindowDelegate, AVCaptureVideoDataOutputSampleBufferDelegate>
 @end
 
@@ -922,11 +902,7 @@ static void LiuqinWritePrefBool(CFStringRef domain, CFStringRef key, BOOL value)
     LiuqinVideoRecorder *_recorder;
     atomic_bool _previewActive;
     BOOL _statusHidden;
-    BOOL _rotationLockedByCamera;
-    BOOL _rotationWasLockedOrg;
-    BOOL _rotationWasLockedProc;
     atomic_int _displayRotation;
-    NSMutableArray *_terminationSignalSources;
 }
 
 - (instancetype)init {
@@ -954,9 +930,6 @@ static void LiuqinWritePrefBool(CFStringRef domain, CFStringRef key, BOOL value)
         _rearFlip = t.rear_flip >= 0.5f;
         _usingFront = NO;
         _statusHidden = YES;
-        _rotationLockedByCamera = NO;
-        _rotationWasLockedOrg = NO;
-        _rotationWasLockedProc = NO;
         atomic_init(&_displayRotation, 0);
     }
     return self;
@@ -1165,6 +1138,24 @@ static void LiuqinWritePrefBool(CFStringRef domain, CFStringRef key, BOOL value)
     _reticle.frame = NSMakeRect(cx - half, cy - half, size, size);
 }
 
+- (void)applyWindowFrameForRotation:(int)rot {
+    if (!_window) return;
+    const BOOL portrait = (rot == 90 || rot == 270);
+    CGFloat contentW = portrait ? 735.0 : 1287.0;
+    CGFloat contentH = portrait ? 1287.0 : 735.0;
+    NSScreen *screen = _window.screen ?: NSScreen.mainScreen;
+    if (screen) {
+        const NSRect visible = screen.visibleFrame;
+        contentW = MIN(contentW, MAX(480.0, visible.size.width));
+        contentH = MIN(contentH, MAX(360.0, visible.size.height - 40.0));
+    }
+    const NSSize current = _window.contentView.bounds.size;
+    if (fabs(current.width - contentW) > 0.5 || fabs(current.height - contentH) > 0.5) {
+        [_window setContentSize:NSMakeSize(contentW, contentH)];
+    }
+    [_window center];
+}
+
 - (void)screenParametersChanged:(NSNotification *)notification {
     (void)notification;
     const int rot = LiuqinCurrentDisplayRotation();
@@ -1172,6 +1163,7 @@ static void LiuqinWritePrefBool(CFStringRef domain, CFStringRef key, BOOL value)
     if (rot != old) {
         atomic_store_explicit(&_displayRotation, rot, memory_order_relaxed);
         _latest = nil;
+        [self applyWindowFrameForRotation:rot];
     }
     [self layoutUI];
 }
@@ -1496,53 +1488,15 @@ static void LiuqinWritePrefBool(CFStringRef domain, CFStringRef key, BOOL value)
     NSApp.mainMenu = menu;
 
     [self refreshNewControlState];
+    [self applyWindowFrameForRotation:displayRotation];
     [self layoutUI];
-    [_window center];
     [_window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
 }
 
-- (void)lockRotationForCamera {
-    if (_rotationLockedByCamera) return;
-    _rotationWasLockedOrg = LiuqinReadPrefBool(CFSTR("org.liuqin.rotated"), CFSTR("Locked"));
-    _rotationWasLockedProc = LiuqinReadPrefBool(CFSTR("liuqin-rotated"), CFSTR("Locked"));
-    _rotationLockedByCamera = YES;
-    LiuqinWritePrefBool(CFSTR("org.liuqin.rotated"), CFSTR("Locked"), YES);
-    LiuqinWritePrefBool(CFSTR("liuqin-rotated"), CFSTR("Locked"), YES);
-    notify_post("org.liuqin.rotated.changed");
-    [_toast showMessage:@"已锁定屏幕旋转" duration:3.0];
-}
-- (void)restoreRotationAfterCamera {
-    if (!_rotationLockedByCamera) return;
-    _rotationLockedByCamera = NO;
-    LiuqinWritePrefBool(CFSTR("org.liuqin.rotated"), CFSTR("Locked"), _rotationWasLockedOrg);
-    LiuqinWritePrefBool(CFSTR("liuqin-rotated"), CFSTR("Locked"), _rotationWasLockedProc);
-    notify_post("org.liuqin.rotated.changed");
-}
-- (void)installTerminationSignalHandlers {
-    if (_terminationSignalSources) return;
-    _terminationSignalSources = [NSMutableArray array];
-    const int signals[] = {SIGTERM, SIGINT, SIGHUP};
-    for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); ++i) {
-        signal(signals[i], SIG_IGN);
-        dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, (uintptr_t)signals[i], 0,
-                                                          dispatch_get_main_queue());
-        if (!source) continue;
-        __weak LiuqinCameraApp *weakSelf = self;
-        dispatch_source_set_event_handler(source, ^{
-            LiuqinCameraApp *strongSelf = weakSelf;
-            if (strongSelf) [strongSelf restoreRotationAfterCamera];
-            _exit(0);
-        });
-        dispatch_resume(source);
-        [_terminationSignalSources addObject:(id)source];
-    }
-}
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
     [self buildUI];
-    [self lockRotationForCamera];
-    [self installTerminationSignalHandlers];
     [self applyTuningToSysctl];
     [self requestCameraAccess];
 }
@@ -1695,7 +1649,6 @@ static NSArray<AVCaptureDevice *> *liuqinDiscoverCameras(void) {
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
-    [self restoreRotationAfterCamera];
     atomic_store(&_wantRecording, false);
     AVCaptureSession *session = _session;
     dispatch_queue_t q = _sessionQueue;

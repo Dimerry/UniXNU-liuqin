@@ -99,6 +99,9 @@ static uint32_t gLastAlsMlux = 0;
 static bool gHaveAlsSample = false;
 static uint64_t gLastAlsTickMs = 0;
 static int32_t gLastAlsAutoSeen = -1;
+static bool gSlpiFlat = false;
+static int32_t gOrientCandidate = -1;
+static uint64_t gOrientCandidateSince = 0;
 
 static void alsControlStep(uint64_t now) {
     if (!gHaveAlsSample || !&sheng_backlight_set_als_nits) return;
@@ -135,10 +138,16 @@ static int32_t classifyOrientationDeg(int32_t ax, int32_t ay, int32_t az) {
     const int32_t abx = ax < 0 ? -ax : ax;
     const int32_t aby = ay < 0 ? -ay : ay;
     const int32_t abz = az < 0 ? -az : az;
-    if (abz > 8340) return -1; /* flat on table */
+    /* Flat hysteresis: enter flat near 0.85 g on Z, leave only after tilting well past 0.66 g.
+     * This keeps a stationary tablet from oscillating around the flat threshold. */
+    if (abz > (gSlpiFlat ? 7600 : 8340)) {
+        gSlpiFlat = true;
+        return -2; /* flat on table: hold the current orientation */
+    }
+    gSlpiFlat = false;
     /* liuqin macOS boots landscape (front cam on top -> ax > +5886 mm/s^2 => 0 deg). */
-    if (abx > 5886 && abx > aby + 2450) return ax > 0 ? 0 : 180;
-    if (aby > 5886 && aby > abx + 2450) return ay > 0 ? 90 : 270;
+    if (abx > 6200 && abx > aby + 3000) return ax > 0 ? 0 : 180;
+    if (aby > 6200 && aby > abx + 3000) return ay > 0 ? 90 : 270;
     return -1;
 }
 
@@ -542,9 +551,15 @@ void snsEvent(const uint8_t *d, uint32_t n) {
                 native_slpi_stats[7] = native_slpi_stats[7] + 1;
                 {
                     const int32_t deg = classifyOrientationDeg(ax, ay, az);
-                    if (deg >= 0 && deg != __atomic_load_n(&native_slpi_orient, __ATOMIC_RELAXED)) {
-                        __atomic_store_n(&native_slpi_orient, deg, __ATOMIC_RELEASE);
-                        __atomic_fetch_add(&native_slpi_orient_seq, 1u, __ATOMIC_RELEASE);
+                    const uint64_t tms = nowMs();
+                    if (deg != gOrientCandidate) {
+                        gOrientCandidate = deg;
+                        gOrientCandidateSince = tms;
+                    } else if (tms >= gOrientCandidateSince && tms - gOrientCandidateSince >= 350u) {
+                        if (deg != __atomic_load_n(&native_slpi_orient, __ATOMIC_RELAXED)) {
+                            __atomic_store_n(&native_slpi_orient, deg, __ATOMIC_RELEASE);
+                            __atomic_fetch_add(&native_slpi_orient_seq, 1u, __ATOMIC_RELEASE);
+                        }
                     }
                 }
                 if (native_slpi_stats[0] >= 30 && native_slpi_stats[0] < 33) setStage(33);
