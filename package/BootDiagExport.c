@@ -130,34 +130,35 @@ static const char d_rear_cam_flip[] BDE_DC = "Rear camera software flip mask (0=
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_rear_cam_flip, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
             NULL, 0, liuqin_rear_cam_flip_rw, "I", d_rear_cam_flip);
 
-typedef struct {
-  float exposure_ev;
-  float contrast;
-  float saturation;
-  float black_level;
-  float white_level;
-  float wb_auto;
-  float wb_balance;
-  float wb_green_red;
-  float flip_h;
-} QcomCamIspTuning;
+struct QcomCamIspTuning {
+  int32_t exposure_ev;
+  int32_t contrast;
+  int32_t saturation;
+  int32_t black_level;
+  int32_t white_level;
+  int32_t wb_auto;
+  int32_t wb_balance;
+  int32_t wb_green_red;
+  int32_t flip_h;
+};
+typedef struct QcomCamIspTuning QcomCamIspTuning;
 
 typedef void (*liuqin_cam_tuning_get_fn)(QcomCamIspTuning *out);
 typedef void (*liuqin_cam_tuning_set_fn)(const QcomCamIspTuning *in);
-extern void qcom_cam_isp_get_tuning(QcomCamIspTuning *out) __attribute__((weak_import));
-extern void qcom_cam_isp_set_tuning(const QcomCamIspTuning *in) __attribute__((weak_import));
+extern void qcom_cam_isp_get_tuning(struct QcomCamIspTuning *out) __attribute__((weak_import));
+extern void qcom_cam_isp_set_tuning(const struct QcomCamIspTuning *in) __attribute__((weak_import));
 
-static int liuqin_cam_tuning_sysctl(SYSCTL_HANDLER_ARGS, int which, int scale)
+static int liuqin_cam_tuning_sysctl(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req, int which, int scale)
 {
 #pragma unused(arg1, arg2)
   if (!&qcom_cam_isp_get_tuning || !&qcom_cam_isp_set_tuning) return ENOENT;
   QcomCamIspTuning t;
   qcom_cam_isp_get_tuning(&t);
-  float *fields[] = {&t.exposure_ev,&t.contrast,&t.saturation,&t.black_level,&t.white_level,&t.wb_auto,&t.wb_balance,&t.wb_green_red,&t.flip_h};
-  int v = (int)(*fields[which] * (float)scale);
+  int32_t *fields[] = {&t.exposure_ev,&t.contrast,&t.saturation,&t.black_level,&t.white_level,&t.wb_auto,&t.wb_balance,&t.wb_green_red,&t.flip_h};
+  int v = (int)(*fields[which] * scale);
   const int rc = sysctl_handle_int(oidp, &v, 0, req);
   if (rc || !req->newptr) return rc;
-  *fields[which] = (float)v / (float)scale;
+  *fields[which] = v / scale;
   qcom_cam_isp_set_tuning(&t);
   return 0;
 }
@@ -166,28 +167,28 @@ static int liuqin_cam_##name SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysc
 static const char d_cam_##name[] BDE_DC = desc; \
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_##name, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, \
             NULL, 0, liuqin_cam_##name, "I", d_cam_##name);
-static int liuqin_cam_exposure_ev SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 0, 1000); }
+static int liuqin_cam_exposure_ev SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 0, 1); }
 static const char d_cam_exposure_ev[] BDE_DC = "Camera exposure EV * 1000 (-2000..2000)";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_exposure_ev, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_exposure_ev, "I", d_cam_exposure_ev);
-static int liuqin_cam_contrast SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 1, 1000); }
+static int liuqin_cam_contrast SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 1, 1); }
 static const char d_cam_contrast[] BDE_DC = "Camera contrast * 1000 (250..4000)";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_contrast, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_contrast, "I", d_cam_contrast);
-static int liuqin_cam_saturation SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 2, 1000); }
+static int liuqin_cam_saturation SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 2, 1); }
 static const char d_cam_saturation[] BDE_DC = "Camera saturation * 1000 (0..4000)";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_saturation, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_saturation, "I", d_cam_saturation);
-static int liuqin_cam_black SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 3, 1000); }
+static int liuqin_cam_black SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 3, 1); }
 static const char d_cam_black[] BDE_DC = "Camera black level * 1000 (0..127000)";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_black, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_black, "I", d_cam_black);
-static int liuqin_cam_white SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 4, 1000); }
+static int liuqin_cam_white SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 4, 1); }
 static const char d_cam_white[] BDE_DC = "Camera white level * 1000 (128000..255000)";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_white, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_white, "I", d_cam_white);
 static int liuqin_cam_wb_auto SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 5, 1); }
 static const char d_cam_wb_auto[] BDE_DC = "Camera WB auto (1=auto,0=manual)";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_wb_auto, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_wb_auto, "I", d_cam_wb_auto);
-static int liuqin_cam_wb_balance SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 6, 1000); }
+static int liuqin_cam_wb_balance SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 6, 1); }
 static const char d_cam_wb_balance[] BDE_DC = "Camera WB blue(-)-red(+) * 1000";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_wb_balance, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_wb_balance, "I", d_cam_wb_balance);
-static int liuqin_cam_wb_green_red SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 7, 1000); }
+static int liuqin_cam_wb_green_red SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 7, 1); }
 static const char d_cam_wb_green_red[] BDE_DC = "Camera WB green(-)-red(+) * 1000";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_cam_wb_green_red, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_cam_wb_green_red, "I", d_cam_wb_green_red);
 static int liuqin_cam_flip_h SYSCTL_HANDLER_ARGS { return liuqin_cam_tuning_sysctl(oidp, arg1, arg2, req, 8, 1); }

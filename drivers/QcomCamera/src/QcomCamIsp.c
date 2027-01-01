@@ -167,7 +167,7 @@ static inline uint8_t clamp_u8(int32_t v)
     return (uint8_t)v;
 }
 
-static inline int32_t clamp_10(int32_t v)
+static inline int32_t __attribute__((unused)) clamp_10(int32_t v)
 {
     if (v < 0) return 0;
     if (v > 1023) return 1023;
@@ -218,28 +218,28 @@ static uint32_t gEmaGainR = 0U, gEmaGainG = 0U, gEmaGainB = 0U;
 static uint32_t gEmaRawW = 0U;
 static uint32_t gEmaFmt = 0xFFFFFFFFU;
 
-static QcomCamIspTuning gTuning = {0.0f, 1.0f, 1.0f, 16.0f, 235.0f, 1.0f, 0.0f, 0.0f, 0.0f};
+static QcomCamIspTuning gTuning = {0, 1000, 1000, 16000, 235000, 1, 0, 0, 0};
 
 QcomCamIspTuning qcom_cam_isp_default_tuning(void)
 {
-    QcomCamIspTuning t = {0.0f, 1.0f, 1.0f, 16.0f, 235.0f, 1.0f, 0.0f, 0.0f, 0.0f};
+    QcomCamIspTuning t = {0, 1000, 1000, 16000, 235000, 1, 0, 0, 0};
     return t;
 }
 
-static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+static int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 static void clamp_tuning(QcomCamIspTuning *t)
 {
-    t->exposure_ev  = clampf(t->exposure_ev, -2.0f, 2.0f);
-    t->contrast     = clampf(t->contrast, 0.25f, 4.0f);
-    t->saturation   = clampf(t->saturation, 0.0f, 4.0f);
-    t->black_level  = clampf(t->black_level, 0.0f, 127.0f);
-    t->white_level  = clampf(t->white_level, 128.0f, 255.0f);
-    if (t->white_level <= t->black_level + 16.0f) { t->black_level = 16.0f; t->white_level = 235.0f; }
-    t->wb_auto      = t->wb_auto >= 0.5f ? 1.0f : 0.0f;
-    t->wb_balance   = clampf(t->wb_balance, -1.0f, 1.0f);
-    t->wb_green_red = clampf(t->wb_green_red, -1.0f, 1.0f);
-    t->flip_h       = t->flip_h >= 0.5f ? 1.0f : 0.0f;
+    t->exposure_ev  = clampi(t->exposure_ev, -2000, 2000);
+    t->contrast     = clampi(t->contrast, 250, 4000);
+    t->saturation   = clampi(t->saturation, 0, 4000);
+    t->black_level  = clampi(t->black_level, 0, 127000);
+    t->white_level  = clampi(t->white_level, 128000, 255000);
+    if (t->white_level <= t->black_level + 16000) { t->black_level = 16000; t->white_level = 235000; }
+    t->wb_auto      = t->wb_auto ? 1 : 0;
+    t->wb_balance   = clampi(t->wb_balance, -1000, 1000);
+    t->wb_green_red = clampi(t->wb_green_red, -1000, 1000);
+    t->flip_h       = t->flip_h ? 1 : 0;
 }
 
 void qcom_cam_isp_get_tuning(QcomCamIspTuning *out)
@@ -317,18 +317,19 @@ static void compute_ae_awb_gains(const uint8_t *raw, uint32_t raw_w, uint32_t ra
 
     const QcomCamIspTuning t = gTuning;
     /* AE dual-anchor: center ROI target (~0.19 full scale) + p98 highlight cap. */
-    float target = 0.19f * (float)full;
-    if (t.exposure_ev > 0.01f || t.exposure_ev < -0.01f) {
-        float ev = t.exposure_ev;
-        float mul = 1.0f + 0.75f * ev + 0.25f * ev * ev; /* approx 2^ev */
-        if (mul < 0.25f) mul = 0.25f; if (mul > 4.0f) mul = 4.0f;
-        target *= mul;
+    int64_t target_m = (int64_t)full * 190;   /* 0.19 * full, in 1/1000 units */
+    if (t.exposure_ev > 10 || t.exposure_ev < -10) {
+        const int64_t ev = t.exposure_ev;    /* milli-EV */
+        int64_t mul = 1000 + (3 * ev) / 4 + (ev * ev) / 4000; /* approx 2^ev in 1/1000 */
+        if (mul < 250) mul = 250;
+        if (mul > 4000) mul = 4000;
+        target_m = target_m * mul / 1000;
     }
-    if (target < 60.0f) target = 60.0f;
-    if (target > (float)full * 0.85f) target = (float)full * 0.85f;
-    float avgY = (roiN > 0u) ? ((float)roiSumY / (float)roiN) : (float)avg_g;
-    if (avgY < 8.0f) avgY = 8.0f;
-    uint32_t gain_g = (uint32_t)(target * 256.0f / avgY);
+    if (target_m < 60000) target_m = 60000;
+    if (target_m > (int64_t)full * 850) target_m = (int64_t)full * 850;
+    uint32_t avgY = (roiN > 0u) ? (uint32_t)((roiSumY + roiN / 2u) / roiN) : avg_g;
+    if (avgY < 8u) avgY = 8u;
+    uint32_t gain_g = (uint32_t)(target_m * 256 / ((int64_t)1000 * avgY));
 
     /* p98 highlight cap (keep headroom for filmic/gamma). */
     uint32_t p98 = 255u;
@@ -336,9 +337,9 @@ static void compute_ae_awb_gains(const uint8_t *raw, uint32_t raw_w, uint32_t ra
         const uint64_t targetRank = samples - samples / 50u; /* p98 */
         uint64_t acc = 0;
         for (uint32_t i = 0; i < 256u; ++i) { acc += hist[i]; if (acc >= targetRank) { p98 = i; break; } }
-        const float p98v = (float)p98 * (float)full / 255.0f;
-        if (p98v > 1.0f) {
-            uint32_t capGain = (uint32_t)((1.18f * (float)full) * 256.0f / p98v);
+        const int64_t p98v_m = (int64_t)p98 * full * 1000 / 255;
+        if (p98v_m > 1000) {
+            uint32_t capGain = (uint32_t)((int64_t)1180 * full * 256 / p98v_m);
             if (gain_g > capGain) gain_g = capGain;
         }
     }
@@ -367,18 +368,18 @@ static void compute_ae_awb_gains(const uint8_t *raw, uint32_t raw_w, uint32_t ra
 
     /* Manual WB trim (keeps AWB base, adds user balance like d22b40c). */
     {
-        const float rb = t.wb_balance;
-        const float gr = t.wb_green_red;
-        if ((t.wb_auto < 0.5f && (rb > 0.01f || rb < -0.01f)) || (gr > 0.01f || gr < -0.01f)) {
-            float wr = 1.0f + 0.75f * (rb + gr);
-            float wg = 1.0f - 0.75f * gr;
-            float wb = 1.0f - 0.75f * rb;
-            if (wr < 0.25f) wr = 0.25f; if (wr > 2.5f) wr = 2.5f;
-            if (wg < 0.25f) wg = 0.25f; if (wg > 2.5f) wg = 2.5f;
-            if (wb < 0.25f) wb = 0.25f; if (wb > 2.5f) wb = 2.5f;
-            gain_r = (uint32_t)(gain_r * wr);
-            gain_g = (uint32_t)(gain_g * wg);
-            gain_b = (uint32_t)(gain_b * wb);
+        const int32_t rb = t.wb_balance;      /* milli: -1000..1000 */
+        const int32_t gr = t.wb_green_red;
+        if ((t.wb_auto == 0 && (rb > 10 || rb < -10)) || (gr > 10 || gr < -10)) {
+            int32_t wr = 1000 + (3 * (rb + gr)) / 4;
+            int32_t wg = 1000 - (3 * gr) / 4;
+            int32_t wb = 1000 - (3 * rb) / 4;
+            if (wr < 250) wr = 250; if (wr > 2500) wr = 2500;
+            if (wg < 250) wg = 250; if (wg > 2500) wg = 2500;
+            if (wb < 250) wb = 250; if (wb > 2500) wb = 2500;
+            gain_r = (uint32_t)((uint64_t)gain_r * (uint32_t)wr / 1000u);
+            gain_g = (uint32_t)((uint64_t)gain_g * (uint32_t)wg / 1000u);
+            gain_b = (uint32_t)((uint64_t)gain_b * (uint32_t)wb / 1000u);
             if (gain_r < 64U) gain_r = 64U; if (gain_g < 64U) gain_g = 64U; if (gain_b < 64U) gain_b = 64U;
             if (gain_r > 10U * 256U) gain_r = 10U * 256U;
             if (gain_g > 10U * 256U) gain_g = 10U * 256U;
@@ -468,21 +469,21 @@ static inline void debayer_px_srgb(const uint8_t *r0, const uint8_t *r1, uint32_
     int32_t bc = (-26 * rw - 51 * gw + 333 * bw + 128) >> 8;
 
     const QcomCamIspTuning t = gTuning;
-    if (t.saturation < 0.99f || t.saturation > 1.01f || t.contrast < 0.99f || t.contrast > 1.01f ||
-        t.black_level > 16.5f || t.black_level < 15.5f || t.white_level < 234.5f || t.white_level > 235.5f) {
+    if (t.saturation != 1000 || t.contrast != 1000 ||
+        t.black_level != 16000 || t.white_level != 235000) {
         int32_t y = (77 * rc + 150 * gc + 29 * bc) >> 8;
-        int32_t sat = (int32_t)(t.saturation * 256.0f);
+        int32_t sat = (int32_t)((int64_t)t.saturation * 256 / 1000);
         if (sat < 0) sat = 0; if (sat > 1024) sat = 1024;
         rc = y + (((rc - y) * sat) >> 8);
         gc = y + (((gc - y) * sat) >> 8);
         bc = y + (((bc - y) * sat) >> 8);
-        int32_t con = (int32_t)(t.contrast * 256.0f);
+        int32_t con = (int32_t)((int64_t)t.contrast * 256 / 1000);
         if (con < 64) con = 64; if (con > 1024) con = 1024;
         rc = ((rc - 512) * con >> 8) + 512;
         gc = ((gc - 512) * con >> 8) + 512;
         bc = ((bc - 512) * con >> 8) + 512;
-        int32_t bl = (int32_t)(t.black_level * 4.0f);   /* 0..127 -> 0..508 in 10-bit */
-        int32_t wl = (int32_t)(t.white_level * 4.0f);   /* 128..255 -> 512..1020 */
+        int32_t bl = (int32_t)((int64_t)t.black_level * 4 / 1000);   /* 0..127 -> 0..508 in 10-bit */
+        int32_t wl = (int32_t)((int64_t)t.white_level * 4 / 1000);   /* 128..255 -> 512..1020 */
         if (wl <= bl + 64) { bl = 64; wl = 940; }
         const int32_t span = wl - bl;
         rc = (rc - bl) * 1023 / span;

@@ -878,7 +878,6 @@ extern "C" int qcom_camera_set_gain(uint32_t idx, uint16_t gain_reg)
 static volatile uint32_t gLensPos = 0;
 static volatile int32_t  gAfState = QCOM_AF_OFF;
 static volatile uint32_t gAfTrigger = 0;
-static thread_t gAfThread = nullptr;
 static volatile uint32_t gAfRunning = 0;
 
 static uint32_t lensWriteDac(uint32_t pos)
@@ -926,18 +925,15 @@ static void afThread(void *, wait_result_t)
         IOSleep(40); /* lens settle + frame */
 
         /* Measure sharpness from latest raw DMA buffer if available. */
-        QcomAfSample m = {0,0,0,1.0f};
+        QcomAfSample m = {0, 0, 0, QCOM_AF_ONE};
         if (gCam.sharedDma[0].va && gCam.pipe.streams[0].streaming) {
-            const QcomCamPortConfig *pc = &gCam.pipe.streams[0].port;
-            const uint32_t w = pc->width ? pc->width : 4080u;
-            const uint32_t h = pc->height ? pc->height : 2296u;
-            const uint32_t stride = pc->stride ? pc->stride : ((w + 3u) / 4u) * 5u;
-            const uint32_t bayer = pc->bayer_fmt; /* enum matches */
+            const QcomCamSensorDesc *d = qcom_cam_sensor_desc(gCam.pipe.streams[0].sensor_id);
+            const uint32_t w = d ? d->raw_width : 4080u;
+            const uint32_t h = d ? d->raw_height : 2296u;
+            const uint32_t stride = d ? d->raw_stride : ((w + 3u) / 4u) * 5u;
+            const uint32_t bayer = d ? (uint32_t)d->bayer_fmt : (uint32_t)QCOM_CAM_BAYER_GRBG;
             const uint32_t black = 64u;
-            uint32_t gain256 = 256u;
-            if (&yudi_cam_isp_stats) {
-                gain256 = yudi_cam_isp_stats.gain_g ? yudi_cam_isp_stats.gain_g : 256u;
-            }
+            const uint32_t gain256 = yudi_cam_isp_stats.gain_g ? yudi_cam_isp_stats.gain_g : 256u;
             /* Use a small center crop by pointing into the middle of the frame */
             const uint32_t y0 = (h > 600u ? (h/2u - 300u) : 0u);
             const uint8_t *raw = gCam.sharedDma[0].va + (size_t)y0 * stride;
@@ -945,7 +941,7 @@ static void afThread(void *, wait_result_t)
             m = qcom_af_measure(raw, w, hh, stride, bayer, black, gain256, 1024u);
         } else {
             /* No raw frame access: fallback coarse sweep then hold. */
-            m.sharpness = 1.0f; m.mean = 32.0f; m.clipped = 0.0f; m.light = 1.0f;
+            m.sharpness = QCOM_AF_ONE; m.mean = 32 * QCOM_AF_ONE; m.clipped = 0; m.light = QCOM_AF_ONE;
         }
         qcom_af_next(&af, &m);
         __atomic_store_n(&gAfState, (int32_t)af.state, __ATOMIC_RELEASE);

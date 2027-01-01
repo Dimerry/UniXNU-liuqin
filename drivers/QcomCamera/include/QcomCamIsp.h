@@ -41,15 +41,15 @@ int qcom_cam_debayer_raw10_to_yuy2(const uint8_t *raw, uint32_t raw_w, uint32_t 
 const uint8_t *qcom_cam_gamma_lut(void);
 
 typedef struct {
-    float exposure_ev;  /* -2..2 */
-    float contrast;     /* 0.25..4 */
-    float saturation;   /* 0..4 */
-    float black_level;  /* 0..127 */
-    float white_level;  /* 128..255 */
-    float wb_auto;      /* 1=auto, 0=manual bias on top of AWB */
-    float wb_balance;   /* -1..1 blue(-) to red(+) */
-    float wb_green_red; /* -1..1 green(-) to red(+) */
-    float flip_h;       /* 1=mirror horizontally */
+    int32_t exposure_ev;  /* milli-EV: -2000..2000, 1000 = 1.0 */
+    int32_t contrast;     /* milli: 250..4000, 1000 = 1.0 */
+    int32_t saturation;   /* milli: 0..4000, 1000 = 1.0 */
+    int32_t black_level;  /* milli: 0..127000 */
+    int32_t white_level;  /* milli: 128000..255000 */
+    int32_t wb_auto;      /* 1=auto, 0=manual bias on top of AWB */
+    int32_t wb_balance;   /* milli: -1000..1000 blue(-) to red(+) */
+    int32_t wb_green_red; /* milli: -1000..1000 green(-) to red(+) */
+    int32_t flip_h;       /* 1=mirror horizontally */
 } QcomCamIspTuning;
 
 QcomCamIspTuning qcom_cam_isp_default_tuning(void);
