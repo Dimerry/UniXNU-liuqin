@@ -1591,6 +1591,7 @@ extern uint32_t native_liuqin_handoff[6] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_dcvs[15] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_dcvs_extra[5] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_llcc[16] __attribute__((weak_import));
+extern volatile uint32_t liuqin_int_vblank_stats[4] __attribute__((weak_import));
 extern volatile uint32_t sheng_edge_cross_type_steals[2] __attribute__((weak_import));
 extern volatile uint32_t sheng_edge_idle_beside_excess[2] __attribute__((weak_import));
 extern volatile int32_t sheng_sleep_stats[8] __attribute__((weak_import));
@@ -1753,6 +1754,12 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
     DD_PUT(f_dcvs, native_gpu_dcvs[1], native_gpu_dcvs[2], native_gpu_dcvs[3], native_gpu_dcvs[4],
            native_gpu_dcvs[13], native_gpu_dcvs[14],
            ex ? ex[0] : 0u, ex ? ex[1] : 0u, ex ? ex[2] : 0u, ex ? ex[3] : 0u, ex ? ex[4] : 0u);
+  }
+  if (&liuqin_int_vblank_stats && liuqin_int_vblank_stats[2]) {
+    static const char f_vb[] BL_DC_STR =
+      "[int vblank] ticks=%u lines=%u frame_ns=%u frame=%u\n";
+    DD_PUT(f_vb, liuqin_int_vblank_stats[0], liuqin_int_vblank_stats[1],
+           liuqin_int_vblank_stats[2], liuqin_int_vblank_stats[3]);
   }
   if (&native_gpu_llcc) {
     static const char f_llcc[] BL_DC_STR =

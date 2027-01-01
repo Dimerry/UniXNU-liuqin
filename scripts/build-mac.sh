@@ -177,10 +177,16 @@ TEXT
   chmod 600 "$SEED"; echo "account ready: $SEED"
 }
 
+build_jobs() {
+  if [ -n "${LIUQIN_JOBS:-}" ]; then echo "$LIUQIN_JOBS"; return; fi
+  local mem; mem=$(sysctl -n hw.memsize 2>/dev/null || echo 0)
+  if [ "$mem" -gt 0 ] && [ "$mem" -le 15032385536 ]; then echo 4; else echo 8; fi
+}
+
 driver() {
-  local W="$PROJ/turnip-metal"; mkdir -p "$W"
+  local W="$PROJ/turnip-metal" J; J=$(build_jobs); mkdir -p "$W"
   [ -d "$W/venv" ] || { python3 -m venv "$W/venv" && "$W/venv/bin/pip" -q install meson mako pyyaml packaging ply; }
-  PATH="$W/venv/bin:$PATH" python3 "$DEVICE/scripts/build-turnip-metal.py" "$W/work" --jobs 8
+  PATH="$W/venv/bin:$PATH" python3 "$DEVICE/scripts/build-turnip-metal.py" "$W/work" --jobs "$J"
 }
 
 package() {   # data seed, device number, kernel arguments
@@ -192,10 +198,12 @@ package() {   # data seed, device number, kernel arguments
   for arg in "$@"; do args+=(--kernel-arg "$arg"); done
   bash "$DEVICE/scripts/build-status-app.sh" "$PROJ/status-app" > "$PROJ/status-app.log" 2>&1 || { tail -20 "$PROJ/status-app.log" >&2; die "MiPadTools did not build"; }
   export LIUQIN_STATUS_APP="$PROJ/status-app/build/MiPadTools.app"
+  UNIXNU_DEVICE="$DEVICE" python3 "$DEVICE/scripts/prepare-uefi-overlay.py" > /dev/null
   # A build that stopped in the firmware leaves uefi-sheng's patches in this generated checkout, and the next one refuses them.
   for arg in "$PROJ"/UniXNU/out/feeds/mu_basecore-*; do [ ! -e "$arg/.git" ] || git -C "$arg" checkout -q -- .; done
   before=$(shasum -a 256 "$WORK/boot/boot.img" 2> /dev/null | cut -c1-64 || true)
-  export UNIXNU_IPSW_JOBS=8 JOBS=8 UNIXNU_DATA_RAMDISK="$seed" UNIXNU_UNIQUE_CHIP_ID="$number" LIUQIN_RAM_GB="$(ram_gb)"
+  local J; J=$(build_jobs)
+  export UNIXNU_IPSW_JOBS=8 JOBS="$J" UNIXNU_DATA_RAMDISK="$seed" UNIXNU_UNIQUE_CHIP_ID="$number" LIUQIN_RAM_GB="$(ram_gb)"
   cd "$DEVICE"; nice -n 10 bash scripts/package.sh --ram "${LIUQIN_RAM_GB}gb" --os macos --page-size 16k --gpu-backend m2v --uefi "$PROJ/uefi-sheng" --data-ramdisk "$seed" "${args[@]}"
   after=$(shasum -a 256 "$WORK/boot/boot.img" | cut -c1-64)
   [ "$before" != "$after" ] || die "boot.img did not change"
@@ -225,7 +233,7 @@ pack() {   # with an account of nobody's (admin, admin) and a placeholder for th
   mkdir -p "$P"
   local gib
   gib=$("$T/env/bin/python3" "$DEVICE/scripts/liuqin_variant.py" --ram "$(ram_gb)" --data-gib)
-  [ -f "$P/blank.dbr" ] || sudo /usr/bin/env PYTHONDONTWRITEBYTECODE=1 "$T/env/bin/python3" "$PROJ/UniXNU/scripts/make-macos-data-seed.py" "$image" "$P/blank.dbr" \
+  [ -f "$P/seed/sizes.json" ] || [ -f "$P/blank.dbr" ] || sudo /usr/bin/env PYTHONDONTWRITEBYTECODE=1 "$T/env/bin/python3" "$PROJ/UniXNU/scripts/make-macos-data-seed.py" "$image" "$P/blank.dbr" \
     --gib "$gib" --volume-uuid "$(volume_uuid)" --skip-setup
   [ -f "$P/seed/sizes.json" ] || python3 "$DEVICE/scripts/make-installer-seed.py" "$PROJ/UniXNU" "$image" "$P/blank.dbr" "$P/seed" --from 24 --to 480
   export LIUQIN_VERSION="$version"
@@ -242,7 +250,9 @@ pack() {   # with an account of nobody's (admin, admin) and a placeholder for th
 system() {
   export LIUQIN_RAM_GB="$(ram_gb)"
   export UNIXNU_DEVICE="$(variant_device)"; umask 077
-  cd "$DEVICE"; python3 scripts/build-userdata-macos.py --page-size 16k
+  cd "$DEVICE"
+  python3 scripts/prepare-macos-install.py --page-size 16k
+  python3 scripts/build-userdata-macos.py --page-size 16k
   mkdir -p "$OUT"; chmod 700 "$OUT"
   python3 "$PROJ/UniXNU/scripts/make-android-sparse.py" "$WORK/userdata/userdata-root.img" "$OUT/userdata-root.simg"
   echo "ready: $OUT/userdata-root.simg"

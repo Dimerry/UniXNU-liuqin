@@ -18,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 PAGE = 4096
@@ -123,8 +124,16 @@ def main():
         known = {}
         for gib in range(args.first, args.last + 1, args.step):
             grown = scratch / 'grown.dbr'
-            grown.unlink(missing_ok=True)
-            subprocess.run([sys.executable, args.core / 'scripts/seed-data-grow.py', '--gib', str(gib), seed, grown], check=True, stdout=subprocess.DEVNULL)
+            for attempt in range(5):
+                grown.unlink(missing_ok=True)
+                try:
+                    subprocess.run([sys.executable, args.core / 'scripts/seed-data-grow.py', '--gib', str(gib), seed, grown], check=True, stdout=subprocess.DEVNULL)
+                    break
+                except subprocess.CalledProcessError:
+                    if attempt == 4:
+                        raise
+                    print(f'{gib} GiB: retrying after transient error ({attempt + 1}/5)...', flush=True)
+                    time.sleep(2)
             pages, logical = pages_of(packed_ramdisk, grown)
             changed = []
             for index, page in sorted(pages.items()):
