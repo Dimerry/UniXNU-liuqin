@@ -331,6 +331,18 @@ static inline int qsh_pb_parse_client_event(const uint8_t *pb, size_t pb_len, Qs
 }
 
 /* ---- Auto-brightness controller (integer-only, piecewise linear over lux anchors) ---- */
+#define SHENG_ALS_CAL_POINTS 8u
+#define SHENG_ALS_CAL_TEXT_CAP 192u
+typedef struct {
+    uint32_t mlux;
+    uint32_t mnits;
+} ShengAlsCalPoint;
+
+typedef struct {
+    uint8_t count;
+    ShengAlsCalPoint points[SHENG_ALS_CAL_POINTS];
+} ShengAlsCalibration;
+
 typedef struct {
     uint8_t initialized;
     uint8_t display_active;
@@ -355,38 +367,217 @@ static inline uint32_t sheng_als_clamp_mnits(int64_t v)
     return (uint32_t)v;
 }
 
-/* Piecewise curve matching sheng panel range [1.355..500] nits across indoor/outdoor lux. */
-static inline uint32_t sheng_als_curve_mnits(uint32_t mlux)
+static inline void sheng_als_cal_init(ShengAlsCalibration *cal)
+{
+    if (!cal) return;
+    for (size_t i = 0; i < sizeof(*cal); i++) ((uint8_t *)cal)[i] = 0u;
+}
+
+static inline void sheng_als_cal_sort(ShengAlsCalibration *cal)
+{
+    for (uint8_t i = 1u; i < cal->count; i++) {
+        const ShengAlsCalPoint p = cal->points[i];
+        uint8_t j = i;
+        while (j > 0u && cal->points[j - 1u].mlux > p.mlux) {
+            cal->points[j] = cal->points[j - 1u];
+            j--;
+        }
+        cal->points[j] = p;
+    }
+}
+
+/* Add or update one manual calibration point (ambient light in mlux -> panel
+ * brightness in mnits). Points within 15% of an existing ambient value update
+ * that point instead of accumulating sensor-noise duplicates; at most
+ * SHENG_ALS_CAL_POINTS are kept. Returns 0 on success. */
+static inline int sheng_als_cal_add(ShengAlsCalibration *cal, uint32_t mlux, uint32_t mnits)
+{
+    if (!cal) return -1;
+    if (mlux > SHENG_ALS_MAX_MILLILUX) mlux = SHENG_ALS_MAX_MILLILUX;
+    mnits = sheng_als_clamp_mnits((int64_t)mnits);
+    uint8_t near = SHENG_ALS_CAL_POINTS;
+    uint64_t near_score = 1000u;
+    for (uint8_t i = 0u; i < cal->count; i++) {
+        const uint32_t a = cal->points[i].mlux, b = mlux;
+        const uint32_t lo = a < b ? a : b, hi = a < b ? b : a;
+        const uint64_t score = ((uint64_t)(hi - lo) * 1000ull) / (uint64_t)(lo ? lo : 1u);
+        if (score < near_score) { near_score = score; near = i; }
+    }
+    if (near < cal->count && near_score <= 150u) {
+        cal->points[near].mlux = mlux;
+        cal->points[near].mnits = mnits;
+        sheng_als_cal_sort(cal);
+        return 0;
+    }
+    if (cal->count < SHENG_ALS_CAL_POINTS) {
+        cal->points[cal->count].mlux = mlux;
+        cal->points[cal->count].mnits = mnits;
+        cal->count++;
+        sheng_als_cal_sort(cal);
+        return 0;
+    }
+    if (near < cal->count) {
+        cal->points[near].mlux = mlux;
+        cal->points[near].mnits = mnits;
+        sheng_als_cal_sort(cal);
+        return 0;
+    }
+    return -1;
+}
+
+/* Piecewise curve matching the panel range [1.355..500] nits across
+ * indoor/outdoor lux. The lux anchors are 70% of the earlier values so the
+ * panel reaches the same brightness at lower ambient light (e.g. the top end
+ * at 7000 lux instead of 10000 lux). Manual calibration points are merged in
+ * as extra anchors. */
+static inline uint32_t sheng_als_curve_mnits_with_cal(const ShengAlsCalibration *cal, uint32_t mlux)
 {
     static const struct { uint32_t mlux; uint32_t mnits; } kAnchors[] = {
-        {       0u, SHENG_ALS_MIN_MILLINITS },
-        {   10000u,  30000u },  /*    10 lux ->  30 nits */
-        {   50000u,  80000u },  /*    50 lux ->  80 nits */
-        {  150000u, 140000u },  /*   150 lux -> 140 nits */
-        {  500000u, 240000u },  /*   500 lux -> 240 nits */
-        { 2000000u, 360000u },  /*  2000 lux -> 360 nits */
-        {10000000u, 500000u },  /* 10000 lux -> 500 nits */
+        {         0u, SHENG_ALS_MIN_MILLINITS },
+        {      7000u,  30000u },  /*      7 lux ->  30 nits */
+        {     35000u,  80000u },  /*     35 lux ->  80 nits */
+        {    105000u, 140000u },  /*    105 lux -> 140 nits */
+        {    350000u, 240000u },  /*    350 lux -> 240 nits */
+        {   1400000u, 360000u },  /*   1400 lux -> 360 nits */
+        {   7000000u, 500000u },  /*   7000 lux -> 500 nits */
+        { 100000000u, 500000u },  /*  10000+ lux -> 500 nits */
     };
-    const unsigned n = (unsigned)(sizeof(kAnchors) / sizeof(kAnchors[0]));
-    if (mlux <= kAnchors[0].mlux) return kAnchors[0].mnits;
-    for (unsigned i = 1; i < n; ++i) {
-        if (mlux <= kAnchors[i].mlux) {
-            const uint64_t x0 = kAnchors[i - 1].mlux, x1 = kAnchors[i].mlux;
-            const uint64_t y0 = kAnchors[i - 1].mnits, y1 = kAnchors[i].mnits;
-            return (uint32_t)(y0 + ((y1 - y0) * (uint64_t)(mlux - x0)) / (x1 - x0));
+    const unsigned anchorCount = (unsigned)(sizeof(kAnchors) / sizeof(kAnchors[0]));
+    const unsigned calCount = (cal && cal->count <= SHENG_ALS_CAL_POINTS) ? cal->count : 0u;
+    uint32_t xs[sizeof(kAnchors) / sizeof(kAnchors[0]) + SHENG_ALS_CAL_POINTS];
+    uint32_t ys[sizeof(kAnchors) / sizeof(kAnchors[0]) + SHENG_ALS_CAL_POINTS];
+    unsigned n = 0u, i = 0u, j = 0u;
+    while (i < anchorCount || j < calCount) {
+        if (j < calCount && (i >= anchorCount || cal->points[j].mlux < kAnchors[i].mlux)) {
+            xs[n] = cal->points[j].mlux;
+            ys[n] = cal->points[j].mnits;
+            j++;
+        } else if (i < anchorCount && (j >= calCount || kAnchors[i].mlux < cal->points[j].mlux)) {
+            xs[n] = kAnchors[i].mlux;
+            ys[n] = kAnchors[i].mnits;
+            i++;
+        } else {
+            /* A manual point at the same lux overrides the default anchor. */
+            xs[n] = cal->points[j].mlux;
+            ys[n] = cal->points[j].mnits;
+            i++;
+            j++;
+        }
+        n++;
+    }
+    if (mlux <= xs[0]) return ys[0];
+    for (unsigned k = 1u; k < n; k++) {
+        if (mlux <= xs[k]) {
+            if (xs[k] <= xs[k - 1u]) return ys[k];
+            const int64_t dx = (int64_t)(xs[k] - xs[k - 1u]);
+            const int64_t dy = (int64_t)ys[k] - (int64_t)ys[k - 1u];
+            return sheng_als_clamp_mnits((int64_t)ys[k - 1u] + (dy * (int64_t)(mlux - xs[k - 1u])) / dx);
         }
     }
-    return kAnchors[n - 1].mnits;
+    return ys[n - 1u];
+}
+
+static inline uint32_t sheng_als_curve_mnits(uint32_t mlux)
+{
+    return sheng_als_curve_mnits_with_cal((const ShengAlsCalibration *)0, mlux);
+}
+
+static inline int sheng_als_text_put_u32(char *buf, size_t cap, size_t *pos, uint32_t v)
+{
+    char digits[10];
+    unsigned n = 0u;
+    if (v == 0u) digits[n++] = '0';
+    else while (v) { digits[n++] = (char)('0' + (v % 10u)); v /= 10u; }
+    if (*pos + n >= cap) return -1;
+    for (unsigned i = 0u; i < n; i++) buf[(*pos)++] = digits[n - 1u - i];
+    return 0;
+}
+
+/* Serialize the calibration table as "mlux:mnits;mlux:mnits". */
+static inline int sheng_als_cal_to_text(const ShengAlsCalibration *cal, char *buf, size_t cap)
+{
+    if (!buf || cap == 0u) return -1;
+    size_t pos = 0u;
+    const unsigned count = cal && cal->count <= SHENG_ALS_CAL_POINTS ? cal->count : 0u;
+    for (unsigned i = 0u; i < count; i++) {
+        if (i && (pos + 1u >= cap)) return -1;
+        if (i) buf[pos++] = ';';
+        if (sheng_als_text_put_u32(buf, cap, &pos, cal->points[i].mlux)) return -1;
+        if (pos + 1u >= cap) return -1;
+        buf[pos++] = ':';
+        if (sheng_als_text_put_u32(buf, cap, &pos, cal->points[i].mnits)) return -1;
+    }
+    if (pos >= cap) return -1;
+    buf[pos] = 0;
+    return (int)pos;
+}
+
+static inline int sheng_als_text_get_u32(const char **pp, uint32_t *out)
+{
+    const char *p = *pp;
+    if (!p || !*p || !out) return -1;
+    uint64_t v = 0u;
+    unsigned digits = 0u;
+    while (*p >= '0' && *p <= '9') {
+        v = v * 10ull + (uint64_t)(*p - '0');
+        if (v > 0xffffffffull) return -1;
+        p++;
+        digits++;
+    }
+    if (!digits) return -1;
+    *pp = p;
+    *out = (uint32_t)v;
+    return 0;
+}
+
+static inline void sheng_als_text_skip_space(const char **pp)
+{
+    while (**pp == ' ' || **pp == '\t' || **pp == '\r' || **pp == '\n') ++*pp;
+}
+
+static inline int sheng_als_cal_from_text(ShengAlsCalibration *cal, const char *text)
+{
+    if (!cal) return -1;
+    sheng_als_cal_init(cal);
+    if (!text) return 0;
+    const char *p = text;
+    sheng_als_text_skip_space(&p);
+    if (!*p) return 0;
+    while (*p) {
+        uint32_t mlux = 0u, mnits = 0u;
+        if (sheng_als_text_get_u32(&p, &mlux)) return -1;
+        sheng_als_text_skip_space(&p);
+        if (*p != ':') return -1;
+        p++;
+        sheng_als_text_skip_space(&p);
+        if (sheng_als_text_get_u32(&p, &mnits)) return -1;
+        if (mlux > SHENG_ALS_MAX_MILLILUX ||
+            mnits < SHENG_ALS_MIN_MILLINITS || mnits > SHENG_ALS_MAX_NITS * 1000u) return -1;
+        if (cal->count >= SHENG_ALS_CAL_POINTS) return -1;
+        for (unsigned i = 0u; i < cal->count; i++) if (cal->points[i].mlux == mlux) return -1;
+        cal->points[cal->count].mlux = mlux;
+        cal->points[cal->count].mnits = mnits;
+        cal->count++;
+        sheng_als_text_skip_space(&p);
+        if (!*p) break;
+        if (*p != ';') return -1;
+        p++;
+        sheng_als_text_skip_space(&p);
+        if (!*p) return -1;
+    }
+    sheng_als_cal_sort(cal);
+    return 0;
 }
 
 /* Feed one ambient light sample in millilux (designed for both event-driven and 4 Hz periodic ticks).
  * Returns 1 and writes *out_nits_16_16 / *out_target_mnits when backlight should update; caller should
  * invoke sheng_als_ctrl_commit() once the backlight accepts the update so paused/ignored updates retry cleanly. */
-static inline int sheng_als_ctrl_step(ShengAlsController *c, uint32_t mlux, uint64_t now_ms,
-                                      int32_t *out_nits_16_16, uint32_t *out_target_mnits)
+static inline int sheng_als_ctrl_step_cal(ShengAlsController *c, const ShengAlsCalibration *cal,
+                                          uint32_t mlux, uint64_t now_ms,
+                                          int32_t *out_nits_16_16, uint32_t *out_target_mnits)
 {
     if (!c || !out_nits_16_16) return 0;
-    const uint32_t raw_mnits = sheng_als_curve_mnits(mlux);
+    const uint32_t raw_mnits = sheng_als_curve_mnits_with_cal(cal, mlux);
     if (!c->initialized) {
         c->initialized = 1;
         c->smoothed_mnits = raw_mnits;
@@ -419,6 +610,12 @@ static inline int sheng_als_ctrl_step(ShengAlsController *c, uint32_t mlux, uint
     if (out_target_mnits) *out_target_mnits = target;
     *out_nits_16_16 = (int32_t)(((uint64_t)target << 16) / 1000u);
     return 1;
+}
+
+static inline int sheng_als_ctrl_step(ShengAlsController *c, uint32_t mlux, uint64_t now_ms,
+                                      int32_t *out_nits_16_16, uint32_t *out_target_mnits)
+{
+    return sheng_als_ctrl_step_cal(c, (const ShengAlsCalibration *)0, mlux, now_ms, out_nits_16_16, out_target_mnits);
 }
 
 static inline void sheng_als_ctrl_commit(ShengAlsController *c, uint32_t target_mnits)

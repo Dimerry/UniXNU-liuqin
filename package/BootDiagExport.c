@@ -240,6 +240,9 @@ extern char native_slpi_miss[96] __attribute__((weak_import));
 extern volatile int32_t native_slpi_orient __attribute__((weak_import));
 extern volatile uint32_t native_slpi_orient_seq __attribute__((weak_import));
 extern volatile int32_t native_als_auto __attribute__((weak_import));
+extern void sheng_als_reset_calibration(void) __attribute__((weak_import));
+extern int sheng_als_cal_get(char *buf, size_t cap) __attribute__((weak_import));
+extern int sheng_als_cal_set(const char *text) __attribute__((weak_import));
 extern volatile uint32_t native_backlight_als_stats[4] __attribute__((weak_import));
 extern volatile int32_t native_backlight_stats[16] __attribute__((weak_import));
 extern volatile uint32_t native_touch_rot __attribute__((weak_import));
@@ -294,10 +297,29 @@ static int liuqin_als_auto_rw SYSCTL_HANDLER_ARGS {
   const int rc = sysctl_handle_int(oidp, &v, 0, req);
   if (rc || !req->newptr) return rc;
   __atomic_store_n(&native_als_auto, v ? 1 : 0, __ATOMIC_RELEASE);
+  if (!v && &sheng_als_reset_calibration) sheng_als_reset_calibration();
   return 0;
 }
 static const char d_als_auto[] BDE_DC = "Enable (1) or disable (0) SLPI auto-brightness";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_als_auto, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_als_auto_rw, "I", d_als_auto);
+
+static int liuqin_als_cal_rw SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!&sheng_als_cal_get || !&sheng_als_cal_set) return ENOENT;
+  char buf[256];
+  if (req->newptr) {
+    if (req->newlen >= sizeof buf) return EINVAL;
+    int error = SYSCTL_IN(req, buf, req->newlen);
+    if (error) return error;
+    buf[req->newlen] = 0;
+    return sheng_als_cal_set(buf) == 0 ? 0 : EINVAL;
+  }
+  const int n = sheng_als_cal_get(buf, sizeof buf);
+  if (n < 0) return EINVAL;
+  return SYSCTL_OUT(req, buf, (size_t)n + 1u);
+}
+static const char d_als_cal[] BDE_DC = "Auto-brightness manual calibration points (mlux:mnits;...)";
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_als_cal, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_als_cal_rw, "A", d_als_cal);
 
 static int liuqin_touch_rot_rw SYSCTL_HANDLER_ARGS {
 #pragma unused(arg1, arg2)

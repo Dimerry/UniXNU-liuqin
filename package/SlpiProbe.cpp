@@ -8,6 +8,7 @@
 // Shares SMEM TCSR mutex and AOSS QMP mailbox with AdspProbe.cpp (which already votes lcx/lmx).
 // Boot arg: slpi=0 disables; default is slpi=4 (full bring-up + continuous accel/ALS telemetry).
 #include <IOKit/IOLib.h>
+#include <IOKit/IOLocks.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
@@ -101,9 +102,23 @@ static bool gHaveAlsSample = false;
 static uint64_t gLastAlsTickMs = 0;
 static int32_t gLastAlsAutoSeen = -1;
 static uint32_t gAlsManualSeen;
+static ShengAlsCalibration gAlsCalibration;
+static IOSimpleLock *gAlsCalibrationLock;
+static uint32_t gAlsCalibrationEpoch;
+static uint32_t gAlsCalibrationSeen;
 static bool gSlpiFlat = false;
 static int32_t gOrientCandidate = -1;
 static uint64_t gOrientCandidateSince = 0;
+
+static void alsCalLock(void) { if (gAlsCalibrationLock) IOSimpleLockLock(gAlsCalibrationLock); }
+static void alsCalUnlock(void) { if (gAlsCalibrationLock) IOSimpleLockUnlock(gAlsCalibrationLock); }
+
+static void resetAlsCalibration(void) {
+    alsCalLock();
+    sheng_als_cal_init(&gAlsCalibration);
+    __atomic_fetch_add(&gAlsCalibrationEpoch, 1u, __ATOMIC_RELEASE);
+    alsCalUnlock();
+}
 
 static void alsControlStep(uint64_t now) {
     if (!gHaveAlsSample || !&sheng_backlight_set_als_nits) return;
@@ -113,6 +128,10 @@ static void alsControlStep(uint64_t now) {
     }
     gLastAlsTickMs = now;
     const int32_t autoOn = &native_als_auto ? __atomic_load_n(&native_als_auto, __ATOMIC_ACQUIRE) : 1;
+    if (autoOn == 0 && gLastAlsAutoSeen > 0) {
+        // Turning Auto-Brightness off clears the learned brightness/lux points.
+        resetAlsCalibration();
+    }
     if (gLastAlsAutoSeen == 0 && autoOn != 0) {
         // User just re-enabled Auto-Brightness: snap to the current curve and clear the pause.
         gAlsCtrl.initialized = 0;
@@ -124,13 +143,25 @@ static void alsControlStep(uint64_t now) {
     const uint32_t epoch = __atomic_load_n(&gAlsManualEpoch, __ATOMIC_ACQUIRE);
     if (epoch != gAlsManualSeen) {
         gAlsManualSeen = epoch;
+        gAlsCtrl.initialized = 0;
+        gAlsCtrl.last_target_mnits = 0u;
+    }
+    const uint32_t calEpoch = __atomic_load_n(&gAlsCalibrationEpoch, __ATOMIC_ACQUIRE);
+    if (calEpoch != gAlsCalibrationSeen) {
+        gAlsCalibrationSeen = calEpoch;
+        gAlsCtrl.initialized = 0;
         gAlsCtrl.last_target_mnits = 0u;
     }
     if (!autoOn) return;
 
+    ShengAlsCalibration cal;
+    alsCalLock();
+    cal = gAlsCalibration;
+    alsCalUnlock();
+
     int32_t nits16 = 0;
     uint32_t targetMnits = 0;
-    if (sheng_als_ctrl_step(&gAlsCtrl, gLastAlsMlux, now, &nits16, &targetMnits)) {
+    if (sheng_als_ctrl_step_cal(&gAlsCtrl, &cal, gLastAlsMlux, now, &nits16, &targetMnits)) {
         if (sheng_backlight_set_als_nits(nits16)) {
             sheng_als_ctrl_commit(&gAlsCtrl, targetMnits);
         }
@@ -1303,10 +1334,44 @@ extern "C" void sheng_als_target_reset(void) {
     __atomic_fetch_add(&gAlsManualEpoch, 1u, __ATOMIC_RELEASE);
 }
 
+extern "C" void sheng_als_reset_calibration(void) {
+    resetAlsCalibration();
+}
+
+extern "C" void sheng_als_manual_adjust(uint32_t mnits) {
+    if (!gHaveAlsSample) return;
+    if (&native_als_auto && __atomic_load_n(&native_als_auto, __ATOMIC_ACQUIRE) == 0) return;
+    alsCalLock();
+    if (sheng_als_cal_add(&gAlsCalibration, gLastAlsMlux, mnits) == 0) {
+        __atomic_fetch_add(&gAlsCalibrationEpoch, 1u, __ATOMIC_RELEASE);
+    }
+    alsCalUnlock();
+}
+
+extern "C" int sheng_als_cal_get(char *buf, size_t cap) {
+    if (!buf || cap == 0u) return -1;
+    ShengAlsCalibration copy;
+    alsCalLock();
+    copy = gAlsCalibration;
+    alsCalUnlock();
+    return sheng_als_cal_to_text(&copy, buf, cap);
+}
+
+extern "C" int sheng_als_cal_set(const char *text) {
+    ShengAlsCalibration parsed;
+    if (sheng_als_cal_from_text(&parsed, text) != 0) return -1;
+    alsCalLock();
+    gAlsCalibration = parsed;
+    __atomic_fetch_add(&gAlsCalibrationEpoch, 1u, __ATOMIC_RELEASE);
+    alsCalUnlock();
+    return 0;
+}
+
 extern "C" void sheng_slpi_probe(void) {
     unsigned mode = 4;  // default on in fix/screen-rotation-slpi; slpi=0 disables
     (void)PE_parse_boot_argn("slpi", &mode, sizeof mode);
     if (!mode || native_slpi_stats[0]) return;
+    if (!gAlsCalibrationLock) gAlsCalibrationLock = IOSimpleLockAlloc();
     gSlpiMode = mode;
     thread_t thread = nullptr;
     if (kernel_thread_start(slpiThread, nullptr, &thread) != KERN_SUCCESS) {

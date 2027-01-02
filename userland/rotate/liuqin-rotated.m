@@ -57,6 +57,20 @@ static bool writeSysctlInt(const char *name, int v) {
     return sysctlbyname(name, NULL, NULL, &v, sizeof v) == 0;
 }
 
+static bool readSysctlString(const char *name, char *out, size_t cap) {
+    if (!out || cap == 0) return false;
+    size_t size = cap;
+    if (sysctlbyname(name, out, &size, NULL, 0) != 0) return false;
+    if (size >= cap) size = cap - 1;
+    out[size] = 0;
+    return true;
+}
+
+static bool writeSysctlString(const char *name, const char *value) {
+    if (!value) value = "";
+    return sysctlbyname(name, NULL, NULL, (void *)value, strlen(value) + 1) == 0;
+}
+
 static CGDirectDisplayID builtinDisplay(void) {
     CGDirectDisplayID ids[8];
     uint32_t n = 0;
@@ -261,6 +275,12 @@ static void prefSetBool(CFStringRef key, bool value) {
     CFPreferencesAppSynchronize(ROT_DOMAIN);
 }
 
+static void prefSetString(CFStringRef key, NSString *value) {
+    if (value && value.length > 0) CFPreferencesSetAppValue(key, (__bridge CFPropertyListRef)value, ROT_DOMAIN);
+    else CFPreferencesSetAppValue(key, NULL, ROT_DOMAIN);
+    CFPreferencesAppSynchronize(ROT_DOMAIN);
+}
+
 static NSString *prefString(CFStringRef key) {
     CFPreferencesAppSynchronize(ROT_DOMAIN);
     CFPropertyListRef value = CFPreferencesCopyAppValue(key, ROT_DOMAIN);
@@ -330,16 +350,38 @@ static bool isDisabledByBootArg(void) {
     return hasBootArg("liuqin-rotate=0");
 }
 
+static void syncAlsCalibrationFromKernel(void) {
+    char current[192] = {};
+    if (!readSysctlString("kern.liuqin_als_cal", current, sizeof current)) return;
+    if (!current[0]) return;
+    NSString *kernel = [NSString stringWithUTF8String:current];
+    if (!kernel || kernel.length == 0) return;
+    NSString *saved = prefString(CFSTR("AutoBrightnessCalibration"));
+    if (saved && [saved isEqualToString:kernel]) return;
+    prefSetString(CFSTR("AutoBrightnessCalibration"), kernel);
+    note("saved auto-brightness calibration: %s", kernel.UTF8String);
+}
+
 static void syncAutoBrightness(int *lastApplied) {
     if (hasBootArg("als-auto=0")) {
         *lastApplied = 0;
         return;
     }
-    int want = isAutoBrightnessEnabled() ? 1 : 0;
-    if (*lastApplied == want) return;
-    if (writeSysctlInt("kern.liuqin_als_auto", want)) {
-        *lastApplied = want;
-        note("auto-brightness -> %d", want);
+    const int want = isAutoBrightnessEnabled() ? 1 : 0;
+    if (*lastApplied == want) {
+        if (want == 1) syncAlsCalibrationFromKernel();
+        return;
+    }
+    if (!writeSysctlInt("kern.liuqin_als_auto", want)) return;
+    *lastApplied = want;
+    if (want == 0) {
+        prefSetString(CFSTR("AutoBrightnessCalibration"), nil);
+        writeSysctlString("kern.liuqin_als_cal", "");
+        note("auto-brightness -> 0 (calibration reset)");
+    } else {
+        NSString *saved = prefString(CFSTR("AutoBrightnessCalibration"));
+        writeSysctlString("kern.liuqin_als_cal", saved ? saved.UTF8String : "");
+        note("auto-brightness -> 1");
     }
 }
 
