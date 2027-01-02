@@ -398,15 +398,28 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
         return &native_ufs_dpu_map && &native_ufs_dpu_state && (native_ufs_dpu_state >> 31);
     }
 
+    // Whether it is memory at all: one word of each MiB, different everywhere, is there when all are written. Leaves them black.
+    bool plainKeeps() {
+        volatile uint32_t *word = reinterpret_cast<volatile uint32_t *>(plainMap->getVirtualAddress());
+        constexpr uint32_t kStep = 0x100000u / sizeof(uint32_t), kWords = 2u * kExtPlainEach / sizeof(uint32_t);
+        bool kept = true;
+        for (uint32_t i = 0; i < kWords; i += kStep) word[i] = 0x5a5a0000u ^ i;
+        __asm__ volatile("dsb sy" ::: "memory");
+        for (uint32_t i = 0; i < kWords; i += kStep) kept &= word[i] == (0x5a5a0000u ^ i);
+        for (uint32_t i = 0; i < kWords; i += kStep) word[i] = 0u;
+        __asm__ volatile("dsb sy" ::: "memory");
+        return kept;
+    }
+
     void takePlainBuffers() {
         if (plainBytes || translated()) return;
         if (!&native_ufs_dpu_smmu || !sheng_dp_smmu_untranslated(native_ufs_dpu_smmu)) {
             IOLog("sheng ext: the display's stream is not known to be untranslated, no buffers\n");
             return;
         }
-        // Not one page of it may be the kernel's, and the page below must be: else this is another memory map (the 8 GB one keeps the
-        // whole low bank back, and nobody has tried this memory there).
-        bool ours = pmap_valid_page(static_cast<ppnum_t>(atop(kExtPlainBase - PAGE_SIZE)));
+        // Not one page of it may be the kernel's. board.toml keeps it back on the tablets with 12 and 16 GB. With 8 GB the kernel has no
+        // memory below 4 GiB at all; this is ordinary memory there too, inside the "HLOS High" range that the 8 GB table leaves out.
+        bool ours = true;
         for (uint32_t at = 0; ours && at < 2u * kExtPlainEach; at += static_cast<uint32_t>(PAGE_SIZE)) {
             ours = !pmap_valid_page(static_cast<ppnum_t>(atop(kExtPlainBase + at)));
         }
@@ -417,11 +430,10 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
             // Black, also in memory, before the display ever reads them.
             bzero(reinterpret_cast<void *>(plainMap->getVirtualAddress()), 2u * kExtPlainEach);
             __asm__ volatile("dsb sy" ::: "memory");
-            plainBytes = kExtPlainEach;
-        } else {
-            OSSafeReleaseNULL(plainMap);
+            if (plainKeeps()) plainBytes = kExtPlainEach;
         }
-        IOLog("sheng ext: two buffers of %u bytes at %x, memory %s\n", plainBytes, kExtPlainBase, ours ? "kept back" : "not kept back");
+        if (!plainBytes) OSSafeReleaseNULL(plainMap);
+        IOLog("sheng ext: two buffers of %u bytes at %x, memory %s\n", plainBytes, kExtPlainBase, !ours ? "the kernel's" : plainBytes ? "kept back" : "keeps nothing");
     }
     // Frames go to the buffer that is not on the screen: a swap is only begun once the one before it has been latched.
     void turnPlain() {

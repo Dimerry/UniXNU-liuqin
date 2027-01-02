@@ -506,13 +506,17 @@ int main() {
 with tempfile.TemporaryDirectory() as tmp:
     t = Path(tmp)
     (t / 'plain.inc').write_text('\n\n'.join(extract_brace_block(ext_src, signature) for signature in (
-        'static bool translated()', 'void takePlainBuffers()', 'void turnPlain()')))
+        'static bool translated()', 'bool plainKeeps()', 'void takePlainBuffers()', 'void turnPlain()')))
     values = {name: int(re.search(rf'^constexpr uint32_t {name} = (0x[0-9A-Fa-f]+)u;', ext_src, re.M)[1], 16) for name in ('kExtPlainBase', 'kExtPlainEach')}
     kept = [tuple(int(part, 16) for part in item) for item in
             re.findall(r'"(0x[0-9A-Fa-f]+):(0x[0-9A-Fa-f]+)"', re.search(r'"owned_memory_outside_reserved" = \[(.*?)\]', (ROOT / 'board.toml').read_text(), re.S)[1])]
     assert any(base <= values['kExtPlainBase'] and values['kExtPlainBase'] + 2 * values['kExtPlainEach'] <= base + size for base, size in kept), \
         'board.toml does not keep the external display\'s buffers back'
-    assert not any(base < values['kExtPlainBase'] <= base + size for base, size in kept), 'the page below the buffers must be the kernel\'s'
+    # With 8 GB the kernel has nothing below 4 GiB, and none of what the table does name there may lie in the buffers.
+    low8 = [(int(a, 16), int(n, 16)) for a, n in re.findall(r'\{"[^"]+",\s*(0x[0-9A-Fa-f]+),\s*(0x[0-9A-Fa-f]+),\s*AddMem',
+                                                          (ROOT / 'variants/8gb/MemoryMapLib.c').read_text())]
+    assert low8 and not any(base < values['kExtPlainBase'] + 2 * values['kExtPlainEach'] and values['kExtPlainBase'] < base + size for base, size in low8), \
+        'the 8 GB memory map uses the external display\'s buffers'
     ensure = extract_brace_block(ext_src, 'bool ensureScratch(')
     first = ensure[:ensure.index('        if (!&native_ufs_dpu_map')] + '        return false;\n    }\n'
     (t / 'ensure.inc').write_text(first)
@@ -521,6 +525,8 @@ with tempfile.TemporaryDirectory() as tmp:
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <sys/mman.h>
+#include <unistd.h>
 #include "ShengDpCore.h"
 using ppnum_t = uint32_t;
 constexpr uint64_t PAGE_SIZE = 16384;
@@ -531,14 +537,14 @@ constexpr unsigned kIOMapAnywhere = 1, kIOMapWriteCombineCache = 0x400;
 #define volatile(...)
 static void IOLog(const char *, ...) {}
 static uint64_t gKeptFrom = kBase, gKeptTo = kBase + 2ull * kEach;
-static bool gLow = true, gMapFails;
+static bool gLow = true, gMapFails, gNoMemory;
 static int gAlive;
 static int pmap_valid_page(ppnum_t p) {const uint64_t a = p * PAGE_SIZE; return gLow && !(a >= gKeptFrom && a < gKeptTo);}
 struct IOMemoryMap {
-    uint64_t len; void *bytes;
+    uint64_t len; void *bytes; bool mapped;
     uint64_t getVirtualAddress() {return reinterpret_cast<uint64_t>(bytes);}
     uint64_t getLength() {return len;}
-    void release() {--gAlive; free(bytes); delete this;}
+    void release() {--gAlive; if (mapped) munmap(bytes, len); else free(bytes); delete this;}
 };
 struct IODeviceMemory {
     uint64_t len;
@@ -547,7 +553,17 @@ struct IODeviceMemory {
         assert(how == (kIOMapAnywhere | kIOMapWriteCombineCache));
         if (gMapFails) return nullptr;
         ++gAlive;
-        auto *m = new IOMemoryMap{len, malloc(len)};
+        // No memory: every MiB is the same one, so that only the last word written stays.
+        void *bytes = nullptr;
+        if (gNoMemory) {
+            FILE *one = tmpfile();
+            assert(one && !ftruncate(fileno(one), 0x100000));
+            bytes = mmap(nullptr, len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            for (uint64_t i = 0; i < len; i += 0x100000)
+                assert(mmap(static_cast<char *>(bytes) + i, 0x100000, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fileno(one), 0) != MAP_FAILED);
+            fclose(one);
+        }
+        auto *m = new IOMemoryMap{len, bytes ? bytes : malloc(len), bytes != nullptr};
         memset(m->bytes, 0xa5, len);
         return m;
     }
@@ -587,7 +603,11 @@ int main() {
         d.takePlainBuffers(); assert(gAlive == 1);                      // once
     }
     assert(!gAlive);
-    gLow = false; assert(none()); gLow = true;                          // a memory map that keeps the whole low bank back
+    gLow = false;                                                       // 8 GB: the kernel has nothing below 4 GiB
+    {Display d; d.takePlainBuffers(); assert(d.plainBytes == kEach && gAlive == 1 && d.ensureScratch(3840, 2160));}
+    assert(!gAlive);
+    gLow = true;
+    gNoMemory = true; assert(none()); gNoMemory = false;
     gKeptTo -= PAGE_SIZE; assert(none()); gKeptTo += PAGE_SIZE;         // the last page is the kernel's
     gKeptFrom += PAGE_SIZE; assert(none()); gKeptFrom -= PAGE_SIZE;
     gMapFails = true; assert(none());
