@@ -18,7 +18,6 @@
 #include <mach/mach_time.h>
 extern kmod_info_t g_kernel_kmod_info;
 extern "C" void native_hid_static_init(void) __asm__("__GLOBAL__sub_I_NativeHidInput.cpp");
-extern "C" void native_pen_service_static_init(void) __asm__("__GLOBAL__sub_I_LiuqinPenService.cpp");
 extern "C" IOService *native_hid_input_allocate(void);
 extern "C" IOService *native_hid_touch_allocate(void);
 // LiuqinPen.cpp: the pen as a graphics tablet.
@@ -280,17 +279,6 @@ void native_hid_input_probe(void) {
                         bool touchStarted=touch && touch->metaCast("IOHIDDevice") && touch->init() && touch->attach(resource) && touch->start(resource);
                         if(!touchStarted && touch){touch->detach(resource);OSSafeReleaseNULL(touch);}
                         IOLog("[hid] touch digitizer %s\n",touchStarted?"published":"did not start");
-                        unsigned penWanted=1;
-                        PE_parse_boot_argn("touch-pen",&penWanted,sizeof(penWanted));
-                        if(penWanted && native_hid_class_sizes[2]==200) {
-                            IOService *pen=native_pen_service_allocate();
-                            bool penStarted=pen && pen->metaCast("IOHIDEventService") && pen->init() && pen->attach(resource) && pen->start(resource);
-                            if(!penStarted && pen){pen->detach(resource);OSSafeReleaseNULL(pen);}
-                            IOLog("[hid] stylus NXEventExt service %s (size=%u)\n",penStarted?"published":"did not start",native_hid_class_sizes[2]);
-                        } else if(penWanted) {
-                            IOLog("[hid] stylus NXEventExt skipped: IOHIDEventService size=%u != 200\n",native_hid_class_sizes[2]);
-                        }
-                    }
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
                     unsigned penWanted=1;
                     PE_parse_boot_argn("touch-pen",&penWanted,sizeof(penWanted));

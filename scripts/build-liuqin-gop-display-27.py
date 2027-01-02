@@ -718,91 +718,6 @@ input_objects = [hid_late, keyboard_late, pen_late, OUT / 'hid-bindings.o', OUT 
     [SRC / (stem + '.o') for stem in ('TouchProbe', 'ButtonProbe', 'GeniSpi', 'NvtProtocol', 'NvtTouchCore', 'NvtFirmware')]
 print(f'HID: {len(hid_bindings)} original IOHIDDevice bindings, vtables {hid_vtables} match the original diversities')
 
-# Native macOS IOHIDEventService graphics-tablet stylus service (LiuqinPenService.cpp):
-# emits NXEventExt (left/right click, double-click, drag, hover, proximity, 16-bit 4096-level pressure & tilt).
-pen_abi_path = Path(__file__).resolve().with_name(f'hid-event-service-{BUILD}.json')
-if MACOS and pen_abi_path.is_file():
-    PEN_DIR = OUT / 'pen'
-    PEN_DIR.mkdir(exist_ok=True)
-    pen_macsdk = Path(os.environ.get('UNIXNU_MACOS_SDK') or
-                      run(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip())
-    pen_khdrs = pen_macsdk / 'System/Library/Frameworks/Kernel.framework/Headers'
-    pen_inc = PEN_DIR / 'sdk-hdrs'
-    (pen_inc / 'IOKit').mkdir(parents=True, exist_ok=True)
-    for sub in ('IOKit/hidevent', 'IOKit/hidsystem', 'HIDDriverKit'):
-        dst = pen_inc / sub
-        if dst.exists() or dst.is_symlink():
-            dst.unlink()
-        dst.symlink_to(pen_khdrs / sub)
-    tc_dst = pen_inc / 'TargetConditionals.h'
-    if tc_dst.exists() or tc_dst.is_symlink():
-        tc_dst.unlink()
-    tc_dst.symlink_to(pen_macsdk / 'usr/include/TargetConditionals.h')
-
-    pen_command, pi = [], 0
-    while pi < len(hid_command):
-        val = hid_command[pi]
-        if val == hid_source:
-            pen_command.append(str(ROOT / 'kits/sheng/LiuqinPenService.cpp'))
-        elif val in ('-o', '-MF'):
-            pen_command += [val, str(PEN_DIR / ('LiuqinPenService.o' if val == '-o' else 'LiuqinPenService.d'))]
-            pi += 1
-        elif val != '-DNATIVE_HID_SOURCE_API=1':
-            pen_command.append(val)
-        pi += 1
-    pen_command += ['-I', str(pen_inc), '-I', str(ROOT / 'kits/sheng'), '-Wno-deprecated-declarations', '-Wno-incompatible-sysroot']
-    run(pen_command, cwd=r['directory'])
-
-    pen_abi = json.loads(pen_abi_path.read_text())
-    pen_slots = [(int(t, 16), int(d, 16)) for t, d in pen_abi['slots']]
-    pen_pure = {i for i, (t, _) in enumerate(pen_slots) if t == PURE_TARGET}
-    pen_bindings = {n: int(v, 16) + slide for n, v in pen_abi['bindings'].items()}
-    pen_by_div = {}
-    for i, (_, d) in enumerate(pen_slots):
-        pen_by_div.setdefault(d, []).append(i)
-    pen_raw = (PEN_DIR / 'LiuqinPenService.o').read_bytes()
-    pen_found = object_symbols(pen_raw)
-    pen_vtables = [n for n, _, k in pen_found if n.startswith('__ZTV') and k != 1 and '9MetaClassE' not in n]
-    pen_slot_of = {}
-    for vt_name in pen_vtables:
-        for i, entry in enumerate(object_vtable(pen_raw, pen_found, vt_name, len(pen_slots))):
-            if entry and '17IOHIDEventService' in entry[0]:
-                require(pen_slot_of.setdefault(entry[0], i) == i, f'{entry[0]}: one slot in every owned vtable')
-    for name in sorted({n for n, _, k in pen_found if k == 1 and ('17IOHIDEventService' in n)} - set(pen_bindings)):
-        if name in pen_slot_of:
-            slot = pen_slot_of[name]
-        else:
-            matches = pen_by_div.get(discriminator(name[1:]), [])
-            require(len(matches) == 1, f'{name}: one original IOHIDEventService slot with its discriminator')
-            slot = matches[0]
-        require(slot not in pen_pure, f'{name}: not an abstract original slot')
-        pen_bindings[name] = pen_slots[slot][0] + slide
-    for vt_name in pen_vtables:
-        entries = object_vtable(pen_raw, pen_found, vt_name, len(pen_slots))
-        require(all(entries), f'{vt_name}: at least the {len(pen_slots)} IOHIDEventService entries')
-        for i, (name, word) in enumerate(entries):
-            require(word >> 63 and word >> 48 & 1 and word >> 49 & 3 == 0 and (word >> 32) & 0xffff == pen_slots[i][1],
-                    f'{vt_name} slot {i} ({name}) signed with the original diversity {pen_slots[i][1]:#x}')
-            if '17IOHIDEventService' in name:
-                require(pen_bindings.get(name) == pen_slots[i][0] + slide, f'{vt_name} slot {i} ({name}) is the original entry')
-    PEN_DATA = {'__ZN17IOHIDEventService10gMetaClassE', '__ZTV17IOHIDEventService'}
-    pen_text, pen_addresses = '.text\n.p2align 2\n', ''
-    for name, va in sorted(pen_bindings.items()):
-        if name in PEN_DATA:
-            pen_addresses += f'.globl {name}\n.set {name}, {va:#x}\n'
-        else:
-            pen_addresses += f'.globl {name}.original\n.set {name}.original, {va:#x}\n'
-            pen_text += f'.globl {name}\n{name}:\n bti c\n b {name}.original\n'
-    (PEN_DIR / 'pen-bindings.S').write_text(pen_text)
-    (PEN_DIR / 'pen-addresses.S').write_text(pen_addresses)
-    for stem in ('pen-bindings', 'pen-addresses'):
-        run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', PEN_DIR / (stem + '.S'), '-o', PEN_DIR / (stem + '.o')])
-    pen_late = PEN_DIR / 'LiuqinPenService.late.o'
-    run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_LiuqinPenService.cpp',
-         PEN_DIR / 'LiuqinPenService.o', pen_late])
-    input_objects += [pen_late, PEN_DIR / 'pen-bindings.o', PEN_DIR / 'pen-addresses.o']
-    print(f'PEN: {len(pen_bindings)} original IOHIDEventService bindings, vtables {pen_vtables} match all {len(pen_slots)} original diversities')
-
 # Board drivers: SM8475 EPSS CPUFreq, KTZ8866 Backlight, DPU timing probe, PMK8350 RTC, ADSP+Battery, USB OTG, and TM touch fallback.
 board_dir = OUT / 'board'
 board_dir.mkdir(exist_ok=True)
@@ -831,7 +746,7 @@ if (BLUETOOTH / 'include/qbt.h').is_file():
 battery_sources = {
     'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
     'ShengChargeAuth': ('ShengChargeAuth.c', 'ShengChargeAuth.h'),
-    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'ShengChargeAuth.h', 'BatteryReserve.h', 'ConnectorTemp.h', 'LiuqinStatus.h', 'PenChargeDecode.h'),
+    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'ShengChargeAuth.h', 'BatteryReserve.h', 'ConnectorTemp.h', 'LiuqinStatus.h'),
 }
 battery_revisions = {
     stem: f"liuqin-{stem}-" + hashlib.sha256(

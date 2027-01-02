@@ -33,7 +33,6 @@ extern "C" {
 #include "ShengBattmgr.h"
 #include "ShengChargeAuth.h"
 #include "LiuqinStatus.h"
-#include "PenChargeDecode.h"
 }
 #include "BatteryReserve.h"
 #include "ConnectorTemp.h"
