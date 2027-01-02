@@ -175,7 +175,20 @@
  		is_prb_rsp = ieee80211_is_probe_resp(hdr->frame_control);
  		ret = ath11k_mac_mgmt_tx(ar, skb, is_prb_rsp);
  		if (ret) {
-@@ -9744,8 +9764,11 @@
+@@ -6693,6 +6713,12 @@
+ 		goto err;
+ 	}
+ 
++	/* Not with every start: this interface opens anew with each join, and AWDL may have its own selection on the rings. */
++	if (pong_rx_unasked) {
++		ret = pong_awdl_rx_filter(ar, 0);
++		ath11k_info(ab, "receive rings: the station's own frames asked for: %d\n", ret);
++	}
++
+ 	ret = ath11k_wmi_pdev_set_param(ar, WMI_PDEV_PARAM_MESH_MCAST_ENABLE,
+ 					1, pdev->pdev_id);
+ 
+@@ -9744,8 +9770,11 @@
  	struct ath11k *ar = hw->priv;
  	struct ath11k_vif *arvif = ath11k_vif_to_arvif(vif);
  	struct scan_req_params *arg;
@@ -187,7 +200,7 @@
  
  	mutex_lock(&ar->conf_mutex);
  
-@@ -9797,6 +9820,8 @@
+@@ -9797,6 +9826,8 @@
  	arg->max_scan_time = scan_time_msec;
  	arg->scan_f_passive = 1;
  	arg->burst_duration = duration;
@@ -196,7 +209,7 @@
  
  	if (!ar->ab->hw_params.single_pdev_only)
  		arg->scan_f_filter_prb_req = 1;
-@@ -9811,6 +9836,16 @@
+@@ -9811,6 +9842,16 @@
  		goto free_chan_list;
  	}
  
@@ -213,7 +226,7 @@
  	ret = wait_for_completion_timeout(&ar->scan.on_channel, 3 * HZ);
  	if (ret == 0) {
  		ath11k_warn(ar->ab, "failed to switch to channel for roc scan\n");
-@@ -10485,6 +10520,9 @@
+@@ -10485,6 +10526,9 @@
  	struct ath11k_pdev *pdev;
  	int i;
  
@@ -223,7 +236,7 @@
  	for (i = 0; i < ab->num_radios; i++) {
  		pdev = &ab->pdevs[i];
  		ar = pdev->ar;
-@@ -10791,6 +10829,7 @@
+@@ -10791,6 +10835,7 @@
  
  		init_waitqueue_head(&ar->txmgmt_empty_waitq);
  	}

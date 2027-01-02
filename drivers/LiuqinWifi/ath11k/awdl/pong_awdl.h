@@ -13,6 +13,7 @@ struct napi_struct;
 /* dp_rx.c */
 int pong_awdl_process_rxdma(struct ath11k_base *ab, int mac_id, struct napi_struct *napi, int budget);
 int pong_awdl_rx_filter(struct ath11k *ar, int mode);
+extern bool pong_rx_unasked;	/* the firmware has not been told yet what the receive rings are to get */
 /* mac.c */
 void pong_awdl_halt(struct ath11k *ar);
 #endif

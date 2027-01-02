@@ -369,8 +369,12 @@ int pong_awdl_process_rxdma(struct ath11k_base *ab, int mac_id, struct napi_stru
 }
 
 /* What the chip's receive rings are to be given. Mode 0: the station's own frames, as without AWDL. 1: action frames of any network too.
- * 2: and data frames of others. ath11k never sends a selection for the buffer ring, so the firmware's own holds until the first mode above
- * 0; mode 0 is that of Qualcomm's driver for this chip (dp_rxdma_ring_sel_cfg_li). */
+ * 2: and data frames of others. Mode 0 is that of Qualcomm's driver for this chip (dp_rxdma_ring_sel_cfg_li), which sends it at the start.
+ * ath11k never sends one for the buffer ring, so the firmware's own held until AWDL was on for the first time. On some networks the
+ * firmware then keeps the frames to everybody to itself (issue 39), so mac.c now sends mode 0 once after each start of the firmware:
+ * whether that is the reason has not been shown yet. */
+bool pong_rx_unasked = true;
+
 int pong_awdl_rx_filter(struct ath11k *ar, int mode)
 {
 	static bool changed;
@@ -399,7 +403,7 @@ int pong_awdl_rx_filter(struct ath11k *ar, int mode)
 	struct htt_rx_ring_tlv_filter status = ath11k_mac_mon_status_filter_default;
 	int i, ret;
 
-	if (mode <= 0 && !changed)
+	if (mode <= 0 && !changed && !pong_rx_unasked)
 		return 0;
 	if (mode > 0) {
 		status = (struct htt_rx_ring_tlv_filter) {
@@ -435,5 +439,6 @@ int pong_awdl_rx_filter(struct ath11k *ar, int mode)
 			return ret;
 	}
 	changed = mode > 0;
+	pong_rx_unasked = false;
 	return 0;
 }

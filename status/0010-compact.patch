@@ -1,0 +1,269 @@
+diff --git a/resources/en.lproj/Localizable.strings b/resources/en.lproj/Localizable.strings
+index c6e267e..8ea1b0c 100644
+--- a/resources/en.lproj/Localizable.strings
++++ b/resources/en.lproj/Localizable.strings
+@@ -75,6 +75,7 @@
+ "cust.bar.network" = "Live Network";
+ "cust.bar.power" = "Power";
+ "cust.bar.powerBattery" = "Power on Battery";
++"cust.bar.compact" = "Compact Two Rows";
+ "cust.bar.netStyle" = "Net Layout";
+ "cust.bar.netSingle" = "Single Icon";
+ "cust.bar.netDual" = "Dual ↑↓";
+diff --git a/resources/zh-Hans.lproj/Localizable.strings b/resources/zh-Hans.lproj/Localizable.strings
+index 27a9956..0d429fc 100644
+--- a/resources/zh-Hans.lproj/Localizable.strings
++++ b/resources/zh-Hans.lproj/Localizable.strings
+@@ -75,6 +75,7 @@
+ "cust.bar.network" = "实时网速";
+ "cust.bar.power" = "功耗和输入功率";
+ "cust.bar.powerBattery" = "用电池时也显示";
++"cust.bar.compact" = "紧凑排成两行";
+ "cust.bar.netStyle" = "网速样式";
+ "cust.bar.netSingle" = "单行图标";
+ "cust.bar.netDual" = "上下行双排";
+diff --git a/resources/zh-Hant.lproj/Localizable.strings b/resources/zh-Hant.lproj/Localizable.strings
+index 33febed..d860827 100644
+--- a/resources/zh-Hant.lproj/Localizable.strings
++++ b/resources/zh-Hant.lproj/Localizable.strings
+@@ -75,6 +75,7 @@
+ "cust.bar.network" = "即時網速";
+ "cust.bar.power" = "功耗和輸入功率";
+ "cust.bar.powerBattery" = "用電池時也顯示";
++"cust.bar.compact" = "緊湊排成兩行";
+ "cust.bar.netStyle" = "網速樣式";
+ "cust.bar.netSingle" = "單行圖示";
+ "cust.bar.netDual" = "上下行雙排";
+diff --git a/src/MenuBarRenderer.m b/src/MenuBarRenderer.m
+index 99bb745..f0e91fa 100644
+--- a/src/MenuBarRenderer.m
++++ b/src/MenuBarRenderer.m
+@@ -9,6 +9,7 @@
+ static const CGFloat kBarHeight       = 22.0;
+ static const CGFloat kOuterMarginX    = 4.0;
+ static const CGFloat kItemGapX        = 11.0;
++static const CGFloat kCompactGapX     = 8.0;
+ static const CGFloat kIconTextGapX    = 4.0;
+ static const CGFloat kNetDualColWidth = 64.0;
+ static const CGFloat kUpdateGapX      = 7.0;
+@@ -103,8 +104,8 @@ static BOOL showsPower(ErhaiPrefs prefs, ErhaiPowerSample power) {
+     }
+     BOOL showCpu = prefs.flags[ErhaiFlagBarCpu], showMem = prefs.flags[ErhaiFlagBarMemory];
+     BOOL showPwr = showsPower(prefs, power);
+-    return [NSString stringWithFormat:@"U%d|ND%d|C%d:%@|M%d:%@|N%d:%d:%s:%s|P%d:%d:%@:%@",
+-            updateAvailable,
++    return [NSString stringWithFormat:@"U%d|K%d|ND%d|C%d:%@|M%d:%@|N%d:%d:%s:%s|P%d:%d:%@:%@",
++            updateAvailable, prefs.flags[ErhaiFlagBarCompact],
+             prefs.flags[ErhaiFlagBarNetDualStacked],
+             showCpu, showCpu && cpu.valid ? ErhaiPercent(cpu.totalPercent) : @"",
+             showMem, showMem && mem.valid ? ErhaiPercent(mem.usedPercent) : @"",
+@@ -174,7 +175,10 @@ static CGImageRef _Nullable createOffscreenBarImage(
+                                           scale:(CGFloat)scale
+                                        outWidth:(CGFloat *)outWidth {
+     BOOL showCpu = prefs.flags[ErhaiFlagBarCpu], showMem = prefs.flags[ErhaiFlagBarMemory];
+-    BOOL showNet = prefs.flags[ErhaiFlagBarNetwork], dual = prefs.flags[ErhaiFlagBarNetDualStacked];
++    // Compact: the processor over the memory in one column, the network in two rows, small type and gaps.
++    BOOL compact = prefs.flags[ErhaiFlagBarCompact], stackLoad = compact && showCpu && showMem;
++    BOOL showNet = prefs.flags[ErhaiFlagBarNetwork], dual = compact || prefs.flags[ErhaiFlagBarNetDualStacked];
++    CGFloat gapX = compact ? kCompactGapX : kItemGapX;
+     BOOL showPowerNow = showsPower(prefs, power);
+     // Before the rest: the menu bar holds its items by their right end, so nothing else moves.
+     NSImage *updateIcon = updateAvailable ? _updateIcon : nil;
+@@ -227,6 +231,15 @@ static CGImageRef _Nullable createOffscreenBarImage(
+     CGFloat cpuSlotW = cpuIconW + kIconTextGapX + MAX(ceil([cpuStr sizeWithAttributes:valAttrs].width), _pctW);
+     CGFloat memIconW = ceil(_memIcon.size.width);
+     CGFloat memSlotW = memIconW + kIconTextGapX + MAX(ceil([memStr sizeWithAttributes:valAttrs].width), _pctW);
++    NSString *cpuLabel = L(@"panel.cpu.title"), *memLabel = L(@"panel.mem.title");
++    CGFloat loadSlotW = 0.0;
++    if (stackLoad) {
++        NSDictionary<NSAttributedStringKey, id> *rowAttrs = @{ NSFontAttributeName: _powerDualFont };
++        CGFloat labelW = MAX([cpuLabel sizeWithAttributes:rowAttrs].width, [memLabel sizeWithAttributes:rowAttrs].width);
++        CGFloat valueW = [@"99%" sizeWithAttributes:rowAttrs].width;
++        valueW = MAX(valueW, MAX([cpuStr sizeWithAttributes:rowAttrs].width, [memStr sizeWithAttributes:rowAttrs].width));
++        loadSlotW = ceil(labelW) + kIconTextGapX + ceil(valueW);
++    }
+     CGFloat netIconW = ceil(netIcon.size.width);
+     CGFloat netSlotW = dual ? kNetDualColWidth
+                             : netIconW + 3.0 + MAX(ceil([singleNetText sizeWithAttributes:valAttrs].width), _netW);
+@@ -234,7 +247,7 @@ static CGImageRef _Nullable createOffscreenBarImage(
+     CGFloat pwrSlotW = pwrIconW + kIconTextGapX + MAX(ceil([pwrStr sizeWithAttributes:valAttrs].width), _powerW);
+     if (barDraws(power)) {
+         // At least the widest that ErhaiWatts writes below 100 W, so that the item does not jitter.
+-        NSDictionary<NSAttributedStringKey, id> *rowAttrs = inStr ? @{ NSFontAttributeName: _powerDualFont } : valAttrs;
++        NSDictionary<NSAttributedStringKey, id> *rowAttrs = inStr || compact ? @{ NSFontAttributeName: _powerDualFont } : valAttrs;
+         pwrSlotW = 0.0;
+         for (NSString *format in inStr ? @[@"panel.power.drawBadge", @"panel.power.inputBadge"] : @[@"panel.power.drawBadge"]) {
+             NSString *wide = [NSString stringWithFormat:L(format), @"9.9 W"];
+@@ -246,10 +259,15 @@ static CGImageRef _Nullable createOffscreenBarImage(
+ 
+     CGFloat totalX = kOuterMarginX + markW;
+     unsigned cols = 0;
+-    if (showCpu)      { totalX += cpuSlotW; ++cols; }
+-    if (showMem)      { if (cols++) totalX += kItemGapX; totalX += memSlotW; }
+-    if (showNet)      { if (cols++) totalX += kItemGapX; totalX += netSlotW; }
+-    if (showPowerNow) { if (cols++) totalX += kItemGapX; totalX += pwrSlotW; }
++    if (stackLoad) {
++        totalX += loadSlotW;
++        ++cols;
++    } else {
++        if (showCpu)  { totalX += cpuSlotW; ++cols; }
++        if (showMem)  { if (cols++) totalX += gapX; totalX += memSlotW; }
++    }
++    if (showNet)      { if (cols++) totalX += gapX; totalX += netSlotW; }
++    if (showPowerNow) { if (cols++) totalX += gapX; totalX += pwrSlotW; }
+     CGFloat totalWidth = ceil(totalX + kOuterMarginX);
+     if (outWidth) *outWidth = totalWidth;
+ 
+@@ -273,6 +291,9 @@ static CGImageRef _Nullable createOffscreenBarImage(
+             NSForegroundColorAttributeName: [fgColor colorWithAlphaComponent:CGColorGetAlpha(fgCG) * 0.65],
+         };
+ 
++        NSDictionary<NSAttributedStringKey, id> *powerRowAttrs =
++            @{ NSFontAttributeName: powerDualFont, NSForegroundColorAttributeName: fgColor };
++
+         drawMark(cgCtx);
+         CGFloat x = kOuterMarginX + markW;
+         unsigned drawn = 0;
+@@ -287,18 +308,27 @@ static CGImageRef _Nullable createOffscreenBarImage(
+                 [val drawAtPoint:NSMakePoint(rightEdge - vsz.width, textY) withAttributes:drawAttrs];
+             };
+ 
+-        if (showCpu) {
++        if (stackLoad) {
++            CGFloat rightEdge = x + loadSlotW;
++            [cpuLabel drawAtPoint:NSMakePoint(x, 0.0) withAttributes:powerRowAttrs];
++            [memLabel drawAtPoint:NSMakePoint(x, 10.5) withAttributes:powerRowAttrs];
++            [cpuStr drawAtPoint:NSMakePoint(rightEdge - [cpuStr sizeWithAttributes:powerRowAttrs].width, 0.0) withAttributes:powerRowAttrs];
++            [memStr drawAtPoint:NSMakePoint(rightEdge - [memStr sizeWithAttributes:powerRowAttrs].width, 10.5) withAttributes:powerRowAttrs];
++            x = rightEdge;
++            ++drawn;
++        }
++        if (showCpu && !stackLoad) {
+             drawIconText(x, cpuImg, cpuIconW, kIconTextGapX, cpuStr, x + cpuSlotW);
+             x += cpuSlotW;
+             ++drawn;
+         }
+-        if (showMem) {
+-            if (drawn++) x += kItemGapX;
++        if (showMem && !stackLoad) {
++            if (drawn++) x += gapX;
+             drawIconText(x, memImg, memIconW, kIconTextGapX, memStr, x + memSlotW);
+             x += memSlotW;
+         }
+         if (showNet) {
+-            if (drawn++) x += kItemGapX;
++            if (drawn++) x += gapX;
+             if (dual) {
+                 CGFloat rightEdge = x + kNetDualColWidth;
+                 NSString *upLine = [NSString stringWithFormat:@"↑ %@", txText];
+@@ -315,14 +345,14 @@ static CGImageRef _Nullable createOffscreenBarImage(
+             x += netSlotW;
+         }
+         if (showPowerNow) {
+-            if (drawn++) x += kItemGapX;
++            if (drawn++) x += gapX;
+             if (inStr) {
+-                NSDictionary<NSAttributedStringKey, id> *rowAttrs =
+-                    @{ NSFontAttributeName: powerDualFont, NSForegroundColorAttributeName: fgColor };
+-                [pwrStr drawAtPoint:NSMakePoint(x + pwrSlotW - [pwrStr sizeWithAttributes:rowAttrs].width, 0.0) withAttributes:rowAttrs];
+-                [inStr drawAtPoint:NSMakePoint(x + pwrSlotW - [inStr sizeWithAttributes:rowAttrs].width, 10.5) withAttributes:rowAttrs];
++                [pwrStr drawAtPoint:NSMakePoint(x + pwrSlotW - [pwrStr sizeWithAttributes:powerRowAttrs].width, 0.0) withAttributes:powerRowAttrs];
++                [inStr drawAtPoint:NSMakePoint(x + pwrSlotW - [inStr sizeWithAttributes:powerRowAttrs].width, 10.5) withAttributes:powerRowAttrs];
+             } else if (barDraws(power)) {
+-                [pwrStr drawAtPoint:NSMakePoint(x + pwrSlotW - [pwrStr sizeWithAttributes:drawAttrs].width, textY) withAttributes:drawAttrs];
++                NSDictionary<NSAttributedStringKey, id> *attrs = compact ? powerRowAttrs : drawAttrs;
++                NSSize size = [pwrStr sizeWithAttributes:attrs];
++                [pwrStr drawAtPoint:NSMakePoint(x + pwrSlotW - size.width, compact ? (kBarHeight - size.height) * 0.5 : textY) withAttributes:attrs];
+             } else {
+                 drawIconText(x, pwrIcon, pwrIconW, kIconTextGapX, pwrStr, x + pwrSlotW);
+             }
+diff --git a/src/Prefs.h b/src/Prefs.h
+index 62bcfba..4b25b9c 100644
+--- a/src/Prefs.h
++++ b/src/Prefs.h
+@@ -13,6 +13,7 @@ typedef NS_ENUM(NSUInteger, ErhaiFlag) {
+     ErhaiFlagBarPowerOnBattery,
+     ErhaiFlagBarNetDualStacked,
+     ErhaiFlagBarKeep,
++    ErhaiFlagBarCompact,
+     ErhaiFlagPanelCompute,
+     ErhaiFlagPanelNetwork,
+     ErhaiFlagPanelPower,
+diff --git a/src/Prefs.m b/src/Prefs.m
+index 2f2baac..6daf61c 100644
+--- a/src/Prefs.m
++++ b/src/Prefs.m
+@@ -14,6 +14,7 @@ static const struct {
+     [ErhaiFlagBarPowerOnBattery] = { @"ShowPowerOnBattery", YES },
+     [ErhaiFlagBarNetDualStacked] = { @"BarNetDualStacked", NO },
+     [ErhaiFlagBarKeep] = { @"KeepInMenuBar", YES },
++    [ErhaiFlagBarCompact] = { @"BarCompact", YES },
+     [ErhaiFlagPanelCompute] = { @"ShowPanelCompute", YES },
+     [ErhaiFlagPanelNetwork] = { @"ShowPanelNetwork", YES },
+     [ErhaiFlagPanelPower] = { @"ShowPanelPower", YES },
+diff --git a/src/StatusPopoverView.m b/src/StatusPopoverView.m
+index 2fc6109..3ed14d3 100644
+--- a/src/StatusPopoverView.m
++++ b/src/StatusPopoverView.m
+@@ -986,6 +986,7 @@ static const ErhaiFlagBox kBarBoxes[] = {
+     { ErhaiFlagBarNetwork, @"cust.bar.network" },
+     { ErhaiFlagBarPower, @"cust.bar.power" },
+     { ErhaiFlagBarPowerOnBattery, @"cust.bar.powerBattery" },
++    { ErhaiFlagBarCompact, @"cust.bar.compact" },
+ };
+ 
+ static const ErhaiFlagBox kPanelBoxes[] = {
+@@ -1550,7 +1551,9 @@ static NSTextField *addTileFooter(NSView *card, CGFloat width, NSTextField *__st
+         box.state = prefs.flags[box.tag] ? NSControlStateValueOn : NSControlStateValueOff;
+         if (box.tag == ErhaiFlagBarPowerOnBattery) box.enabled = prefs.flags[ErhaiFlagBarPower];
+     }
+-    _segNetStyle.selectedSegment = prefs.flags[ErhaiFlagBarNetDualStacked] ? 1 : 0;
++    // The compact menu bar always has the network in two rows.
++    _segNetStyle.selectedSegment = prefs.flags[ErhaiFlagBarNetDualStacked] || prefs.flags[ErhaiFlagBarCompact] ? 1 : 0;
++    _segNetStyle.enabled = !prefs.flags[ErhaiFlagBarCompact];
+     for (NSUInteger i = 0; i < kErhaiRefreshChoiceCount; ++i) {
+         if (kErhaiRefreshChoices[i] == prefs.refreshSec) _segRefresh.selectedSegment = (NSInteger)i;
+     }
+diff --git a/tests/popover_test.m b/tests/popover_test.m
+index ec13bd4..577c634 100644
+--- a/tests/popover_test.m
++++ b/tests/popover_test.m
+@@ -418,6 +418,30 @@ static void testUpdateMark(void) {
+         isEqual:[renderer signatureForPrefs:all cpu:cpu memory:mem network:net power:power updateAvailable:YES]]);
+ }
+ 
++// Two rows take less of the menu bar, and another picture is drawn when they are switched on or off.
++static void testCompactBar(void) {
++    ErhaiMenuBarRenderer *renderer = [[ErhaiMenuBarRenderer alloc] init];
++    ErhaiPrefs wide = {0};
++    wide.flags[ErhaiFlagBarCpu] = wide.flags[ErhaiFlagBarMemory] = wide.flags[ErhaiFlagBarNetwork] = wide.flags[ErhaiFlagBarPower] = YES;
++    wide.flags[ErhaiFlagBarNetDualStacked] = YES;
++    ErhaiPrefs compact = wide;
++    compact.flags[ErhaiFlagBarCompact] = YES;
++    CGFloat wideWidth = 0, compactWidth = 0, oneWidth = 0;
++    greenPixels(renderer, wide, NO, &wideWidth);
++    greenPixels(renderer, compact, NO, &compactWidth);
++    assert(compactWidth < wideWidth - 40.0);
++    compact.flags[ErhaiFlagBarMemory] = NO;     // one of the two alone keeps its icon
++    greenPixels(renderer, compact, NO, &oneWidth);
++    assert(oneWidth > 0);
++    compact.flags[ErhaiFlagBarMemory] = YES;
++    ErhaiCpuSample cpu = {0};
++    ErhaiMemSample mem = {0};
++    ErhaiNetSample net = {0};
++    ErhaiPowerSample power = {0};
++    assert(![[renderer signatureForPrefs:wide cpu:cpu memory:mem network:net power:power updateAvailable:NO]
++        isEqual:[renderer signatureForPrefs:compact cpu:cpu memory:mem network:net power:power updateAvailable:NO]]);
++}
++
+ // The switch beside the one for the display is on from the start, and a choice is there for the next start of the app.
+ static void testKeepInBar(ErhaiProfile *profile) {
+     NSString *key = @"KeepInMenuBar";
+@@ -504,6 +528,7 @@ int main(void) {
+         testMaxHeightAndScroll(profile);
+         testClose(profile);
+         testUpdateMark();
++        testCompactBar();
+     }
+     return 0;
+ }

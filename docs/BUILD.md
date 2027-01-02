@@ -167,7 +167,7 @@ LIUQIN_RAM_GB=16 scripts/build-mac.sh pack 0.1.5
 | 项目 | 值 | 来源 |
 | --- | --- | --- |
 | UniXNU 核心、uefi-sheng | 固定 `733ec93`、`f8cd578` | 核心之后的 `main` 与 `patches/unixnu/0004` 冲突 |
-| 内存布局 | `owned_memory_size = 0x180000000`，高位 `0x800000000` 起归内核；低位 2 GiB 里空闲的部分经 `owned_memory_outside_reserved` 排除后也交给系统；其中 `0xF4000000` 起的 64 MiB 留给外接显示器的两块缓冲区（`package/ShengExternalDisplay.cpp`）。系统看到 10.98 GiB | 本机 `/proc/iomem`；[1696108518/UniXNU-liuqin-ipados27](https://github.com/1696108518/UniXNU-liuqin-ipados27) 的 12 GB 真机 |
+| 内存布局 | `owned_memory_size = 0x180000000`，高位 `0x800000000` 起归内核；低位 2 GiB 里空闲的部分经 `owned_memory_outside_reserved` 排除后也交给系统；其中 `0xF4000000` 起的 64 MiB 留给外接显示器的两块缓冲区（`package/ShengExternalDisplay.cpp`）；8 GB 的内存表本来就不用这一段，驱动先逐 MiB 写读一遍，确认是内存才用。系统看到 10.98 GiB | 本机 `/proc/iomem`；[1696108518/UniXNU-liuqin-ipados27](https://github.com/1696108518/UniXNU-liuqin-ipados27) 的 12 GB 真机 |
 | 从 Mac 装时的 `userdata` | `first_lba = 2758144`、`last_lba = 61731834`、`lba_bytes = 4096`（256 GB 机型） | 本机只读实测（`sda35`，241,556,238,336 字节）。用 `installer.img` 装时，分区由平板上的安装程序按实际容量划 |
 | Data 卷 | `data_gib = 200`（从 Mac 装）；安装包里按分区大小选，24 到 480 GiB | |
 | 触摸固件 | `touch-fw=0`，华星屏 | 本机面板 `mdss_dsi_m81_42_02_0b`；天马屏（`m81_36_02_0a`）要用 `touch-fw=1`，安装程序会换 |

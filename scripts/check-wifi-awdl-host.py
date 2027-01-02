@@ -1405,6 +1405,12 @@ def main():
                          (awdl_dir / "ath11k-awdl.patch").read_text(), re.M)
     if refills != ["ar->dp.mac_id"] * 2:
         raise SystemExit(f"FAIL: receive buffers must be refilled under the radio's number, found {refills}")
+    # The firmware is told once after each of its starts what the receive rings are to get, and never over AWDL's own selection (issue 39).
+    hook = (awdl_dir / "ath11k-awdl.patch").read_text()
+    if not re.search(r"^\+\tif \(pong_rx_unasked\) \{\n\+\t\tret = pong_awdl_rx_filter\(ar, 0\);", hook, re.M):
+        raise SystemExit("FAIL: the interface's start must ask for the station's own frames after the firmware's start")
+    if "pong_rx_unasked = true;" not in re.search(r"void pong_awdl_halt\(.*?\n}", (awdl_dir / "awdl_mac.inc").read_text(), re.S)[0]:
+        raise SystemExit("FAIL: a firmware that starts anew has to be asked again")
     print("PASS: WifiAwdl.cpp & ShengEthernet.cpp static invariants check")
 
 

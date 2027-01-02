@@ -122,6 +122,7 @@ void pong_awdl_halt(struct ath11k *ar)
 {
 	pong_awdl_vdev = -1;
 	pong_awdl_vdev_freq = 0;
+	pong_rx_unasked = true;
 }
 
 static void pong_awdl_register(struct ath11k *ar)
