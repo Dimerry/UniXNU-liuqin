@@ -40,6 +40,34 @@ inline void copyText(char *to, const char *from, unsigned cap) {
   to[n] = 0;
 }
 /* Absolute path without repeated or trailing slashes, "." and ".." resolved (the registry writes ".../registry/../temp.json"). */
+inline void aliasSensorPath(char *path) {
+  /* Some SLPI firmware builds look for sensors under /system/etc/sensors or
+   * /etc/sensors; the liuqin seed stores them in the Android vendor layout. */
+  static const char kSystem[] = "/system/etc/sensors";
+  static const char kEtc[] = "/etc/sensors";
+  static const char kVendor[] = "/vendor/etc/sensors";
+  constexpr unsigned systemLen = sizeof(kSystem) - 1, etcLen = sizeof(kEtc) - 1, vendorLen = sizeof(kVendor) - 1;
+  if (!strncmp(path, kSystem, systemLen) && (path[systemLen] == '/' || path[systemLen] == 0)) {
+    /* Both prefixes have the same length: /system -> /vendor. */
+    memcpy(path, "/vendor", 7);
+  } else if (!strncmp(path, kEtc, etcLen) && (path[etcLen] == '/' || path[etcLen] == 0)) {
+    char mapped[kPath];
+    const unsigned tail = unsigned(strlen(path + etcLen));
+    if (vendorLen + tail < kPath) {
+      memcpy(mapped, kVendor, vendorLen);
+      memcpy(mapped + vendorLen, path + etcLen, tail + 1);
+      memcpy(path, mapped, vendorLen + tail + 1);
+    }
+  }
+  /* Tolerate a seed that nested the config directory one level too deep. */
+  static const char kDoubleConfig[] = "/vendor/etc/sensors/config/config";
+  static const char kConfig[] = "/vendor/etc/sensors/config";
+  constexpr unsigned doubleLen = sizeof(kDoubleConfig) - 1, configLen = sizeof(kConfig) - 1;
+  if (!strncmp(path, kDoubleConfig, doubleLen) && (path[doubleLen] == '/' || path[doubleLen] == 0)) {
+    memmove(path + configLen, path + doubleLen, strlen(path + doubleLen) + 1);
+    memcpy(path, kConfig, configLen);
+  }
+}
 inline bool normalize(const char *in, char *out) {
   if (!in || in[0] != '/') { return false; }
   unsigned n = 0;
@@ -62,6 +90,7 @@ inline bool normalize(const char *in, char *out) {
   }
   if (!n) { out[n++] = '/'; }
   out[n] = 0;
+  aliasSensorPath(out);
   return true;
 }
 inline uint32_t hashPath(const char *s) {

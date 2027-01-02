@@ -36,6 +36,19 @@ firmware packaging. They are device initialization data, not Apple software.
 The binaries are not stored in this repository: `scripts/stage-bluetooth-firmware.py`
 validates and stages them into the payload's Data addon at package time.
 
+## Sensor configuration
+
+`firmware/sensors/` carries the liuqin SLPI sensor registry inputs extracted from
+stock HyperOS (`proprietary/vendor/etc/sensors`: `sns_reg_config` and
+`config/*.json`; source `LosSantosPro/proprietary_vendor_xiaomi_liuqin`, commit
+`ce504c27fd3238af700876a3955e05deb6c3a581`, extracted from OS3.0.5.0.VMYCNXM).
+`scripts/build-liuqin-gop-display-27.py` packs them into a ZSF1 archive with
+`scripts/pack-liuqin-sensors.py` and embeds it in the kernel, so a fresh install
+or update always has the seed even when no copy exists on the Data volume.
+`LIUQIN_SENSORS_FS` still overrides the archive path. The DSP requests under
+`/system/etc/sensors` or `/etc/sensors` are aliased to the vendor layout in
+`package/SlpiStd.h`.
+
 ## Required external inputs
 
 The build does not store an IPSW, Apple images, a Data seed, or build outputs.

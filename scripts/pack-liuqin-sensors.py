@@ -69,6 +69,7 @@ def main() -> None:
     if args.sns_reg_config and args.sns_reg_config.is_file():
         reg_bytes = args.sns_reg_config.read_bytes()
         entries["/vendor/etc/sensors/sns_reg_config"] = reg_bytes
+        entries["/system/etc/sensors/sns_reg_config"] = reg_bytes
         entries["/mnt/vendor/persist/sensors/registry/sns_reg_config"] = reg_bytes
         # sensorspd checks this NUL-terminated version stamp before configuring the
         # registry; without it it takes the slow registry-creation path and misses

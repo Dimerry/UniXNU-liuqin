@@ -26,3 +26,7 @@
 # ADSP (battery/audio):
 #   vendor/firmware_mnt/image/adsp.mdt
 #   vendor/firmware_mnt/image/adsp.b00..b25
+
+# Sensor registry/config text files (committed under firmware/sensors, used to build the embedded SLPI ZSF1 seed):
+#   vendor/etc/sensors/sns_reg_config
+#   vendor/etc/sensors/config/*.json
