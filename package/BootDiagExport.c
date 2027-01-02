@@ -832,6 +832,24 @@ static const char d_pen_battery[] BDE_DC = "The pen on the tablet's side: state 
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_pen_battery, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_pen_battery, "A",
             d_pen_battery);
 
+// For userland/pen, which pairs the pen on the tablet's side: its Bluetooth address, and whether one is connected (LiuqinPenButtons.cpp).
+extern volatile uint64_t native_pen_address __attribute__((weak_import));
+extern volatile uint32_t native_pen_buttons[8] __attribute__((weak_import));
+static int unixnu_pen_address SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!&native_pen_address) return ENOTSUP;
+  static const char f_address[] BDE_DC = "connected=%u address=%llx\n";
+  char text[64];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wformat-nonliteral"
+  snprintf(text, sizeof text, f_address, &native_pen_buttons ? native_pen_buttons[0] : 0u, (unsigned long long)native_pen_address);
+#pragma clang diagnostic pop
+  return SYSCTL_OUT(req, text, strlen(text) + 1);
+}
+static const char d_pen_address[] BDE_DC = "The Bluetooth address of the pen on the tablet's side, 0 without one; whether a pen is connected";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_pen_address, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_pen_address, "A",
+            d_pen_address);
+
 // What the board's properties from 120 on read when the second gauge's mark was looked for (ShengChargeAuth.h), and by how many numbers
 // this firmware has moved it: "moved=3 120:58 121:58 ...", "-" for one that gave no answer.
 static int unixnu_gauge_numbers SYSCTL_HANDLER_ARGS {

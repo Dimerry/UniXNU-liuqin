@@ -29,6 +29,7 @@ import subprocess
 import sys
 
 import liuqin_osk
+import liuqin_pen
 from liuqin_wifi_sources import prepare_shared, run_shared
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -185,18 +186,7 @@ if (rotate_dir / 'liuqin-rotated.m').is_file():
                     '--identifier', 'org.liuqin.rotated', '--entitlements', entitlements, rot_bin], check=True)
     subprocess.run(['codesign', '--verify', '--strict', rot_bin], check=True)
     shutil.copyfile(rotate_dir / 'org.liuqin.rotated.plist', out / 'daemons/LaunchAgents/org.liuqin.rotated.plist')
-penhud_dir = Path(__file__).resolve().parents[1] / 'userland/penhud'
-if (penhud_dir / 'liuqin-pen-hud.m').is_file():
-    penhud_bin = out / 'bin/liuqin-pen-hud'
-    subprocess.run(['xcrun', '--sdk', 'macosx', 'clang', '-target', 'arm64e-apple-macos27.0',
-                    '-Wall', '-Wextra', '-Werror', '-O2', '-fobjc-arc', '-fblocks', '-Wl,-fatal_warnings',
-                    penhud_dir / 'liuqin-pen-hud.m',
-                    '-framework', 'Foundation', '-framework', 'AppKit', '-framework', 'QuartzCore', '-o', penhud_bin], check=True)
-    penhud_bin.chmod(0o755)
-    subprocess.run(['codesign', '--force', '--sign', '-', '--pagesize', args.page_size,
-                    '--identifier', 'org.liuqin.penhud', '--entitlements', entitlements, penhud_bin], check=True)
-    subprocess.run(['codesign', '--verify', '--strict', penhud_bin], check=True)
-    shutil.copyfile(penhud_dir / 'org.liuqin.penhud.plist', out / 'daemons/LaunchAgents/org.liuqin.penhud.plist')
+liuqin_pen.stage(out, out / 'bin', out / 'daemons', args.page_size)
 status = os.environ.get('LIUQIN_STATUS_APP')
 if status:
     folder = Path(__file__).resolve().parents[1] / 'status'

@@ -33,6 +33,7 @@ def main():
         test('wn8030', *c, TESTS / 'wn8030_host.c', PACKAGE / 'Wn8030.c')
         test('on-screen-keyboard', 'clang++', '-std=c++17', *flags, PACKAGE.parent / 'userland/osk/tests/osk_policy.cpp')
         test('touch-keyboard-keys', 'clang++', '-std=c++17', *flags, PACKAGE.parent / 'userland/osk/tests/touch_keys.cpp')
+        test('pen-pairing', *c, PACKAGE.parent / 'userland/pen/tests/pen_policy.c')
         codec = folder / 'Wn8030.o'
         subprocess.run([*c, '-c', str(PACKAGE / 'Wn8030.c'), '-o', str(codec)], check=True)
         for macos in (0, 1):

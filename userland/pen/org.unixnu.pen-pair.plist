@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
+<!-- Asks whether to connect Xiaomi's pen when one is put on the tablet's side. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>org.unixnu.pen-pair</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/private/var/ngpu/bin/unixnu-pen-pair</string>
+  </array>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key><false/>
+  </dict>
+  <key>ThrottleInterval</key><integer>30</integer>
+</dict>
+</plist>

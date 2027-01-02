@@ -83,6 +83,8 @@ extern "C" {volatile int32_t native_charger_auth_stats[45];}
 // none, [2] a magnet is near, [3] readings, [4] readings in a row without an answer, [5] which of these were read: [6] whether the pen told
 // its address, [7] and [8] the hall sensors, [9] charge as read, [10] the coil's current, [11] state of the charging
 extern "C" {volatile int32_t native_pen_dock[12] = {0, -1};}
+// The Bluetooth address of the pen there, 0 without one: for the program that pairs it (userland/pen), and in no report.
+extern "C" {volatile uint64_t native_pen_address;}
 // What the board's properties from 120 on read when that was found out (ShengChargeAuth.h).
 extern "C" {volatile int32_t native_gauge_numbers[ChargeNumbersCount];}
 
@@ -556,7 +558,7 @@ class ShengBattery : public IOPMPowerSource {
                   auth.gauge_verified, auth.blocked, auth.battery_hundredths, auth.connector_tenths);
         toldPermission = permission; toldAdapter = adapter;
     }
-    // Not in the middle of a reading. The pen's address itself stays in here.
+    // Not in the middle of a reading. The pen's address itself is told to kern.unixnu_pen_address alone.
     void pen() {
         if (bm.pen_due) return;
         ShengPenSnapshot s;
@@ -569,6 +571,9 @@ class ShengBattery : public IOPMPowerSource {
         native_pen_dock[4] = bm.pen_strikes;
         native_pen_dock[5] = bm.pen_valid;
         native_pen_dock[6] = bm.pen_value[PenMacLow] != 0 || bm.pen_value[PenMacHigh] != 0;
+        // Both halves or none (pen_mac_show in Xiaomi's qti_battery_charger.c).
+        const bool whole = ((bm.pen_valid >> PenMacLow) & 1) && ((bm.pen_valid >> PenMacHigh) & 1);
+        __atomic_store_n(&native_pen_address, whole ? uint64_t(uint32_t(bm.pen_value[PenMacHigh]) & 0xffffu) << 32 | uint32_t(bm.pen_value[PenMacLow]) : 0, __ATOMIC_RELEASE);
         for (unsigned i = PenHall3; i < PenFields; ++i) native_pen_dock[7 + i - PenHall3] = bm.pen_value[i];
         __atomic_store_n(&gPenInHand, s.in_hand, __ATOMIC_RELEASE);
         __atomic_store_n(&native_pen_dock[0], s.state, __ATOMIC_RELEASE);
