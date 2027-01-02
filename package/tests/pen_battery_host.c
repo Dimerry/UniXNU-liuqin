@@ -53,23 +53,24 @@ int main(void)
     ShengPenSnapshot s;
     sheng_battmgr_init(&b);
     sheng_battmgr_pen(&b, &s);
-    CHECK(s.state == PenAway && s.percent == -1 && !s.near_magnet);
+    CHECK(s.state == PenAway && s.percent == -1 && !s.near_magnet && !s.in_hand);
     pen(0, 1, 77, 0, 0); s = cycle(&b);                 /* no pen: an old charge in the firmware is not shown */
-    CHECK(s.state == PenAway && s.percent == -1 && !s.near_magnet);
+    CHECK(s.state == PenAway && s.percent == -1 && !s.near_magnet && !s.in_hand);   /* never there: nobody took it */
     pen(0x1234, 0, 255, 90, 4); s = cycle(&b);          /* just put there: its charge is not known yet */
     CHECK(s.state == PenCharging && s.percent == -1 && s.near_magnet);
     pen(0x1234, 0, 42, 90, 4); s = cycle(&b);
     CHECK(s.state == PenCharging && s.percent == 42);
     pen(0x1234, 0, 43, 0, 4); s = cycle(&b);
-    CHECK(s.state == PenIdle && s.percent == 43);
+    CHECK(s.state == PenIdle && s.percent == 43 && !s.in_hand);
     pen(0x1234, 0, 100, 0, 1); s = cycle(&b);
     CHECK(s.state == PenFull && s.percent == 100);
     pen(0, 0, 12, 0, 1); s = cycle(&b);                 /* the wrong way round, or the keyboard's magnets */
     CHECK(s.state == PenAway && s.near_magnet && s.percent == 100);
     pen(0, 1, 42, 0, 0); s = cycle(&b);                 /* taken off: the last one known stays */
-    CHECK(s.state == PenAway && s.percent == 100);
+    CHECK(s.state == PenAway && s.percent == 100 && s.in_hand);
+    refused = 53; s = cycle(&b); CHECK(s.in_hand); refused = -1;
     board[53] = 0; board[54] = 7; board[57] = 60; s = cycle(&b);   /* the address' upper half alone */
-    CHECK(s.state == PenIdle && s.percent == 60);
+    CHECK(s.state == PenIdle && s.percent == 60 && !s.in_hand);
     refused = 65; pen(0x1234, 0, 61, 90, 4); s = cycle(&b);        /* one number the firmware refuses */
     CHECK(s.state == PenIdle && s.percent == 61);
     refused = -1;
@@ -90,7 +91,7 @@ int main(void)
     for (int i = 0; i < 5; ++i) {
         const uint32_t before = b.timeouts;
         s = cycle(&b);
-        CHECK(b.timeouts == before + (i < 3) && s.state == PenAway && s.percent == 61);
+        CHECK(b.timeouts == before + (i < 3) && s.state == PenAway && s.percent == 61 && !s.in_hand);   /* silence is no hand */
     }
     silent_from = 999;
     s = cycle(&b);

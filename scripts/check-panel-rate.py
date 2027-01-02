@@ -79,8 +79,9 @@ unsigned qcom_rpmh_finish(const QcomRscLayout *, unsigned, QcomRpmhWrite *w, uns
 volatile uint32_t native_legacy_panel_off, native_touch_wake_diag[6];
 boolean_t pmap_valid_page(ppnum_t page) {return gKernels || (!gEight && page != 0xf5fff000u >> 14);}
 volatile uint32_t native_ufs_dpu_smmu[24] = {1u << 31, 0, 0, 0, 0, 0, 1u << 16}, native_ufs_dpu_state;
-static unsigned gFollowed;
-void native_legacy_panel_follow(unsigned hz) {gFollowed = hz;}
+static unsigned gFollowed; static uint64_t gFollows; static bool gHand;
+void native_legacy_panel_follow(unsigned hz) {gFollowed = hz; gFollows = gFollows * 1000 + hz;}
+bool sheng_battery_pen_in_hand(void) {return gHand;}
 }
 static uint32_t mdpKhz() {return lq_panel_mdp_khz(lq_panel_pll_khz(gCc[4], gCc[5]), gCc[0x80f0 / 4]);}
 // The hardware's side: what was written takes effect at the next frame, and only as a whole.
@@ -112,8 +113,11 @@ static void links() {
 	assert(!memcmp(b, head, 4) && !memcmp(b + 8, head, 4) && !memcmp(b + 16, last, 4) && b[4] == 0xff && b[5] == 0x10 && b[12] == 0xb3 && b[20] == 0xb2);
 	gSetting = b[13] == 0 && b[21] == 0 ? 144 : b[13] == 0x40 && b[21] == 0x91 ? 120 : 0; assert(gSetting);
 }
+// What happens while the watching thread runs: each at its time, and not within a change.
+struct Event {uint64_t at; void (*what)();}; static std::vector<Event> gEvents;
 void IODelay(unsigned us) {
 	assert(!gHeld);
+	if (!gBusy && !gEvents.empty() && gNow >= gEvents[0].at) {const auto e = gEvents[0]; gEvents.erase(gEvents.begin()); e.what();}
 	links(); if (gBusy2 && gNow - gRan > 2000000) gRan = gNow += 41000000;   // 2 ms of the processor, 41 ms without
 	gNow += us * 1000 + 700;
 	if (gStalls && gNow % 9973 < 40) gNow += gStalls * 1000;   // the thread was off the processor
@@ -133,7 +137,7 @@ static void vendor120() {
 	for (auto &i : gIntf) {memset(i, 0, sizeof i); i[2] = 448 << 16 | 2; i[3] = 448 * 3122; i[5] = 896; i[7] = 216 * 448; i[9] = 3096 * 448 - 1; i[0x3c / 4] = 347 << 16 | 48; i[0x170 / 4] = 3121 * 448 + 1;}
 	for (auto &d : gDsi) {memset(d, 0, sizeof d); d[9] = 348 << 16 | 48; d[0x2c / 4] = 3121u << 16 | 447; d[1] = 0x1f7; d[2] = 8; d[0x28 / 4] = 0xc1800d8; d[0x3c / 4] = 0x14000000; d[0x110 / 4] = 0x10000;}
 	memset(gCtl, 0, sizeof gCtl); memset(gTop, 0, sizeof gTop); gCtl[0xf4 / 4] = 6; gCc[4] = 58; gCc[5] = 0x9800; gCc[0x80f0 / 4] = 1 << 8 | 5;
-	gRuns = gRefused = false; gWatched = 0; gThread = nullptr; native_legacy_panel_off = 0; gFollowed = 0;
+	gRuns = gRefused = gLowered = false; gWatched = 0; gThread = nullptr; native_legacy_panel_off = 0; gFollowed = 0;
 }
 typedef std::vector<unsigned> V;
 
@@ -227,6 +231,23 @@ int main() {
 	native_ufs_dpu_state = 1u << 31; assert(liuqin_panel_set(144) == 120 && gLatches == latches + 2 && strstr(gWhy, "translated")); native_ufs_dpu_state = 0; assert(slow());
 	// Few looks on a busy processor: it goes on until there is a measurement.
 	gBusy2 = true; gRan = gNow; assert(liuqin_panel_set(144) == 144 && gRuns); gBusy2 = false; assert(liuqin_panel_set(120) == 120 && strstr(gWhy, "back at 120")); gThread(nullptr, 0); assert(slow());
+	// The pen: 120 while it is off the tablet, 144 when it is back, and what macOS chooses in between counts.
+	const uint64_t s = 1000000000ull; auto at = [&](double t) {return gNow + uint64_t(t * s);};
+	const auto take = [] {gHand = true;}; const auto put = [] {gHand = false;};
+	assert(liuqin_panel_set(144) == 144); gFollows = 0; uint32_t slowed = native_panel_slowed;
+	gEvents = {{at(40), take}, {at(43), [] {assert(!gRuns && gLowered && gSetting == 120 && gFollowed == 120 && strstr(gWhy, "pen") && liuqin_panel_set(144) == 120);}},
+		{at(44), put}, {at(47), [] {assert(gRuns && gSetting == 144 && gFollowed == 144); native_legacy_panel_off = 1;}},   // proven: the power key means nothing now
+		{at(48), take}, {at(50), [] {assert(gRuns); native_legacy_panel_off = 0;}},      // not while the panel is off
+		{at(53), [] {assert(!gRuns); native_legacy_panel_off = 1; gHand = false;}}, {at(55), [] {assert(!gRuns); native_legacy_panel_off = 0;}},
+		{at(58), [] {assert(gRuns && liuqin_panel_set(60) == 60);}}};
+	gThread(nullptr, 0); assert(gEvents.empty() && !gWatched && !gRuns && !gLowered && gFollows == 120144120144ull && native_panel_slowed == slowed + 3); assert(slow());
+	// Chosen with the pen in hand: 120 until it is back, and then a first time under the same guard as any. Another rate ends it.
+	gProven = false; gHand = true; gFollows = 0; assert(liuqin_panel_set(144) == 120 && gLowered && gWatched && !gRuns);
+	gEvents = {{at(50), put}, {at(53), [] {assert(gRuns); native_legacy_panel_off = 1;}}}; gThread(nullptr, 0);
+	assert(gFollows == 144120 && strstr(gWhy, "turned off") && !gLowered && liuqin_panel_set(144) == 120); assert(slow());
+	gHand = true; assert(liuqin_panel_set(144) == 120); gEvents = {{at(3), [] {assert(liuqin_panel_set(120) == 120);}}}; gFollows = 0; gThread(nullptr, 0);
+	assert(!gFollows && !gLowered && !gWatched); assert(slow());
+	gForPen = false; assert(liuqin_panel_set(144) == 144 && gRuns && liuqin_panel_set(60) == 60); gForPen = true; gHand = false; gThread(nullptr, 0); assert(slow());
 	// Any register that is something else: 144 is not offered, and choosing it does nothing.
 	const struct {uint32_t *at; uint32_t value; const char *why;} others[] = {
 		{&gIntf[1][2], 449 << 16 | 2, "interface 2 register 0x8"}, {&gIntf[0][7], 216 * 448 + 3, "0x1c"}, {&gIntf[1][9], 3096 * 448, "0x24"}, {&gIntf[0][0x170 / 4], 3121 * 448, "0x170"},

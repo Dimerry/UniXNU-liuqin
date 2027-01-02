@@ -90,6 +90,7 @@ namespace {
 // The keyboard thread only writes atomics. This service and its event source live for the platform lifetime.
 volatile int gKeyboardAttached = -1;
 IOInterruptEventSource *volatile gKeyboardInbox;
+volatile int gPenInHand; // the pen was taken off the tablet's side
 volatile int gAsleep;    // the system sleeps or is about to (sheng_battery_sleep)
 volatile int gPermitted; // the firmware may charge fast, may still believe so, or has not been told to end it
 volatile int gFastCharge;   // kern.fastcharge: 0 off, 1 on (the default), 2 only from Xiaomi's chargers, 3 any by PPS alone; 11 to 13 the same, but the
@@ -569,6 +570,7 @@ class ShengBattery : public IOPMPowerSource {
         native_pen_dock[5] = bm.pen_valid;
         native_pen_dock[6] = bm.pen_value[PenMacLow] != 0 || bm.pen_value[PenMacHigh] != 0;
         for (unsigned i = PenHall3; i < PenFields; ++i) native_pen_dock[7 + i - PenHall3] = bm.pen_value[i];
+        __atomic_store_n(&gPenInHand, s.in_hand, __ATOMIC_RELEASE);
         __atomic_store_n(&native_pen_dock[0], s.state, __ATOMIC_RELEASE);
     }
     void handle(int result) {
@@ -792,6 +794,9 @@ extern "C" int sheng_battery_fast_charge(int set, int value) {
 
 // Whether a pen lies on the tablet's side (LiuqinPen.cpp).
 extern "C" bool sheng_battery_pen_docked(void) {return __atomic_load_n(&native_pen_dock[0], __ATOMIC_ACQUIRE) != PenAway;}
+
+// Whether the pen was taken off it and is not back (LiuqinPanelRate.cpp). One that was never there since the start does not count.
+extern "C" bool sheng_battery_pen_in_hand(void) {return __atomic_load_n(&gPenInHand, __ATOMIC_ACQUIRE) != 0;}
 
 // The system goes to sleep (LiuqinSleep.cpp): nobody watches the temperatures then, so the firmware is told first to end a fast charge. It
 // does so by itself, within a minute, and charges on with 2 A. Waits until it has been told, three seconds at most. After the wake the

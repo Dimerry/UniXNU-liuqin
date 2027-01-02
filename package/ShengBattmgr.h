@@ -67,6 +67,7 @@ typedef struct {
     uint8_t pen_due, pen_cursor, pen_in_flight;
     uint8_t pen_strikes;          /* cycles in a row that ended without an answer; at PenStrikes the pen is not asked for any more */
     uint32_t pen_cycles;
+    uint8_t pen_seen, pen_hand;   /* it was on the tablet since the start; and a reading since then says that it is not */
     int pen_last;                 /* the pen's newest known charge, percent, -1 none; stays when the pen is taken off */
     uint8_t moved;                /* how much higher this firmware numbers the board's properties from 119 on (ShengChargeAuth.h) */
 } ShengBattmgr;
@@ -89,7 +90,7 @@ typedef struct {
 
 /* The pen on the tablet's side. state: PenAway also when nothing is known. */
 enum {PenAway = 0, PenIdle = 1, PenCharging = 2, PenFull = 3};
-typedef struct {int state, percent, near_magnet;} ShengPenSnapshot;
+typedef struct {int state, percent, near_magnet, in_hand;} ShengPenSnapshot;
 
 enum {BmIgnored = 0, BmAnswer = 1, BmCycleDone = 2, BmNotified = 3, BmEnabled = 4, BmPenDone = 5};
 

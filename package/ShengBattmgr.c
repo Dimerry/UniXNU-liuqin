@@ -206,6 +206,9 @@ static void pen_done(ShengBattmgr *b)
 {
     b->pen_due = 0;
     b->pen_cycles++;
+    /* only what was read counts: a silent firmware says nothing about where the pen is */
+    if (pen_there(b)) {b->pen_seen = 1; b->pen_hand = 0;}
+    else if (b->pen_seen && pen_has(b, PenMacLow) && pen_has(b, PenMacHigh)) b->pen_hand = 1;
     /* the charge counts only with the pen there: the firmware keeps the last one */
     if (pen_there(b) && pen_has(b, PenCharge) && b->pen_value[PenCharge] >= 0 && b->pen_value[PenCharge] <= 100)
         b->pen_last = b->pen_value[PenCharge];
@@ -214,6 +217,7 @@ static void pen_done(ShengBattmgr *b)
 void sheng_battmgr_pen(const ShengBattmgr *b, ShengPenSnapshot *s)
 {
     s->percent = b->pen_last;
+    s->in_hand = b->pen_hand;
     s->near_magnet = (pen_has(b, PenHall3) && !b->pen_value[PenHall3]) || (pen_has(b, PenHall4) && !b->pen_value[PenHall4]);
     s->state = !pen_there(b) ? PenAway : pen_flows(b) ? PenCharging : b->pen_last == 100 ? PenFull : PenIdle;
 }

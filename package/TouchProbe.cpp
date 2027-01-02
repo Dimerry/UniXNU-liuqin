@@ -36,6 +36,7 @@ extern const uint32_t native_touch_firmware_tm_size __attribute__((weak_import))
 extern volatile uint32_t native_keyboard_lid_closed __attribute__((weak_import));
 // GopFramebuffer: 1 while the panel is off.
 extern volatile uint32_t native_legacy_panel_off __attribute__((weak_import));
+extern "C" volatile uint32_t native_panel_slowed __attribute__((weak_import));   // LiuqinPanelRate.cpp
 // LiuqinPen.cpp, called by the touch thread alone.
 extern volatile uint32_t native_pen_stats[16];
 bool liuqin_pen_frame(const uint8_t *bytes, unsigned xMax, unsigned yMax, uint64_t nowMs);
@@ -1061,6 +1062,7 @@ static void touchThread(void *, wait_result_t) {
         uint64_t penCheckTicks = 0;
         nanoseconds_to_absolutetime(1000000000ull, &penCheckTicks);   // whether the panel was off: the pen's scan is then asked for again
         bool penNear = false, panelWasOff = false;
+        uint32_t panelSlowed = &native_panel_slowed ? native_panel_slowed : 0;
         liuqinpen::PalmHold palm;
         // NT36532 hardware coordinate packet at event_buf: 65 bytes (10 fingers x 6 bytes + 5 trailer bytes), then 14 of the pen.
         // nvt_read() strips the SPI address+dummy bytes, so slot i sits at pkt[6*i] (offset 0, not 1).
@@ -1253,7 +1255,11 @@ static void touchThread(void *, wait_result_t) {
                 const bool off = __atomic_load_n(&native_legacy_panel_off, __ATOMIC_ACQUIRE) != 0;
                 const bool lit = panelWasOff && !off;
                 panelWasOff = off;
-                if (lit && !reloadRetryPending && !reload.closed) enablePen(*s, penScan);
+                // Back from 144 Hz, at which the controller leaves the pen alone: asked for again, in case it forgot.
+                const uint32_t slowed = &native_panel_slowed ? __atomic_load_n(&native_panel_slowed, __ATOMIC_ACQUIRE) : 0;
+                const bool again = slowed != panelSlowed && !off;
+                if (again) panelSlowed = slowed;
+                if ((lit || again) && !reloadRetryPending && !reload.closed) enablePen(*s, penScan);
             }
             if (irqArmed && !announced && !prevCount && !penNear && !palm.held) continue;   // nothing to read: a check, or a retry still to come
             native_touch_cost[0] = native_touch_cost[0] + 1;
