@@ -395,15 +395,16 @@ static inline int sheng_als_cal_add(ShengAlsCalibration *cal, uint32_t mlux, uin
     if (!cal) return -1;
     if (mlux > SHENG_ALS_MAX_MILLILUX) mlux = SHENG_ALS_MAX_MILLILUX;
     mnits = sheng_als_clamp_mnits((int64_t)mnits);
-    uint8_t near = SHENG_ALS_CAL_POINTS;
-    uint64_t near_score = 1000u;
+    uint8_t near = 0u;
+    int found = 0;
+    uint64_t near_score = ~0ull;
     for (uint8_t i = 0u; i < cal->count; i++) {
         const uint32_t a = cal->points[i].mlux, b = mlux;
         const uint32_t lo = a < b ? a : b, hi = a < b ? b : a;
         const uint64_t score = ((uint64_t)(hi - lo) * 1000ull) / (uint64_t)(lo ? lo : 1u);
-        if (score < near_score) { near_score = score; near = i; }
+        if (!found || score < near_score) { near_score = score; near = i; found = 1; }
     }
-    if (near < cal->count && near_score <= 150u) {
+    if (found && near_score <= 150u) {
         cal->points[near].mlux = mlux;
         cal->points[near].mnits = mnits;
         sheng_als_cal_sort(cal);
@@ -416,7 +417,7 @@ static inline int sheng_als_cal_add(ShengAlsCalibration *cal, uint32_t mlux, uin
         sheng_als_cal_sort(cal);
         return 0;
     }
-    if (near < cal->count) {
+    if (found) {
         cal->points[near].mlux = mlux;
         cal->points[near].mnits = mnits;
         sheng_als_cal_sort(cal);
