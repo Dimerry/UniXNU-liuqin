@@ -641,7 +641,7 @@ int sheng_fpc_prepare_sensor(sheng_fpc_client *c)
     return sheng_fp_bio_ready(c->fd, fpc_fp_send_ta);
 }
 
-int sheng_fpc_ensure_ready(sheng_fpc_client *c)
+static int sheng_fpc_ensure_ready_once(sheng_fpc_client *c)
 {
     if (!c || c->fd < 0) { BLOG("ensure_ready: no client"); return -1; }
     if (sheng_fp_bio_ready(c->fd, fpc_fp_send_ta) != 0) { BLOG("ensure_ready: bio_ready failed"); return -1; }
@@ -704,6 +704,22 @@ int sheng_fpc_ensure_ready(sheng_fpc_client *c)
     }
     c->ready = 1;
     return 0;
+}
+
+int sheng_fpc_ensure_ready(sheng_fpc_client *c)
+{
+    if (!c) return -1;
+    if (c->ready) return 0;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        c->ready = 0;
+        if (sheng_fpc_ensure_ready_once(c) == 0) return 0;
+        if (attempt < 2) {
+            BLOG("ensure_ready: retry %d after failure", attempt + 1);
+            usleep(200000u);
+            (void)sheng_fp_bio_ready(c->fd, fpc_fp_send_ta);
+        }
+    }
+    return -1;
 }
 
 int sheng_fpc_wait_finger_ex(sheng_fpc_client *c, unsigned timeout_ms, unsigned poll_ms,
