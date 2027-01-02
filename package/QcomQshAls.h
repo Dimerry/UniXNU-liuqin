@@ -34,7 +34,7 @@ extern "C" {
 #define QSH_MSGID_STD_SENSOR_EVENT      1025u
 
 /* Auto-brightness curve bounds matching AppleARMBacklight.cpp (sheng, SharkyWoA g_PctToDbv[0] = DBV 100) */
-#define SHENG_ALS_MIN_MILLINITS         3000u       /* kMacMarketingTable[0] = 0x0003004f (3.0 nits, readable min) */
+#define SHENG_ALS_MIN_MILLINITS         12000u      /* kMacMarketingTable[0] = 0x000bfb6b (12.0 nits, readable min) */
 #define SHENG_ALS_MAX_NITS              500u
 #define SHENG_ALS_MAX_MILLILUX          100000000u  /* 100,000 lux */
 

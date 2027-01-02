@@ -71,7 +71,7 @@ constexpr uint32_t kLinearFloor = 12;
 // Match SharkyWoA Adreno740-KMD g_PctToDbv[101] (linear DBV 100..2047 over KTZ8866 hardware exponential mode
 // BLED_MAP=0, 1.003040572^code): 0% slider stays readable at DBV 362 (~3.0 nits) instead of turning invisible.
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
-constexpr uint32_t kMinNits = 3, kMinMilliNits = 3000, kMinLevel = 362;
+constexpr uint32_t kMinNits = 12, kMinMilliNits = 12000, kMinLevel = 818;
 constexpr uint32_t kMidNits = 114, kMaxNits = 500, kMaxLevel = 2047;
 #else
 constexpr uint32_t kMinNits = 2;
@@ -84,10 +84,11 @@ constexpr uint32_t kMidNits = 140, kMaxNits = 500, kMaxLevel = 2047;
 #define SHENG_BL_RO_CONST
 #endif
 // 17-entry marketing table aligned 1:1 with SharkyWoA g_PctToDbv[101] (linear DBV 100..2047, signed 16.16 nits):
-// 0 bars (0.0%) = DBV 362 (3.0 nits, readable minimum, never off), 8 bars (50.0%) = DBV 1074 (26.07 nits),
+// 0 bars (0.0%) = DBV 818 (12.0 nits, readable minimum, never off), 8 bars (50.0%) = DBV 1074 (26.07 nits),
 // 12 bars (75.0%) = DBV 1560 (113.99 nits), 16 bars (100.0%) = DBV 2047 (500.00 nits).
 static const int32_t kMacMarketingTable[17] SHENG_BL_RO_CONST = {
-    0x0003004f, 0x000353db, 0x0003b35b, 0x00041a5e,  // DBV 362, 396, 431, 465
+    0x000bfb6b, 0x000cb18f, 0x000d7284, 0x000e3eee,  // DBV 818, 837, 856, 875
+    0x000f233b, 0x00100956, 0x0010fd1c, 0x0011ff3b,  // DBV 895, 914, 933, 952
     0x0005f127, 0x0008947b, 0x000c6d50, 0x0011ff3b,  // DBV 587, 708, 830, 952
     0x001a10e5, 0x0025a2d1, 0x0036824e, 0x004ef1aa,  // DBV 1074, 1195, 1317, 1439
     0x0071fcee, 0x00a516c9, 0x00ef18d5, 0x01593ba6,  // DBV 1560, 1682, 1804, 1925

@@ -24,7 +24,7 @@ int main(void) {
     /* Brightness curve anchors (lux anchors at 70% of the old values) and
        interpolation. */
     CHECK(sheng_als_curve_mnits(0u) == SHENG_ALS_MIN_MILLINITS);
-    CHECK(SHENG_ALS_MIN_MILLINITS == 3000u);
+    CHECK(SHENG_ALS_MIN_MILLINITS == 12000u);
     CHECK(sheng_als_curve_mnits(7000u) == 30000u);
     CHECK(sheng_als_curve_mnits(35000u) == 80000u);
     CHECK(sheng_als_curve_mnits(105000u) == 140000u);
@@ -33,7 +33,7 @@ int main(void) {
     CHECK(sheng_als_curve_mnits(7000000u) == 500000u);
     CHECK(sheng_als_curve_mnits(10000000u) == 500000u);
     CHECK(sheng_als_curve_mnits(100000000u) == 500000u);
-    CHECK(sheng_als_curve_mnits(3500u) == 16500u);
+    CHECK(sheng_als_curve_mnits(3500u) == 21000u);
     CHECK(sheng_als_curve_mnits(10000u) == 35357u);
     uint32_t last = 0u;
     for (uint32_t mlux = 0u; mlux <= 100000000u; mlux = mlux ? mlux * 2u : 1u) {
