@@ -56,8 +56,16 @@ public:
 class OSNumber : public OSObject {
 public:
     uint64_t value = 0;
+    uint32_t unsigned32BitValue() const {return static_cast<uint32_t>(value);}
+    uint64_t unsigned64BitValue() const {return value;}
     static OSNumber *withNumber(unsigned long long v, unsigned) {auto p = new OSNumber; p->value = v; return p;}
     static OSNumber *withNumber(const char *, unsigned) = delete;
+};
+class OSDictionary : public OSObject {
+public:
+    std::map<std::string, OSObject *> values;
+    OSObject *getObject(const char *key) const {auto p = values.find(key); return p == values.end() ? nullptr : p->second;}
+    void free() override {for (auto &v : values) v.second->release();}
 };
 class IOMemoryDescriptor : public OSObject {
 public:
@@ -108,7 +116,21 @@ public:
         std::lock_guard<std::recursive_mutex> guard(lock); return action(owner, a, b, nullptr, nullptr);
     }
 };
-class IOService : public OSObject {
+struct IORegistryPlane {};
+inline const IORegistryPlane *gIOServicePlane = nullptr;
+// A child and a property are made anew for every caller, who releases them: these objects do not count references.
+class IORegistryEntry : public OSObject {
+public:
+    std::string className = "IORegistryEntry";
+    uint64_t registryEntryID = 0;
+    std::function<IORegistryEntry *()> makeChild;
+    std::map<std::string, std::function<OSObject *()>> makeProperty;
+    IORegistryEntry *copyChildEntry(const IORegistryPlane *) {return makeChild ? makeChild() : nullptr;}
+    OSObject *copyProperty(const char *key) {auto p = makeProperty.find(key); return p == makeProperty.end() ? nullptr : p->second();}
+    const void *metaCast(const char *name) const {return className == name ? this : nullptr;}
+    uint64_t getRegistryEntryID() const {return registryEntryID;}
+};
+class IOService : public IORegistryEntry {
 public:
     bool terminated = false;
     IOService *attachedProvider = nullptr;
@@ -142,6 +164,8 @@ public:
     void stop(IOService *) override {}
     std::map<std::string, bool> boolProperties;
     bool setProperty(const char *key, bool value) {boolProperties[key] = value; return true;}
+    std::map<std::string, uint64_t> numberProperties;
+    bool setProperty(const char *key, unsigned long long value, unsigned) {numberProperties[key] = value; return true;}
     std::map<std::string, std::vector<uint8_t>> dataProperties;
     bool setProperty(const char *key, const void *bytes, unsigned length) {
         dataProperties[key].assign(static_cast<const uint8_t *>(bytes), static_cast<const uint8_t *>(bytes) + length); return true;

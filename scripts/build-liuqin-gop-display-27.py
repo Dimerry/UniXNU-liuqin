@@ -638,24 +638,25 @@ def object_vtable(data, found, name, count):
     return [entries.get(va + 16 + i * 8) for i in range(count)]
 
 
-# The keyboard cover's HID devices (KeyboardCover.cpp) with the command NativeHidInput was compiled with: the same public IOHIDFamily
+# The keyboard cover's HID devices (KeyboardCover.cpp) and the pen's (LiuqinPen.cpp) with the command NativeHidInput was compiled with: the same public IOHIDFamily
 # headers, so its IOHIDDevice virtuals sign with the original discriminators and bind to the same original entries.
 KEYBOARD_DIR = OUT / 'keyboard'
 KEYBOARD_DIR.mkdir(exist_ok=True)
 hid_command = json.loads((SRC / 'NativeHidInput.command.json').read_text())
 hid_source = next(a for a in hid_command if a.endswith('NativeHidInput.cpp'))
-keyboard_command, i = [], 0
-while i < len(hid_command):
-    value = hid_command[i]
-    if value == hid_source:
-        keyboard_command.append(str(ROOT / 'kits/sheng/KeyboardCover.cpp'))
-    elif value in ('-o', '-MF'):
-        keyboard_command += [value, str(KEYBOARD_DIR / ('KeyboardCover.o' if value == '-o' else 'KeyboardCover.d'))]
+for stem in ('KeyboardCover', 'LiuqinPen'):
+    device_command, i = [], 0
+    while i < len(hid_command):
+        value = hid_command[i]
+        if value == hid_source:
+            device_command.append(str(ROOT / f'kits/sheng/{stem}.cpp'))
+        elif value in ('-o', '-MF'):
+            device_command += [value, str(KEYBOARD_DIR / (stem + ('.o' if value == '-o' else '.d')))]
+            i += 1
+        elif value != '-DNATIVE_HID_SOURCE_API=1':
+            device_command.append(value)
         i += 1
-    elif value != '-DNATIVE_HID_SOURCE_API=1':
-        keyboard_command.append(value)
-    i += 1
-run(keyboard_command, cwd=r['directory'])
+    run(device_command, cwd=r['directory'])
 
 hid_bindings = {n: int(v, 16) + slide for n, v in hid_abi['bindings'].items()}
 by_diversity = {}
@@ -663,7 +664,7 @@ for i, (_, d) in enumerate(hid_slots):
     by_diversity.setdefault(d, []).append(i)
 hid_vtables = []
 slot_of = {}
-for hid_object in (SRC / 'NativeHidInput.o', KEYBOARD_DIR / 'KeyboardCover.o'):
+for hid_object in (SRC / 'NativeHidInput.o', KEYBOARD_DIR / 'KeyboardCover.o', KEYBOARD_DIR / 'LiuqinPen.o'):
     hid_raw = hid_object.read_bytes()
     hid_found = object_symbols(hid_raw)
     vtables = [n for n, _, k in hid_found if n.startswith('__ZTV') and k != 1 and '9MetaClassE' not in n]
@@ -708,9 +709,12 @@ run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--global
 keyboard_late = KEYBOARD_DIR / 'KeyboardCover.late.o'
 run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_KeyboardCover.cpp',
      KEYBOARD_DIR / 'KeyboardCover.o', keyboard_late])
+pen_late = KEYBOARD_DIR / 'LiuqinPen.late.o'   # registered by HidInputProbe.cpp
+run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_LiuqinPen.cpp',
+     KEYBOARD_DIR / 'LiuqinPen.o', pen_late])
 hid_probe = ROOT / 'kits/sheng/HidInputProbe.cpp'
 compile_cpp(hid_probe, OUT / 'HidInputProbe.o')
-input_objects = [hid_late, keyboard_late, OUT / 'hid-bindings.o', OUT / 'hid-addresses.o', OUT / 'HidInputProbe.o'] + \
+input_objects = [hid_late, keyboard_late, pen_late, OUT / 'hid-bindings.o', OUT / 'hid-addresses.o', OUT / 'HidInputProbe.o'] + \
     [SRC / (stem + '.o') for stem in ('TouchProbe', 'ButtonProbe', 'GeniSpi', 'NvtProtocol', 'NvtTouchCore', 'NvtFirmware')]
 print(f'HID: {len(hid_bindings)} original IOHIDDevice bindings, vtables {hid_vtables} match the original diversities')
 
@@ -1433,6 +1437,8 @@ sources = [
     KITS / 'LiuqinKeyboard.cpp',
     KITS / 'LiuqinKeyboardFrame.h',
     KITS / 'KeyboardCover.cpp',
+    KITS / 'LiuqinPen.cpp',
+    KITS / 'LiuqinPen.h',
     KITS / 'Wn8030.c',
     KITS / 'Wn8030.h',
     USB / 'QcomDwc3.cpp',
