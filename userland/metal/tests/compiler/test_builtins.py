@@ -407,6 +407,7 @@ after:
             'simd_min.s.i32': ('i32', '', lambda v, lane: min(v)), 'simd_max.s.i32': ('i32', '', lambda v, lane: max(v)),
             'simd_prefix_exclusive_sum.s.i32': ('i32', '', lambda v, lane: sum(v[:lane])), 'simd_prefix_inclusive_sum.s.i32': ('i32', '', lambda v, lane: sum(v[:lane + 1])),
             'simd_broadcast.s.i32': ('i32', ', i16 2', lambda v, lane: v[2]), 'simd_broadcast_first.s.i32': ('i32', '', lambda v, lane: v[0]),
+            'simd_shuffle.s.i32': ('i32', ', i16 2', lambda v, lane: v[2]),
             'simd_shuffle_xor.s.i32': ('i32', ', i16 1', lambda v, lane: v[lane ^ 1]), 'simd_shuffle_rotate_down.s.i32': ('i32', ', i16 3', lambda v, lane: v[(lane + 3) % len(v)]),
             'simd_shuffle_rotate_up.s.i32': ('i32', ', i16 3', lambda v, lane: v[(lane - 3) % len(v)]),
             'simd_shuffle_down.s.i32': ('i32', ', i16 1', lambda v, lane: v[min(lane + 1, len(v) - 1)]),

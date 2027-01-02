@@ -29,3 +29,11 @@
 0028-ir3-Go-on-after-a-block-that-is-jumped-over-went.patch
 0029-tu-Wait-for-earlier-draws-without-the-fence-of-a-pass.patch
 0030-tu-Let-the-caller-ask-how-a-render-pass-is-drawn.patch
+0031-ir3-Hoist-global-loads-that-ldg.k-does-not-take.patch
+0032-tu-Keep-the-LRZ-writes-in-front-of-a-secondary-s-own.patch
+0033-tu-autotune-Do-not-charge-pixel-bandwidth-for-UBWC-c.patch
+0034-ir3-Batch-independent-texture-fetches-and-guard-if-c.patch
+0035-ir3-merge_regs-Do-not-go-through-a-whole-set-for-eac.patch
+0036-tu-Skip-the-copy-for-empty-shader-binaries.patch
+0037-nir-search-Keep-the-known-low-zero-bits-when-an-inst.patch
+0038-nir-range_analysis-Stop-at-phis-whose-result-is-know.patch

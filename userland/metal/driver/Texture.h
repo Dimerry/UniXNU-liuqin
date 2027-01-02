@@ -63,27 +63,29 @@ TextureShape shapeOf(MTLTextureDescriptor *);
 - (VkImageSubresourceLayers)layersOfLevel:(NSUInteger)level slice:(NSUInteger)slice count:(NSUInteger)count;
 
 // A texture over rows that the GPU cannot reach where they are is a copy, and so is one to draw an extended range to, see
-// adreno::CodedRows. Each encoder that uses it brings it up to date first, and one that writes it writes it back afterwards, in scopes of
-// their own.
+// adreno::CodedRows. Each encoder that uses it brings it up to date first, unless it replaces all of it, and one that writes it writes it back
+// afterwards, in scopes of their own.
 - (void)refreshIn:(Recording &)recording;
 - (void)writeBackIn:(Recording &)recording;
 @end
 
-// The copies that an encoder uses, and whether it writes them.
+// The copies that an encoder uses, whether it writes them, and whether it needs nothing of what they had before.
 class Copies {
 public:
     // Whether TEXTURE is new here. A view has its texture's copy.
-    bool add(AdrenoTexture *texture, bool written) {
+    bool add(AdrenoTexture *texture, bool written, bool replaced = false) {
         for (Use &one : _uses) {
             if (one.texture->_image != texture->_image) continue;
             one.written |= written;
+            one.replaced &= replaced;
             return false;
         }
-        _uses.push_back({texture, written});
+        _uses.push_back({texture, written, replaced});
         return true;
     }
     void refresh(Recording &recording) const {
-        for (const Use &one : _uses) [one.texture refreshIn:recording];
+        for (const Use &one : _uses)
+            if (!one.replaced) [one.texture refreshIn:recording];
     }
     void writeBack(Recording &recording) const {
         for (const Use &one : _uses)
@@ -93,7 +95,7 @@ public:
 private:
     struct Use {
         AdrenoTexture *texture;
-        bool written;
+        bool written, replaced;
     };
     std::vector<Use> _uses;
 };

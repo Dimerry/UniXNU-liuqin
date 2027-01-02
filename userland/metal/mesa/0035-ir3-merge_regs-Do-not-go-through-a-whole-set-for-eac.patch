@@ -1,0 +1,268 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: yzddmr6 <46088090+yzddmr6@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 12:01:29 +0800
+Subject: [PATCH] ir3/merge_regs: Do not go through a whole set for each def it
+ takes in
+
+Coalescing a phi with its sources merges one set with a single def for each
+source.  Each time the whole set was walked to find what interferes, and
+copied into a new array, which the linear context keeps until the shader is
+done.  Time and memory grew with the square of the sources, as in a loop
+around a large switch.
+
+A set now remembers for each def the closest one that dominates it, which is
+what the stacks of the walk were rebuilt for.  The walk starts where the later
+set begins, with the defs of the other one that dominate this place, and ends
+when none of one set is left that dominates what follows.  The defs of the
+smaller set move into the array of the larger one, whose size doubles when it
+is full.
+
+The same defs are compared, so the same sets come out, and the same code.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/freedreno/ir3/ir3.h            |   6 +-
+ src/freedreno/ir3/ir3_merge_regs.c | 155 +++++++++++++++++++++--------
+ 2 files changed, 117 insertions(+), 44 deletions(-)
+
+diff --git a/src/freedreno/ir3/ir3.h b/src/freedreno/ir3/ir3.h
+index 68b057c..2d4223e 100644
+--- a/src/freedreno/ir3/ir3.h
++++ b/src/freedreno/ir3/ir3.h
+@@ -87,8 +87,12 @@ struct ir3_merge_set {
+    unsigned interval_start;
+    unsigned spill_slot;
+ 
+-   unsigned regs_count;
++   /* The defs in the order of a preorder walk of the dominance tree, and for
++    * each the index of the closest one that dominates it, or -1.
++    */
++   unsigned regs_count, regs_sz;
+    struct ir3_register **regs;
++   int *dom;
+ };
+ 
+ typedef enum ir3_register_flags {
+diff --git a/src/freedreno/ir3/ir3_merge_regs.c b/src/freedreno/ir3/ir3_merge_regs.c
+index e0dad50..670e0fb 100644
+--- a/src/freedreno/ir3/ir3_merge_regs.c
++++ b/src/freedreno/ir3/ir3_merge_regs.c
+@@ -190,13 +190,44 @@ get_merge_set(struct ir3_register *def)
+    set->spill_slot = ~0;
+    set->size = reg_size(def);
+    set->alignment = (def->flags & IR3_REG_HALF) ? 1 : 2;
+-   set->regs_count = 1;
++   set->regs_count = set->regs_sz = 1;
+    set->regs = linear_alloc(def->instr->block->shader->lin_ctx, struct ir3_register *);
+    set->regs[0] = def;
++   set->dom = linear_alloc(def->instr->block->shader->lin_ctx, int);
++   set->dom[0] = -1;
+ 
+    return set;
+ }
+ 
++/* The closest def in front of "reg" that dominates it, where "index" is the
++ * last one in front of it, or -1.
++ */
++static int
++closest_dominating(const struct ir3_merge_set *set, int index,
++                   struct ir3_register *reg)
++{
++   while (index >= 0 && !def_dominates(set->regs[index], reg))
++      index = set->dom[index];
++
++   return index;
++}
++
++/* The first def that is not in front of "reg". */
++static unsigned
++first_not_before(const struct ir3_merge_set *set, struct ir3_register *reg)
++{
++   unsigned low = 0, high = set->regs_count;
++   while (low < high) {
++      unsigned mid = (low + high) / 2;
++      if (def_after(reg, set->regs[mid]))
++         low = mid + 1;
++      else
++         high = mid;
++   }
++
++   return low;
++}
++
+ /* Merges b into a */
+ static struct ir3_merge_set *
+ merge_merge_sets(struct ir3_merge_set *a, struct ir3_merge_set *b, int b_offset)
+@@ -204,34 +235,66 @@ merge_merge_sets(struct ir3_merge_set *a, struct ir3_merge_set *b, int b_offset)
+    if (b_offset < 0)
+       return merge_merge_sets(b, a, -b_offset);
+ 
+-   struct ir3_register **new_regs =
+-      linear_zalloc_array(a->regs[0]->instr->block->shader->lin_ctx,
+-                          struct ir3_register *, a->regs_count + b->regs_count);
+-
+-   unsigned a_index = 0, b_index = 0, new_index = 0;
+-   for (; a_index < a->regs_count || b_index < b->regs_count; new_index++) {
+-      if (b_index < b->regs_count &&
+-          (a_index == a->regs_count ||
+-           def_after(a->regs[a_index], b->regs[b_index]))) {
+-         new_regs[new_index] = b->regs[b_index++];
+-         new_regs[new_index]->merge_set_offset += b_offset;
++   if (b_offset) {
++      for (unsigned i = 0; i < b->regs_count; i++)
++         b->regs[i]->merge_set_offset += b_offset;
++   }
++
++   /* The defs of the smaller set move. A set that takes in one def after the
++    * other, as that of a phi with many sources does, is not copied each time.
++    */
++   struct ir3_merge_set *set = a, *from = b;
++   if (a->regs_count < b->regs_count) {
++      set = b;
++      from = a;
++   }
++
++   unsigned count = a->regs_count + b->regs_count;
++   if (count > set->regs_sz) {
++      void *lin_ctx = set->regs[0]->instr->block->shader->lin_ctx;
++      struct ir3_register **regs =
++         linear_alloc_array(lin_ctx, struct ir3_register *, 2 * count);
++      int *dom = linear_alloc_array(lin_ctx, int, 2 * count);
++      memcpy(regs, set->regs, set->regs_count * sizeof(regs[0]));
++      memcpy(dom, set->dom, set->regs_count * sizeof(dom[0]));
++      set->regs = regs;
++      set->dom = dom;
++      set->regs_sz = 2 * count;
++   }
++
++   /* get_merge_set() leaves it to the first merge to tell the def of its set. */
++   set->regs[0]->merge_set = set;
++
++   /* Of two defs of one instruction, the one of a comes first. */
++   unsigned index = set->regs_count;
++   for (unsigned left = from->regs_count; left > 0;) {
++      struct ir3_register *reg = from->regs[left - 1];
++      if (index > 0 && (set == a ? def_after(set->regs[index - 1], reg)
++                                 : !def_after(reg, set->regs[index - 1]))) {
++         index--;
++         set->regs[index + left] = set->regs[index];
+       } else {
+-         new_regs[new_index] = a->regs[a_index++];
++         left--;
++         set->regs[index + left] = reg;
++         reg->merge_set = set;
+       }
+-      new_regs[new_index]->merge_set = a;
+    }
+ 
+-   assert(new_index == a->regs_count + b->regs_count);
++   /* Nothing changes for the defs in front of the first that moved here. */
++   for (; index < count; index++)
++      set->dom[index] = closest_dominating(set, (int)index - 1, set->regs[index]);
+ 
+    /* Technically this should be the lcm, but because alignment is only 1 or
+     * 2 so far this should be ok.
+     */
+-   a->alignment = MAX2(a->alignment, b->alignment);
+-   a->regs_count += b->regs_count;
+-   a->regs = new_regs;
+-   a->size = MAX2(a->size, b->size + b_offset);
++   set->alignment = MAX2(a->alignment, b->alignment);
++   set->size = MAX2(a->size, b->size + b_offset);
++   set->regs_count = count;
++   set->preferred_reg = a->preferred_reg;
++   set->interval_start = a->interval_start;
++   set->spill_slot = a->spill_slot;
+ 
+-   return a;
++   return set;
+ }
+ 
+ static bool
+@@ -241,15 +304,17 @@ merge_sets_interfere(struct ir3_liveness *live, struct ir3_merge_set *a,
+    if (b_offset < 0)
+       return merge_sets_interfere(live, b, a, -b_offset);
+ 
+-   struct merge_def a_dom[a->regs_count];
+-   struct merge_def b_dom[b->regs_count];
+-   unsigned a_index = 0, b_index = 0;
+-   int a_dom_index = -1, b_dom_index = -1;
+-
+    /* Reject trying to merge the sets if the alignment doesn't work out */
+    if ((a->alignment + b_offset) % b->alignment != 0)
+       return true;
+ 
++   /* Of what one set has in front of the other's first def, only the defs that
++    * dominate that one matter. They are found from the last one.
++    */
++   unsigned a_index = first_not_before(a, b->regs[0]);
++   unsigned b_index = first_not_before(b, a->regs[0]);
++   int a_dom_index = (int)a_index - 1, b_dom_index = (int)b_index - 1;
++
+    while (a_index < a->regs_count || b_index < b->regs_count) {
+       struct merge_def current;
+       bool current_in_b;
+@@ -277,14 +342,13 @@ merge_sets_interfere(struct ir3_liveness *live, struct ir3_merge_set *a,
+          }
+       }
+ 
+-      while (a_dom_index >= 0 &&
+-             !def_dominates(a_dom[a_dom_index].reg, current.reg)) {
+-         a_dom_index--;
+-      }
+-      while (b_dom_index >= 0 &&
+-             !def_dominates(b_dom[b_dom_index].reg, current.reg)) {
+-         b_dom_index--;
+-      }
++      a_dom_index = closest_dominating(a, a_dom_index, current.reg);
++      b_dom_index = closest_dominating(b, b_dom_index, current.reg);
++
++      /* One set is at its end, and none of it dominates what is left. */
++      if ((a_index == a->regs_count && a_dom_index < 0 && current_in_b) ||
++          (b_index == b->regs_count && b_dom_index < 0 && !current_in_b))
++         return false;
+ 
+       /* TODO: in the original paper, just other_dom[other_dom_index] needs to be
+        * checked for interference. We implement the value-chasing extension
+@@ -298,26 +362,31 @@ merge_sets_interfere(struct ir3_liveness *live, struct ir3_merge_set *a,
+        * value-chasing extension, but we'd have to come up with something
+        * ourselves for handling the similar problems that come up with
+        * allowing values to contain subregisters. For now we just test
+-       * everything in the other merge set's stack.
++       * everything in the other merge set that dominates this def.
+        */
+-      struct merge_def *other_dom = current_in_b ? a_dom : b_dom;
+-      int other_dom_index = current_in_b ? a_dom_index : b_dom_index;
+-      for (int i = 0; i <= other_dom_index; i++) {
+-         if (can_skip_interference(&current, &other_dom[i]))
++      const struct ir3_merge_set *other = current_in_b ? a : b;
++      unsigned other_offset = current_in_b ? 0 : b_offset;
++      for (int i = current_in_b ? a_dom_index : b_dom_index; i >= 0;
++           i = other->dom[i]) {
++         struct merge_def other_def = {
++            .reg = other->regs[i],
++            .offset = other->regs[i]->merge_set_offset + other_offset,
++         };
++         if (can_skip_interference(&current, &other_def))
+             continue;
+ 
+          /* Ok, now we actually have to check interference. Since we know
+-          * that other_dom[i] dominates current, this boils down to checking
+-          * whether other_dom[i] is live after current.
++          * that other_def dominates current, this boils down to checking
++          * whether other_def is live after current.
+           */
+-         if (ir3_def_live_after(live, other_dom[i].reg, current.reg->instr))
++         if (ir3_def_live_after(live, other_def.reg, current.reg->instr))
+             return true;
+       }
+ 
+       if (current_in_b)
+-         b_dom[++b_dom_index] = current;
++         b_dom_index = b_index - 1;
+       else
+-         a_dom[++a_dom_index] = current;
++         a_dom_index = a_index - 1;
+    }
+ 
+    return false;

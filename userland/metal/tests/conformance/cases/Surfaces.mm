@@ -442,6 +442,71 @@ fragment float4 f(float4 position [[position]], constant float4 &color [[buffer(
     }
 }
 
+CASE("surface.replacing-an-extended-range") {
+    // What passes leave of the codes that the CPU wrote: none where they clear or resolve the whole surface, and all that they do not reach.
+    constexpr NSUInteger width = 300, height = 70;
+    const Color before = {0.2f, 0.4f, 0.6f, 1}, cleared = {1.2f, -0.2f, 0.5f, 1}, drawn = {0.1f, 0.9f, 1.1f, 1};
+    id<MTLLibrary> shaders = library(@R"metal(
+vertex float4 v(uint id [[vertex_id]], constant float2 &extent [[buffer(0)]]) {
+    return place(float2(id == 1 || id == 3 ? 40 : 0, id >= 2 ? 40 : 0), extent, 0, 1);
+}
+fragment float4 f(constant float4 &color [[buffer(0)]]) { return color; }
+)metal");
+    std::array<id<MTLRenderPipelineState>, 2> states;
+    for (NSUInteger samples : {1, 4}) {
+        MTLRenderPipelineDescriptor *descriptor = renderDescriptor(shaders);
+        descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA10_XR;
+        descriptor.rasterSampleCount = samples;
+        states[samples > 1] = pipeline(descriptor);
+    }
+    enum { Clears, Resolves, Loads, ClearsAPart };
+    const struct { int how; NSString *what; } passes[] = {{Clears, @"cleared"}, {Resolves, @"resolved"}, {Loads, @"loaded"}, {ClearsAPart, @"cleared in part"}};
+    for (const auto &tested : passes) {
+        const int how = tested.how;
+        IOSurfaceRef made = surface(width, height, 'w40a', 8);
+        id<MTLTexture> image = textureOf(made, MTLPixelFormatBGRA10_XR);
+        const auto code = [](Color color, size_t channel) { return int(lrintf(color[channel == 3 ? 3 : 2 - channel] * 510 + 384)); };
+        {
+            Locked bytes(made, true);
+            for (size_t y = 0; y < height; y++)
+                for (size_t x = 0; x < width * 4; x++) bytes.at<uint16_t>(x, y) = uint16_t(code(before, x % 4) << 6);
+        }
+        MTLRenderPassDescriptor *onto = passTo(image, MTLClearColorMake(cleared[0], cleared[1], cleared[2], cleared[3]));
+        const NSUInteger reached = how == ClearsAPart ? 100 : width;
+        if (how == Resolves) {
+            MTLTextureDescriptor *samples = textureDescriptor(MTLPixelFormatBGRA10_XR, width, height, MTLTextureUsageRenderTarget);
+            samples.textureType = MTLTextureType2DMultisample;
+            samples.sampleCount = 4;
+            samples.storageMode = MTLStorageModeMemoryless;
+            onto.colorAttachments[0].texture = texture(samples);
+            onto.colorAttachments[0].resolveTexture = image;
+            onto.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
+        }
+        if (how == Loads) onto.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        if (how == ClearsAPart) {
+            onto.renderTargetWidth = reached;
+            onto.renderTargetHeight = height;
+        }
+        render(onto, ^(id<MTLRenderCommandEncoder> encoder) {
+            const Float2 extent = {float(reached), float(height)};
+            [encoder setRenderPipelineState:states[how == Resolves]];
+            [encoder setVertexBytes:&extent length:sizeof extent atIndex:0];
+            [encoder setFragmentBytes:&drawn length:sizeof drawn atIndex:0];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+        });
+        Locked bytes(made);
+        for (size_t y = 0; y < height; y++)
+            for (size_t x = 0; x < width; x++) {
+                const Color &want = x < 40 && y < 40 ? drawn : how == Loads || x >= reached ? before : cleared;
+                for (size_t channel = 0; channel < 4; channel++) {
+                    const int seen = bytes.at<uint16_t>(x * 4 + channel, y) >> 6, wanted = code(want, channel);
+                    require(abs(seen - wanted) <= 2, @"%@ at %zu, %zu: channel %zu is %d, not %d", tested.what, x, y, channel, seen, wanted);
+                }
+            }
+        CFRelease(made);
+    }
+}
+
 CASE("surface.drawing-over-what-is-there") {
     // A pass that keeps the picture and draws over most of it many times over, which is worth a trip through the tile memory: what
     // it does not touch comes back as it was. A height that is no multiple of 4 is loaded by a draw of its own. The shape leaves the

@@ -10,6 +10,8 @@ From [yzddmr6/onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-
 
 Left out: Mesa 0024, which lets a job of another hardware ring in between two dispatches. There is one ring here, and it would only make the command processor wait. So are the two rings and the shares of GPU time themselves, see `drivers/LiuqinGpu`.
 
+Taken later, from what the source did up to 1 January 2027: Mesa 0031 to 0038 (its 0027, 0044, 0068, 0069, 0070, 0057, 0060 and 0061; the authors are named in each), a pass that replaces a surface of an extended range no longer converts it first (`bf6670d`), and `simd_shuffle` from a constant lane is one instruction (`0488ca1`). Not taken: the patch that keeps UBWC for images with several formats, which asks for a property that the Adreno 730 does not have. **These have not run on the tablet yet.**
+
 - `driver/`: Metal's side, on the system's own base classes (`_MTLDevice` and others).
 - `backend/`: Adreno's side. Mesa's Turnip as a library, with the patches in `mesa/`.
 - `compiler/`: `libAdrenoCompiler.dylib`, which macOS's Metal compiler service loads: AIR, NIR, machine code.
