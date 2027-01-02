@@ -12,6 +12,8 @@ using namespace liuqinpen;
 
 extern "C" {
 volatile uint32_t native_legacy_turned = 1;
+volatile uint32_t native_touch_rot = 0;
+bool sheng_battery_pen_docked(void) { return false; }
 static unsigned activity;
 void native_hid_pen_activity(void) {++activity;}
 }

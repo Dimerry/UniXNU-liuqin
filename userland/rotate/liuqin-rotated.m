@@ -270,11 +270,6 @@ static bool prefBool(CFStringRef key, bool fallback) {
     return fallback;
 }
 
-static void prefSetBool(CFStringRef key, bool value) {
-    CFPreferencesSetAppValue(key, value ? kCFBooleanTrue : kCFBooleanFalse, ROT_DOMAIN);
-    CFPreferencesAppSynchronize(ROT_DOMAIN);
-}
-
 static void prefSetString(CFStringRef key, NSString *value) {
     if (value && value.length > 0) CFPreferencesSetAppValue(key, (__bridge CFPropertyListRef)value, ROT_DOMAIN);
     else CFPreferencesSetAppValue(key, NULL, ROT_DOMAIN);
