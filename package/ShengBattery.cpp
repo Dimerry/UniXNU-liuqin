@@ -824,6 +824,9 @@ extern "C" void sheng_battery_start(void) {
     battery->release();  // the platform's attachment keeps it
 }
 
+// Whether a pen lies on the tablet's side (LiuqinPen.cpp).
+extern "C" bool sheng_battery_pen_docked(void) {return __atomic_load_n(&native_pen_dock[0], __ATOMIC_ACQUIRE) != PenAway;}
+
 // Nonblocking handoff; PMIC requests stay on the battery work loop and share its one-request queue.
 extern "C" void sheng_battery_keyboard_attached(int attached) {
     __atomic_store_n(&gKeyboardAttached, attached ? 1 : 0, __ATOMIC_RELEASE);
