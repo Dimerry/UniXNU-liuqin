@@ -146,7 +146,7 @@ icon_job = {'Label': 'org.unixnu.camera-icon-refresh',
 camera_tuning_script = r"""
 f=/Users/Shared/LiuqinCamera/tuning.conf
 [ -r "$f" ] || exit 0
-exp=-500; con=1160; sat=1500; blk=0; wht=255000
+exp=0; con=1160; sat=2170; blk=0; wht=255000
 wba=1; wbb=0; wbg=0; fliph=0; rearflip=2
 while IFS='=' read -r k v; do
   [ -n "$k" ] || continue

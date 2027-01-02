@@ -879,10 +879,18 @@ board_objects.append(board_dir / 'LoginLog.o')
 # The desktop's programs before the others after a login.
 compile_c(KITS / 'LoginFirst.c', board_dir / 'LoginFirst.o', 'bsd/DEVELOPMENT/kern_exec.o.json')
 board_objects.append(board_dir / 'LoginFirst.o')
-# Optional embedded SLPI sensors archive (ZSF1); when empty, SlpiProbe loads /Library/Application Support/LiuqinSensors/sensors.zsf1 at runtime.
+# Embedded SLPI sensors archive (ZSF1). LIUQIN_SENSORS_FS overrides; otherwise
+# build it from the liuqin vendor sensor configs tracked under firmware/sensors so
+# fresh installs do not depend on a file left on the Data volume at runtime.
 slpi_fs_env = os.environ.get('LIUQIN_SENSORS_FS')
 slpi_fs_path = Path(slpi_fs_env) if slpi_fs_env and Path(slpi_fs_env).is_file() else None
+sensor_dir = DEVICE / 'firmware/sensors'
+if not slpi_fs_path and (sensor_dir / 'sns_reg_config').is_file() and (sensor_dir / 'config').is_dir():
+    slpi_fs_path = board_dir / 'sensors.zsf1'
+    run(['python3', ROOT / 'scripts/pack-liuqin-sensors.py', '--out', slpi_fs_path,
+         '--vendor-config', sensor_dir / 'config', '--sns-reg-config', sensor_dir / 'sns_reg_config'])
 slpi_fs_bytes = slpi_fs_path.read_bytes() if slpi_fs_path else b''
+require(len(slpi_fs_bytes) > 8, f'SLPI sensors archive missing: set LIUQIN_SENSORS_FS or provide {sensor_dir}')
 (board_dir / 'SlpiSensorsFs.c').write_text(
     '/* Optional embedded SLPI sensors ZSF1 archive. */\n#include <stdint.h>\n'
     f'const uint32_t native_slpi_sensors_fs_size = {len(slpi_fs_bytes)}u;\n'
