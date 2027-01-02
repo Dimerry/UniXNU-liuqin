@@ -20,7 +20,7 @@
 #include "LiuqinPenButtons.h"
 
 extern "C" {
-void liuqin_pen_buttons(uint8_t held);   // LiuqinPen.cpp
+void liuqin_pen_buttons(uint8_t held, bool connected);   // LiuqinPen.cpp
 // kern.unixnu_disp_diag: [0] pens connected now, [1] vendor << 16 | product of the newest, [2] reports, [3] of them with keys, [4] presses of
 // the lower button, [5] of the upper one, [6] held now, [7] pens whose report map does not tell where the keys are
 volatile uint32_t native_pen_buttons[8];
@@ -34,11 +34,11 @@ class LiuqinPenButtons : public IOService {
     liuqinpen::PenKeys keys;
 
     // On the HID device's gate.
-    void taken(uint8_t held) {
+    void taken(uint8_t held, bool connected) {
         const uint32_t before = __atomic_exchange_n(&native_pen_buttons[6], held, __ATOMIC_ACQ_REL);
         if (held & ~before & liuqinpen::kLowerButton) count(4);
         if (held & ~before & liuqinpen::kUpperButton) count(5);
-        liuqin_pen_buttons(held);
+        liuqin_pen_buttons(held, connected);
     }
     static void arrived(OSObject *owner, AbsoluteTime, IOMemoryDescriptor *report, IOHIDReportType type, UInt32, void *) {
         LiuqinPenButtons *self = static_cast<LiuqinPenButtons *>(owner);
@@ -48,7 +48,7 @@ class LiuqinPenButtons : public IOService {
         count(2);
         if (!self->keys.report(data, bytes)) return;
         count(3);
-        self->taken(self->keys.held());
+        self->taken(self->keys.held(), true);
     }
 
 public:
@@ -90,7 +90,7 @@ public:
             interface->close(this);
             interface = nullptr;
             count(0, -1);
-            taken(0);   // a button held while the connection went is let go
+            taken(0, false);   // a button held while the connection went is let go
         }
         return IOService::didTerminate(provider, options, defer);
     }

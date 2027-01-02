@@ -19,13 +19,17 @@
 #include <libkern/c++/OSString.h>
 #include <kern/clock.h>
 #include "LiuqinPen.h"
-#include "LiuqinPenButtons.h"
+#include "LiuqinPenActions.h"
 
 extern "C" {
 // 1 while the display driver shows a landscape picture on the portrait panel (GopFramebuffer NativeLegacyDisplay.cpp).
 extern volatile uint32_t native_legacy_turned __attribute__((weak_import));
 void native_hid_pen_activity(void);   // HidInputProbe.cpp
 bool sheng_battery_pen_docked(void) __attribute__((weak_import));   // ShengBattery.cpp
+void native_hid_key(uint8_t modifiers, uint8_t usage) __attribute__((weak_import));   // NativeHidInput.cpp
+extern volatile uint32_t native_legacy_panel_off __attribute__((weak_import));
+// kern.unixnu_disp_diag: [0] what the side buttons do (LiuqinPenActions.h), [1] clicks near the glass, [2] away from it, [3] scrolls
+volatile uint32_t native_pen_actions[4] = {liuqinpen::kPenChoices};
 // kern.unixnu_disp_diag: [0] the scan: 0 off, 1 on, 2 not taken, 3 given up; [1] tries; [2] frames near, [3] of them touching; [4] the pen left,
 // [5] its frames stopped; [6] identity frames; [7] frames refused; [8] the hardest press; [9] events sent; [10] the last error; [11] frames
 // whose 14 bytes do not sum to zero; [12] to [15] the newest frame with a pen.
@@ -205,15 +209,50 @@ extern "C" void liuqin_pen_publish(IOService *device) {__atomic_store_n(&gPen, s
 
 static liuqinpen::PenTracker gTracker;
 static liuqinpen::PenRange gRange;
-// The side buttons that came over Bluetooth, as flags of a frame: the lower one the right button, the upper one the eraser.
-static uint8_t gSideButtons;
-extern "C" void liuqin_pen_buttons(uint8_t held) {   // LiuqinPenButtons.cpp, on another thread
-    __atomic_store_n(&gSideButtons, uint8_t((held & liuqinpen::kLowerButton ? liuqinpen::kBarrel : 0) |
-                                            (held & liuqinpen::kUpperButton ? liuqinpen::kEraser : 0)), __ATOMIC_RELEASE);
+static liuqinpen::PenSide gSide;
+// The side buttons that came over Bluetooth: held now, pressed since the newest frame, and the presses that the frames took for theirs.
+static uint8_t gHeld, gFresh, gClaimed;
+static liuqinpen::PenAway gAway;   // the Bluetooth side's alone
+
+static void act(liuqinpen::PenClick click, unsigned counter) {
+    const liuqinpen::PenKey key = liuqinpen::penKey(click);
+    if (!key.usage || !&native_hid_key) return;
+    native_pen_actions[counter] = native_pen_actions[counter] + 1;
+    native_hid_key(key.modifiers, key.usage);
+    native_hid_pen_activity();
+}
+// LiuqinPenButtons.cpp, on another thread than the frames. A pen that went lets go of its buttons without a click.
+extern "C" void liuqin_pen_buttons(uint8_t held, bool connected) {
+    using namespace liuqinpen;
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    const uint8_t before = __atomic_load_n(&gHeld, __ATOMIC_ACQUIRE), pressed = uint8_t(held & ~before);
+    __atomic_fetch_and(&gClaimed, uint8_t(~pressed), __ATOMIC_ACQ_REL);
+    __atomic_fetch_or(&gFresh, pressed, __ATOMIC_ACQ_REL);
+    __atomic_store_n(&gHeld, held, __ATOMIC_RELEASE);
+    const uint8_t done = uint8_t(gAway.change(before, held, ns / 1000000) & ~__atomic_load_n(&gClaimed, __ATOMIC_ACQUIRE));
+    // Not while the pen hangs on the tablet's side, where taking it presses them, and not with the display off.
+    if (!done || !connected || __atomic_load_n(&gRange.near, __ATOMIC_ACQUIRE) || (&sheng_battery_pen_docked && sheng_battery_pen_docked()) ||
+        (&native_legacy_panel_off && __atomic_load_n(&native_legacy_panel_off, __ATOMIC_ACQUIRE) != 0)) return;
+    for (unsigned b = 0; b < 2; ++b) if (done & 1u << b) act(awayClick(__atomic_load_n(&native_pen_actions[0], __ATOMIC_ACQUIRE), b), 2);
+}
+// LiuqinStatus.cpp: MiPadTools says what they do. False for a number that is none.
+extern "C" bool liuqin_pen_choose(uint32_t choices) {
+    if (!liuqinpen::penChoicesValid(choices)) return false;
+    __atomic_store_n(&native_pen_actions[0], choices, __ATOMIC_RELEASE);
+    return true;
+}
+// TouchProbe.cpp, after liuqin_pen_frame: the finger that scrolls, in the panel's axes as the fingers are.
+extern "C" bool liuqin_pen_finger(int *x, int *y) {
+    int32_t atX, atY;
+    if (!gRange.near || !gSide.scrolls(atX, atY)) return false;
+    *x = atX; *y = atY;
+    return true;
 }
 
 static bool letGo(LiuqinPen *pen) {
     gRange.near = false;
+    gSide.gone();
     return pen && gTracker.leave([pen](const liuqinpen::PenEvent &e) {pen->post(e);});
 }
 // The newest 14 bytes; whether the pen is near.
@@ -239,7 +278,6 @@ extern "C" bool liuqin_pen_frame(const uint8_t *bytes, unsigned xMax, unsigned y
         if (!gRange.near) IOLog("liuqin pen: near, %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n", bytes[0], bytes[1],
                                 bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13]);
         gRange.frame(nowMs);
-        sample.flags |= __atomic_load_n(&gSideButtons, __ATOMIC_ACQUIRE);
         count(2);
         if (sample.flags & kTip) count(3);
         if (uint32_t(sample.pressure) > native_pen_stats[8]) native_pen_stats[8] = uint32_t(sample.pressure);
@@ -249,8 +287,20 @@ extern "C" bool liuqin_pen_frame(const uint8_t *bytes, unsigned xMax, unsigned y
             for (unsigned k = 0; k < 4; ++k) word = word << 8 | (4 * i + k < kBytes ? bytes[4 * i + k] : 0u);
             native_pen_stats[12 + i] = word;
         }
-        if (pen) gTracker.frame(turn(sample, &native_legacy_turned && native_legacy_turned != 0), nowMs, pen->doubleClickMs(),
-                                [pen](const PenEvent &e) {pen->post(e);});
+        {
+            // Other makers' pens have their buttons in the frame.
+            const uint8_t over = __atomic_load_n(&gHeld, __ATOMIC_ACQUIRE);
+            const uint8_t held = uint8_t(over | (sample.flags & kBarrel ? kLowerButton : 0) | (sample.flags & kEraser ? kUpperButton : 0));
+            __atomic_fetch_or(&gClaimed, over, __ATOMIC_ACQ_REL);
+            const PenSide::Out out = gSide.frame(sample, held, __atomic_exchange_n(&gFresh, uint8_t(0), __ATOMIC_ACQ_REL), nowMs,
+                                                 __atomic_load_n(&native_pen_actions[0], __ATOMIC_ACQUIRE));
+            const auto emit = [pen](const PenEvent &e) {pen->post(e);};
+            if (out.away) native_pen_actions[3] = native_pen_actions[3] + 1;
+            if (pen && out.away) gTracker.leave(emit);
+            if (pen && out.feed) gTracker.frame(turnTilt(turn(sample, &native_legacy_turned && native_legacy_turned != 0),
+                                                         &native_touch_rot ? native_touch_rot : 0), nowMs, pen->doubleClickMs(), emit);
+            for (unsigned b = 0; b < 2; ++b) act(PenClick(out.clicks[b]), 1);
+        }
         break;
     }
     return gRange.near;

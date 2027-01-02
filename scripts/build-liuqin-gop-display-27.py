@@ -1360,6 +1360,7 @@ sources = [
     KITS / 'KeyboardCover.cpp',
     KITS / 'LiuqinPen.cpp',
     KITS / 'LiuqinPen.h',
+    KITS / 'LiuqinPenActions.h',
     KITS / 'LiuqinPenButtons.cpp',
     KITS / 'LiuqinPenButtons.h',
     KITS / 'Wn8030.c',

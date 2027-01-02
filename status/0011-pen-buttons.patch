@@ -1,0 +1,434 @@
+A window to choose what the pen's two side buttons do: a short press near the screen, a hold near it, a short press away from it. It opens
+from the More menu, on a tablet whose driver knows the setting. The driver does it (package/LiuqinPenActions.h); the app keeps the choice and
+tells the driver at the login and when its user's session comes back to the screen.
+
+diff --git a/build.py b/build.py
+index d85b28c..cb9bc85 100644
+--- a/build.py
++++ b/build.py
+@@ -23,7 +23,7 @@ AUTHOR = 'yzddmr6'
+ REPOSITORY = 'yzddmr6/ErhaiStatus'
+ MIN_MACOS = '14.0'
+ LANGUAGES = ('en', 'zh-Hans', 'zh-Hant')
+-SOURCES = ('Registry', 'Prefs', 'Profile', 'SystemMetrics', 'Controls', 'BootSwitch', 'UpdateChecker', 'MenuBarRenderer',
++SOURCES = ('Registry', 'Prefs', 'Profile', 'SystemMetrics', 'Controls', 'BootSwitch', 'PenButtons', 'UpdateChecker', 'MenuBarRenderer',
+            'StatusPopoverView', 'main')
+ FRAMEWORKS = ('AppKit', 'Foundation', 'CoreFoundation', 'CoreGraphics', 'QuartzCore', 'CoreServices',
+               'ApplicationServices', 'IOKit', 'ServiceManagement', 'SystemConfiguration')
+diff --git a/resources/en.lproj/Localizable.strings b/resources/en.lproj/Localizable.strings
+index f416549..1a91c5f 100644
+--- a/resources/en.lproj/Localizable.strings
++++ b/resources/en.lproj/Localizable.strings
+@@ -169,3 +169,26 @@
+ "login.errorTitle" = "Unable to Change Open at Login";
+ "about.profile.device" = "Device profile: %@";
+ "about.profile.generic" = "Device profile: generic Mac defaults";
++"menu.pen" = "Pen Side Buttons…";
++"pen.title" = "Pen Side Buttons";
++"pen.column.upper" = "Upper button";
++"pen.column.lower" = "Lower button";
++"pen.row.click" = "Near the screen, pressed shortly";
++"pen.row.hold" = "Near the screen, held";
++"pen.row.away" = "Away from the screen, pressed shortly";
++"pen.click.none" = "Nothing";
++"pen.click.undo" = "Undo";
++"pen.click.redo" = "Redo";
++"pen.click.right" = "Right click";
++"pen.click.pageUp" = "Previous page";
++"pen.click.pageDown" = "Next page";
++"pen.click.left" = "Left arrow";
++"pen.click.rightArrow" = "Right arrow";
++"pen.click.screenshot" = "Screenshot of an area";
++"pen.click.missionControl" = "Mission Control";
++"pen.hold.none" = "Nothing";
++"pen.hold.eraser" = "Eraser";
++"pen.hold.scroll" = "Scroll by dragging";
++"pen.hold.right" = "Right button held";
++"pen.hint" = "The buttons reach the tablet over Bluetooth, so the pen has to be connected. The eraser works only in apps that read a tablet's eraser, such as Krita; Freeform does not.";
++"pen.reset" = "Restore Defaults";
+diff --git a/resources/zh-Hans.lproj/Localizable.strings b/resources/zh-Hans.lproj/Localizable.strings
+index 499a974..6dd676c 100644
+--- a/resources/zh-Hans.lproj/Localizable.strings
++++ b/resources/zh-Hans.lproj/Localizable.strings
+@@ -169,3 +169,26 @@
+ "login.errorTitle" = "无法更改登录时打开";
+ "about.profile.device" = "设备配置：%@";
+ "about.profile.generic" = "设备配置：通用 Mac 默认配置";
++"menu.pen" = "触控笔侧键…";
++"pen.title" = "触控笔侧键";
++"pen.column.upper" = "上面的侧键";
++"pen.column.lower" = "下面的侧键";
++"pen.row.click" = "笔靠近屏幕，短按";
++"pen.row.hold" = "笔靠近屏幕，按住";
++"pen.row.away" = "笔离开屏幕，短按";
++"pen.click.none" = "无";
++"pen.click.undo" = "撤销";
++"pen.click.redo" = "重做";
++"pen.click.right" = "右键菜单";
++"pen.click.pageUp" = "上一页";
++"pen.click.pageDown" = "下一页";
++"pen.click.left" = "左方向键";
++"pen.click.rightArrow" = "右方向键";
++"pen.click.screenshot" = "截取一块屏幕";
++"pen.click.missionControl" = "调度中心";
++"pen.hold.none" = "无";
++"pen.hold.eraser" = "橡皮";
++"pen.hold.scroll" = "拖动来滚动";
++"pen.hold.right" = "按住右键拖动";
++"pen.hint" = "侧键通过蓝牙传到平板，笔要先连接。橡皮只在能识别数位笔橡皮的软件里有用，例如 Krita；无边记不识别。";
++"pen.reset" = "恢复默认";
+diff --git a/resources/zh-Hant.lproj/Localizable.strings b/resources/zh-Hant.lproj/Localizable.strings
+index 0d90af7..40a20b3 100644
+--- a/resources/zh-Hant.lproj/Localizable.strings
++++ b/resources/zh-Hant.lproj/Localizable.strings
+@@ -169,3 +169,26 @@
+ "login.errorTitle" = "無法更改登入時開啟設定";
+ "about.profile.device" = "裝置設定：%@";
+ "about.profile.generic" = "裝置設定：通用 Mac 預設設定";
++"menu.pen" = "觸控筆側鍵…";
++"pen.title" = "觸控筆側鍵";
++"pen.column.upper" = "上面的側鍵";
++"pen.column.lower" = "下面的側鍵";
++"pen.row.click" = "筆靠近螢幕，短按";
++"pen.row.hold" = "筆靠近螢幕，按住";
++"pen.row.away" = "筆離開螢幕，短按";
++"pen.click.none" = "無";
++"pen.click.undo" = "還原";
++"pen.click.redo" = "重做";
++"pen.click.right" = "右鍵選單";
++"pen.click.pageUp" = "上一頁";
++"pen.click.pageDown" = "下一頁";
++"pen.click.left" = "左方向鍵";
++"pen.click.rightArrow" = "右方向鍵";
++"pen.click.screenshot" = "擷取部分螢幕";
++"pen.click.missionControl" = "指揮中心";
++"pen.hold.none" = "無";
++"pen.hold.eraser" = "橡皮擦";
++"pen.hold.scroll" = "拖曳來捲動";
++"pen.hold.right" = "按住右鍵拖曳";
++"pen.hint" = "側鍵透過藍牙傳到平板，筆要先連接。橡皮擦只在能辨識數位筆橡皮擦的軟體裡有用，例如 Krita；無邊記不辨識。";
++"pen.reset" = "恢復預設";
+diff --git a/src/PenButtons.h b/src/PenButtons.h
+new file mode 100644
+index 0000000..a960cdc
+--- /dev/null
++++ b/src/PenButtons.h
+@@ -0,0 +1,27 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// What the two side buttons of the tablet's pen do. The tablet's driver does it; this keeps the user's choice, tells the driver at every
++// login, and has the window to change it.
++#import <Foundation/Foundation.h>
++
++NS_ASSUME_NONNULL_BEGIN
++
++// The driver's numbers (package/LiuqinPenActions.h of xiaomi-pad-6pro-2-macos), in the order of the names in PenButtons.m.
++enum { kErhaiPenClickCount = 10, kErhaiPenHoldCount = 4 };
++// Four bits each from the lowest: the lower button's click, hold and click away from the glass, then the upper one's; then a 1.
++enum { kErhaiPenChoices = 0x01411523 };
++// Slot 0 to 5 in that order. Which numbers the slot takes, and the whole with one of them put in.
++BOOL ErhaiPenSlotTakes(unsigned slot, unsigned value);
++uint32_t ErhaiPenChoicesSetting(uint32_t choices, unsigned slot, unsigned value);
++BOOL ErhaiPenChoicesValid(uint32_t choices);
++
++@interface ErhaiPenButtons : NSObject
++// Whether this tablet's driver knows the setting.
++@property (nonatomic, readonly) BOOL available;
++// The user's choice, or the default. Setting it writes it out and tells the driver.
++@property (nonatomic) uint32_t choices;
++// Tells the driver; NO when it did not take it.
++- (BOOL)apply;
++- (void)showWindow;
++@end
++
++NS_ASSUME_NONNULL_END
+diff --git a/src/PenButtons.m b/src/PenButtons.m
+new file mode 100644
+index 0000000..ca79e4e
+--- /dev/null
++++ b/src/PenButtons.m
+@@ -0,0 +1,148 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++#import "PenButtons.h"
++#import "Registry.h"
++#import "StatusFormat.h"
++#import <AppKit/AppKit.h>
++
++static NSString *const kChoicesKey = @"PenButtons";
++static NSString *const kDriverKey = @"pen-buttons";
++enum { kClickRight = 3, kSlots = 6, kFormShift = 24 };
++
++static BOOL isHold(unsigned slot) { return slot % 3 == 1; }
++static unsigned valueOf(uint32_t choices, unsigned slot) { return choices >> (4 * slot) & 15; }
++
++BOOL ErhaiPenSlotTakes(unsigned slot, unsigned value) {
++    if (slot >= kSlots) return NO;
++    if (isHold(slot)) return value < kErhaiPenHoldCount;
++    return value < kErhaiPenClickCount && (slot % 3 == 0 || value != kClickRight);   // away from the glass there is no place to click
++}
++uint32_t ErhaiPenChoicesSetting(uint32_t choices, unsigned slot, unsigned value) {
++    if (!ErhaiPenSlotTakes(slot, value)) return choices;
++    return (choices & ~(15u << (4 * slot))) | value << (4 * slot);
++}
++BOOL ErhaiPenChoicesValid(uint32_t choices) {
++    for (unsigned slot = 0; slot < kSlots; ++slot) if (!ErhaiPenSlotTakes(slot, valueOf(choices, slot))) return NO;
++    return choices >> kFormShift == 1;
++}
++
++static NSString *nameOf(unsigned slot, unsigned value) {
++    NSArray<NSString *> *clicks = @[ @"pen.click.none", @"pen.click.undo", @"pen.click.redo", @"pen.click.right", @"pen.click.pageUp",
++                                     @"pen.click.pageDown", @"pen.click.left", @"pen.click.rightArrow", @"pen.click.screenshot",
++                                     @"pen.click.missionControl" ];
++    NSArray<NSString *> *holds = @[ @"pen.hold.none", @"pen.hold.eraser", @"pen.hold.scroll", @"pen.hold.right" ];
++    return L((isHold(slot) ? holds : clicks)[value]);
++}
++
++@implementation ErhaiPenButtons {
++    ErhaiService *_driver;
++    NSWindow *_window;
++    NSMutableArray<NSPopUpButton *> *_popups;
++}
++
++- (instancetype)init {
++    self = [super init];
++    if (self) _driver = [[ErhaiService alloc] initWithClass:@"LiuqinStatus"];
++    return self;
++}
++
++- (BOOL)available {
++    io_service_t service = _driver.service;
++    return service && ErhaiRegProperty(service, kDriverKey) != nil;
++}
++
++- (uint32_t)choices {
++    uint32_t saved = (uint32_t)[NSUserDefaults.standardUserDefaults integerForKey:kChoicesKey];
++    return ErhaiPenChoicesValid(saved) ? saved : kErhaiPenChoices;
++}
++
++- (void)setChoices:(uint32_t)choices {
++    if (!ErhaiPenChoicesValid(choices)) return;
++    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
++    if (choices == kErhaiPenChoices) [defaults removeObjectForKey:kChoicesKey];
++    else [defaults setInteger:(NSInteger)choices forKey:kChoicesKey];
++    // Handed over now, so that a restart right after a choice does not lose it.
++    CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
++    [self apply];
++    [self syncPopups];
++}
++
++- (BOOL)apply {
++    if (!self.available) return NO;
++    return IORegistryEntrySetCFProperty(_driver.service, (__bridge CFStringRef)kDriverKey,
++                                        (__bridge CFTypeRef)@((int)self.choices)) == KERN_SUCCESS;
++}
++
++#pragma mark - The window
++
++- (void)syncPopups {
++    for (NSPopUpButton *popup in _popups) [popup selectItemWithTag:(NSInteger)valueOf(self.choices, (unsigned)popup.tag)];
++}
++
++- (void)chosen:(NSPopUpButton *)popup {
++    self.choices = ErhaiPenChoicesSetting(self.choices, (unsigned)popup.tag, (unsigned)popup.selectedItem.tag);
++}
++
++- (void)reset:(id)sender {
++    (void)sender;
++    self.choices = kErhaiPenChoices;
++}
++
++- (void)buildWindow {
++    NSTextField *(^text)(NSString *) = ^NSTextField *(NSString *key) {
++        return [NSTextField labelWithString:L(key)];
++    };
++    _popups = [NSMutableArray array];
++    for (unsigned slot = 0; slot < kSlots; ++slot) {
++        NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
++        popup.controlSize = NSControlSizeLarge;
++        for (unsigned value = 0; value < 16; ++value) {
++            if (!ErhaiPenSlotTakes(slot, value)) continue;
++            [popup addItemWithTitle:nameOf(slot, value)];
++            popup.lastItem.tag = (NSInteger)value;
++        }
++        popup.tag = (NSInteger)slot;
++        popup.target = self;
++        popup.action = @selector(chosen:);
++        [_popups addObject:popup];
++    }
++    NSGridView *grid = [NSGridView gridViewWithViews:@[
++        @[ NSGridCell.emptyContentView, text(@"pen.column.upper"), text(@"pen.column.lower") ],
++        @[ text(@"pen.row.click"), _popups[3], _popups[0] ],
++        @[ text(@"pen.row.hold"), _popups[4], _popups[1] ],
++        @[ text(@"pen.row.away"), _popups[5], _popups[2] ],
++    ]];
++    grid.rowSpacing = 14;
++    grid.columnSpacing = 16;
++    for (NSInteger row = 1; row < grid.numberOfRows; ++row) [grid rowAtIndex:row].yPlacement = NSGridCellPlacementCenter;
++    for (NSInteger column = 1; column < grid.numberOfColumns; ++column) [grid columnAtIndex:column].xPlacement = NSGridCellPlacementFill;
++
++    NSTextField *hint = [NSTextField wrappingLabelWithString:L(@"pen.hint")];
++    hint.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
++    hint.textColor = NSColor.secondaryLabelColor;
++    hint.preferredMaxLayoutWidth = 520;
++    NSButton *reset = [NSButton buttonWithTitle:L(@"pen.reset") target:self action:@selector(reset:)];
++    reset.controlSize = NSControlSizeLarge;
++
++    NSStackView *stack = [NSStackView stackViewWithViews:@[ grid, hint, reset ]];
++    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
++    stack.alignment = NSLayoutAttributeLeading;
++    stack.spacing = 18;
++    stack.edgeInsets = NSEdgeInsetsMake(20, 24, 20, 24);
++    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 560, 300)
++                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
++                                            backing:NSBackingStoreBuffered defer:YES];
++    _window.releasedWhenClosed = NO;
++    _window.title = L(@"pen.title");
++    _window.contentView = stack;
++    [_window setContentSize:stack.fittingSize];
++    [_window center];
++}
++
++- (void)showWindow {
++    if (!_window) [self buildWindow];
++    [self syncPopups];
++    [NSApp activateIgnoringOtherApps:YES];
++    [_window makeKeyAndOrderFront:nil];
++}
++
++@end
+diff --git a/src/main.m b/src/main.m
+index 3460de9..b95bbda 100644
+--- a/src/main.m
++++ b/src/main.m
+@@ -9,6 +9,7 @@
+ #import "BootSwitch.h"
+ #import "Controls.h"
+ #import "MenuBarRenderer.h"
++#import "PenButtons.h"
+ #import "Prefs.h"
+ #import "Profile.h"
+ #import "StatusFormat.h"
+@@ -39,6 +40,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+     ErhaiMetricsCollector *_metrics;
+     ErhaiMenuBarRenderer *_barRenderer;
+     ErhaiStatusPopoverController *_popoverController;
++    ErhaiPenButtons *_penButtons;
+     ErhaiUpdateController *_toolUpdater;
+     ErhaiUpdateController *_platformUpdater;
+     NSArray<ErhaiControl *> *_controls;
+@@ -86,6 +88,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+ 
+     NSMenuItem *_updateMenuItem;
+     NSMenuItem *_toolUpdateMenuItem;
++    NSMenuItem *_penMenuItem;
+ }
+ 
+ - (void)applicationDidFinishLaunching:(NSNotification *)notification {
+@@ -150,6 +153,8 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+         }
+     }
+ 
++    _penButtons = [[ErhaiPenButtons alloc] init];
++    if (_sessionActive) [_penButtons apply];
+     [self buildStatusBarAndPopover];
+     [self buildMoreMenu];
+     [self rebuildControlItems];
+@@ -319,10 +324,17 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+     }
+     if (_platformUpdater) [self.moreMenu addItem:[NSMenuItem separatorItem]];
+     add(L(@"menu.customize"), @selector(openCustomizeFromMenu:), @",");
++    _penMenuItem = add(L(@"menu.pen"), @selector(showPenButtons:), @"");
+     [self.moreMenu addItem:[NSMenuItem separatorItem]];
+     add(L(@"app.quit"), @selector(quitApp:), @"q");
+ }
+ 
++- (void)showPenButtons:(id)sender {
++    (void)sender;
++    if (self.popover.shown) [self.popover performClose:nil];
++    [_penButtons showWindow];
++}
++
+ - (void)rebuildControlItems {
+     if (!_controlItems) _controlItems = [NSMutableDictionary dictionary];
+     for (ErhaiControl *control in _controls) {
+@@ -641,7 +653,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+ - (void)onScreenWake:(NSNotification *)n    { (void)n; _screenAsleep = NO; [self resumeAfterWake]; }
+ - (void)onDidWake:(NSNotification *)n       { (void)n; _screenAsleep = NO; [self resumeAfterWake]; }
+ - (void)onSessionResign:(NSNotification *)n { (void)n; _sessionActive = NO; [self updateActiveSubscriptions]; }
+-- (void)onSessionBecome:(NSNotification *)n { (void)n; _sessionActive = YES; [self resumeAfterWake]; }
++- (void)onSessionBecome:(NSNotification *)n { (void)n; _sessionActive = YES; [_penButtons apply]; [self resumeAfterWake]; }
+ 
+ - (void)resumeAfterWake {
+     if ([self isSuspended]) return;
+@@ -868,6 +880,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+ 
+ - (void)popoverRequestShowMoreMenuFromView:(NSView *)anchorView {
+     [self refreshUpdateState];
++    _penMenuItem.hidden = !_penButtons.available;
+     NSPoint pt = NSMakePoint(0.0, anchorView.bounds.size.height + 4.0);
+     [self.moreMenu popUpMenuPositioningItem:nil atLocation:pt inView:anchorView];
+ }
+diff --git a/tests/pen_buttons_test.m b/tests/pen_buttons_test.m
+new file mode 100644
+index 0000000..ae8237d
+--- /dev/null
++++ b/tests/pen_buttons_test.m
+@@ -0,0 +1,42 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// The numbers of the pen's buttons, the preference that keeps them, and the window.
++#import "PenButtons.h"
++#import <AppKit/AppKit.h>
++#include <assert.h>
++
++static unsigned popups(NSView *view) {
++    unsigned n = 0;
++    if ([view isKindOfClass:NSPopUpButton.class]) {
++        NSPopUpButton *popup = (NSPopUpButton *)view;
++        assert(popup.numberOfItems >= kErhaiPenHoldCount && popup.selectedItem);
++        for (NSMenuItem *item in popup.itemArray) assert(![item.title hasPrefix:@"pen."]);   // it has a name
++        ++n;
++    }
++    for (NSView *sub in view.subviews) n += popups(sub);
++    return n;
++}
++
++int main(void) {
++    @autoreleasepool {
++        [NSApplication sharedApplication];
++        assert(ErhaiPenChoicesValid(kErhaiPenChoices) && !ErhaiPenChoicesValid(0) && !ErhaiPenChoicesValid(0x01411023 | 15));
++        assert(!ErhaiPenChoicesValid(0x02411523) && !ErhaiPenChoicesValid(0x01311523) && !ErhaiPenChoicesValid(0x01441523));
++        assert(ErhaiPenChoicesSetting(kErhaiPenChoices, 3, 2) == 0x01412523 && ErhaiPenChoicesSetting(kErhaiPenChoices, 2, 3) == kErhaiPenChoices);
++        assert(ErhaiPenChoicesSetting(kErhaiPenChoices, 6, 0) == kErhaiPenChoices);
++        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
++        [defaults removeObjectForKey:@"PenButtons"];
++        ErhaiPenButtons *pen = [[ErhaiPenButtons alloc] init];
++        assert(pen.choices == kErhaiPenChoices);
++        pen.choices = 0x01412523;
++        assert([[ErhaiPenButtons alloc] init].choices == 0x01412523);
++        pen.choices = 5;
++        assert(pen.choices == 0x01412523);
++        [pen showWindow];
++        unsigned seen = 0;
++        for (NSWindow *window in NSApp.windows) seen += popups(window.contentView);
++        assert(seen == 6);
++        pen.choices = kErhaiPenChoices;
++        assert(![defaults objectForKey:@"PenButtons"]);
++    }
++    return 0;
++}
+diff --git a/tests/run b/tests/run
+index 4293220..bef137c 100755
+--- a/tests/run
++++ b/tests/run
+@@ -19,8 +19,12 @@ python3 "$root/tests/localization_test.py"
+ "${c[@]}" -fobjc-arc "$root/tests/popover_test.m" "$root"/src/{MenuBarRenderer,StatusPopoverView,Controls,Prefs,Profile,Registry,SystemMetrics}.m \
+     -framework AppKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework IOKit \
+     -framework ApplicationServices -framework SystemConfiguration -o "$out/popover_test"
++"${c[@]}" -fobjc-arc "$root/tests/pen_buttons_test.m" "$root"/src/{PenButtons,Registry}.m \
++    -framework AppKit -framework Foundation -framework IOKit -o "$out/pen_buttons_test"
+ cp -R "$root"/resources/*.lproj "$out/"
+ for language in en zh-Hans zh-Hant; do
+     "$out/popover_test" -AppleLanguages "($language)" -ProfilePath "$root/docs/examples/onepluspad-2pro.json5"
+     echo "popover_test ($language): passed"
++    "$out/pen_buttons_test" -AppleLanguages "($language)"
++    echo "pen_buttons_test ($language): passed"
+ done

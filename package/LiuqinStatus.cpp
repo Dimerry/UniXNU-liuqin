@@ -46,6 +46,8 @@ extern volatile uint32_t native_liuqin_gpu_stats[8], native_gpu_dcvs[15];
 unsigned native_legacy_refresh_hz(void);   // NativeLegacyDisplay.cpp
 void sheng_battery_watch(void);   // ShengBattery.cpp: someone looks at the power figures
 int boot_reset_next(int where, char *text, unsigned cap);   // BootReset.c
+bool liuqin_pen_choose(uint32_t choices) __attribute__((weak_import));   // LiuqinPen.cpp: what the pen's side buttons do
+extern volatile uint32_t native_pen_actions[4] __attribute__((weak_import));
 void liuqin_status_static_init(void) __asm__("__GLOBAL__sub_I_LiuqinStatus.cpp");
 void liuqin_status_probe(void);
 }
@@ -96,12 +98,18 @@ class LiuqinStatus : public IOService {
         sheng_battery_watch();
     }
 
+    static bool mayChange() {
+        return IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) == kIOReturnSuccess ||
+               IOUserClient::clientHasPrivilege(current_task(), "console") == kIOReturnSuccess;
+    }
+
 public:
     using IOService::copyProperty;
     bool begin() {
         lock = IOLockAlloc();
         if (!lock) return false;
         nanoseconds_to_absolutetime(500 * 1000 * 1000ull, &interval);
+        if (&native_pen_actions) number("pen-buttons", native_pen_actions[0]);
         update();
         return true;
     }
@@ -117,11 +125,17 @@ public:
     // Called in the calling process's thread.
     IOReturn setProperties(OSObject *properties) override {
         OSDictionary *dict = OSDynamicCast(OSDictionary, properties);
+        if (const OSNumber *choices = dict && dict->getCount() == 1 ? OSDynamicCast(OSNumber, dict->getObject("pen-buttons")) : nullptr) {
+            if (!mayChange()) return kIOReturnNotPrivileged;
+            if (!&liuqin_pen_choose) return kIOReturnUnsupported;
+            if (!liuqin_pen_choose(choices->unsigned32BitValue())) return kIOReturnBadArgument;
+            number("pen-buttons", choices->unsigned32BitValue());
+            return kIOReturnSuccess;
+        }
         OSString *name = dict && dict->getCount() == 1 ? OSDynamicCast(OSString, dict->getObject("request-next")) : nullptr;
         const int target = name ? lq_restart_target(name->getCStringNoCopy()) : -1;
         if (target < 0) return kIOReturnBadArgument;
-        if (IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) != kIOReturnSuccess &&
-            IOUserClient::clientHasPrivilege(current_task(), "console") != kIOReturnSuccess) return kIOReturnNotPrivileged;
+        if (!mayChange()) return kIOReturnNotPrivileged;
         char text[96];
         IOLockLock(lock);
         const int refused = boot_reset_next(target, text, sizeof text);

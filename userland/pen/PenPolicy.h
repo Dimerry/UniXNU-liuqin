@@ -81,8 +81,8 @@ static inline bool pen_asks(PenAsk *ask, PenSide now, bool known) {
 typedef enum { kEndDone, kEndPaired, kEndOff, kEndDenied, kEndNoCalls, kEndNotHeard, kEndConnection, kEndPairing, kEndCount } PenEnd;
 static inline const char *pen_end_text(PenEnd end, bool chinese) {
     static const char *const text[kEndCount][2] = {
-        [kEndDone] = {"The pen is connected. The lower side button is the right click, the upper one the eraser.",
-                      "触控笔已连接。下面的侧键是右键，按住上面的侧键是橡皮。"},
+        [kEndDone] = {"The pen is connected. Its lower side button is the right click, the upper one undoes. MiPadTools can change that.",
+                      "触控笔已连接。下面的侧键是右键，上面的侧键是撤销，可以在 MiPadTools 里改。"},
         [kEndPaired] = {"The pen is paired. Take it off the tablet and press a side button to connect it.", "触控笔已配对。取下笔，按一下侧键就会连上。"},
         [kEndOff] = {"Bluetooth is off. Turn it on, take the pen off and put it back.", "蓝牙没有打开。请打开蓝牙，把笔取下再吸回去。"},
         [kEndDenied] = {"macOS does not let the pairing program use Bluetooth.", "macOS 不让配对程序使用蓝牙，请反馈这个问题。"},

@@ -556,6 +556,43 @@ class NativeHidInput : public IOHIDDevice {
         native_hid_input_observed(4,result);
         return kIOReturnSuccess;
     }
+    // A key typed by a driver (LiuqinPen.cpp: what a button of the pen does), as report 1: the modifiers first, as fingers do it, and let
+    // go after kKeyMs. Another key before that lets the first one go.
+    static constexpr unsigned kKeyMs=20;
+    static NativeHidInput *keyboard;
+    IOTimerEventSource *keyTimer=nullptr;
+    uint8_t keyModifiers=0;
+    bool keyDown=false;
+    IOReturn submitKey(uint8_t modifiers,uint8_t usage) {
+        unsigned char report[9]={1,modifiers,0,usage};
+        IOBufferMemoryDescriptor *buffer=IOBufferMemoryDescriptor::withBytes(report,sizeof(report),kIODirectionNone);
+        IOReturn result=buffer?submitReport(buffer):kIOReturnNoMemory;
+        OSSafeReleaseNULL(buffer);
+        return result;
+    }
+    void letKeyGo() {
+        if(!keyDown)return;
+        keyDown=false;
+        if(keyModifiers)submitKey(keyModifiers,0);
+        submitKey(0,0);
+    }
+    void typeKey(uint8_t modifiers,uint8_t usage) {
+        if(!keyTimer || !hasEventDriverCached())return;
+        letKeyGo();
+        keyModifiers=modifiers;
+        keyDown=true;      // let go even when a report was refused: nothing must stay pressed
+        if(modifiers)submitKey(modifiers,0);
+        submitKey(modifiers,usage);
+        keyTimer->setTimeoutMS(kKeyMs);
+    }
+    static IOReturn keyAction(OSObject *owner,void *modifiers,void *usage,void *,void *) {
+        NativeHidInput *self=OSDynamicCast(NativeHidInput,owner);
+        if(self)self->typeKey(static_cast<uint8_t>(uintptr_t(modifiers)),static_cast<uint8_t>(uintptr_t(usage)));
+        return kIOReturnSuccess;
+    }
+    static void keyOver(OSObject *owner,IOTimerEventSource *) {
+        if(NativeHidInput *self=OSDynamicCast(NativeHidInput,owner))self->letKeyGo();
+    }
     bool hasEventDriverCached() {
         if(!eventDriverFound) {
             IORegistryEntry *driver=eventDriver(this,4);
@@ -601,6 +638,11 @@ class NativeHidInput : public IOHIDDevice {
 public:
     void setTouchOnly() {touchOnly=true;}
     void setPenOnly() {penOnly=true;}
+    static void key(uint8_t modifiers,uint8_t usage) {
+        NativeHidInput *self=__atomic_load_n(&keyboard,__ATOMIC_ACQUIRE);
+        if(self)self->inputLoop->runAction(&NativeHidInput::keyAction,self,reinterpret_cast<void *>(uintptr_t(modifiers)),
+                                           reinterpret_cast<void *>(uintptr_t(usage)));
+    }
     void setPowerKeyOnly() {powerKeyOnly=true;}
     IOWorkLoop *getWorkLoop() const override {return inputLoop;}
     OSString *newTransportString() const override {
@@ -743,6 +785,11 @@ public:
             if(&native_touch_set_sink)native_touch_set_sink(&NativeHidInput::touchNotify,this);
         }
         if(!touchOnly && &native_buttons_set_sink)native_buttons_set_sink(&NativeHidInput::buttonsNotify,this);
+        if(!touchOnly) {
+            keyTimer=IOTimerEventSource::timerEventSource(this,keyOver);
+            if(keyTimer && inputLoop->addEventSource(keyTimer)!=kIOReturnSuccess)OSSafeReleaseNULL(keyTimer);
+            if(keyTimer)__atomic_store_n(&keyboard,this,__ATOMIC_RELEASE);
+        }
         setProperty("OfflineInputProbe",true);
         native_hid_input_observed(2,0);
         if(!touchOnly)timer->setTimeoutMS(1000);
@@ -764,12 +811,19 @@ public:
         if((touchOnly||touchEnabled) && &native_touch_set_sink)native_touch_set_sink(nullptr,nullptr);
         if(!touchOnly && &native_buttons_set_sink)native_buttons_set_sink(nullptr,nullptr);
         if(retryTimer){retryTimer->cancelTimeout();inputLoop->removeEventSource(retryTimer);OSSafeReleaseNULL(retryTimer);}
+        if(keyTimer) {
+            __atomic_store_n(&keyboard,static_cast<NativeHidInput *>(nullptr),__ATOMIC_RELEASE);
+            keyTimer->cancelTimeout();inputLoop->removeEventSource(keyTimer);OSSafeReleaseNULL(keyTimer);
+        }
         if(timer){timer->cancelTimeout();inputLoop->removeEventSource(timer);OSSafeReleaseNULL(timer);}
         IOHIDDevice::stop(provider);
     }
     void free() override {OSSafeReleaseNULL(inputLoop);IOHIDDevice::free();}
 };
 OSDefineMetaClassAndStructors(NativeHidInput,IOHIDDevice)
+NativeHidInput *NativeHidInput::keyboard;
+// One key of HID page 7 with modifiers (bit 0 control, 1 shift, 2 option, 3 command), from a thread that may wait.
+extern "C" void native_hid_key(uint8_t modifiers,uint8_t usage) {NativeHidInput::key(modifiers,usage);}
 extern "C" IOService *native_hid_input_allocate(void) {return new NativeHidInput;}
 extern "C" IOService *native_hid_touch_allocate(void) {NativeHidInput *device=new NativeHidInput;if(device)device->setTouchOnly();return device;}
 extern "C" IOService *native_hid_pen_allocate(void) {NativeHidInput *device=new NativeHidInput;if(device)device->setPenOnly();return device;}

@@ -13,11 +13,19 @@ using namespace liuqinpen;
 extern "C" {
 volatile uint32_t native_legacy_turned = 1;
 volatile uint32_t native_touch_rot = 0;
-bool sheng_battery_pen_docked(void) { return false; }
 static unsigned activity;
 void native_hid_pen_activity(void) {++activity;}
+volatile uint32_t native_legacy_panel_off;
+static bool docked;
+bool sheng_battery_pen_docked(void) {return docked;}
+static std::vector<PenKey> typed;
+void native_hid_key(uint8_t modifiers, uint8_t usage) {typed.push_back({modifiers, usage});}
 }
 static unsigned checks;
+static void expect(const std::string &got, const char *want, int line) {
+    if (got != want) {std::fprintf(stderr, "line %d: %s, not %s\n", line, got.c_str(), want); std::exit(1);}
+    ++checks;
+}
 #define CHECK(x) do {if (!(x)) {std::fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); std::exit(1);} ++checks;} while (0)
 
 static float asFloat(uint32_t bits) {float f; std::memcpy(&f, &bits, sizeof f); return f;}
@@ -200,6 +208,55 @@ static void checkTracker() {
     CHECK(asFloat(unitFloat(5, 5)) == 1.0f && unitFloat(0, 5) == 0);
 }
 
+// The side buttons near the glass, in front of the tracker.
+struct SideRig {
+    PenSide side; PenTracker tracker; uint64_t now = 100000; uint32_t choices = kPenChoices;
+    std::string out;   // of the tracker: events as Rig::kinds, a rubber's in brackets; 0 to 9 clicks; f a finger, | the one that begins
+    void frame(int32_t x, int32_t pressure, uint8_t held = 0, uint8_t fresh = 0, unsigned ms = 4) {
+        now += ms;
+        PenSample s; s.x = x; s.y = 500; s.pressure = pressure; s.flags = pressure ? kTip : 0;
+        const PenSide::Out o = side.frame(s, held, fresh, now, choices);
+        const auto emit = [this](const PenEvent &e) {
+            const std::string c(1, (e.right ? "ELmDGU" : "ELmdgu")[e.kind]);
+            out += e.eraser ? "(" + c + ")" : c;
+        };
+        if (o.away) {tracker.leave(emit); out += '|';}
+        if (o.feed) tracker.frame(s, now, 500, emit);
+        for (const uint8_t c : o.clicks) if (c) out += char('0' + c);
+        int32_t fx, fy;
+        if (side.scrolls(fx, fy)) out += 'f';
+    }
+    std::string take() {std::string o; o.swap(out); return o;}
+};
+static void checkSide() {
+    constexpr uint8_t L = kLowerButton, U = kUpperButton;
+    constexpr int32_t far = 100 + 3 * kTapSlop;
+    SideRig r;
+    r.frame(100, 0); r.frame(100, 0, U); r.frame(100, 0, U); r.frame(100, 0); r.frame(100, 0);
+    expect(r.take(), "Emmmm1m", __LINE__);                                                        // a click, once
+    r.frame(100, 0, L); r.frame(100, 0); r.frame(100, 0); expect(r.take(), "mDU", __LINE__);
+    r.frame(100, 0, U); r.frame(100, 9, U); r.frame(900, 9, U); r.frame(900, 9); r.frame(900, 0);
+    expect(r.take(), "mL(E)(d)(g)(g)(u)(L)Em", __LINE__);                                              // the eraser to the tip's lift, and no undo
+    r.frame(900, 0); expect(r.take(), "m", __LINE__);
+    r.take(); r.frame(100, 0, U); r.frame(100, 0, U, 0, kPenHoldMs); r.frame(100, 0); expect(r.take(), "mL(E)(m)(L)Em", __LINE__);   // it shows before it touches
+    r.frame(100, 9); r.frame(300, 9, U); r.frame(400, 9); r.frame(400, 0); expect(r.take(), "dggu", __LINE__);        // a finger slips while writing
+    r.frame(100, 9); r.frame(300, 9, U); r.frame(400, 0, U); r.frame(400, 9, U); r.frame(400, 0); r.frame(400, 0);
+    expect(r.take(), "dguL(E)(d)(u)(L)Emm", __LINE__);
+    r = {}; r.frame(100, 0); r.frame(100, 0, L); r.frame(100, 9, L); r.frame(far, 9, L); r.frame(900, 9, L); r.frame(950, 9); r.frame(990, 9); r.frame(990, 0); r.frame(990, 0);
+    expect(r.take(), "EmmL|ffEmm", __LINE__);                                                     // scrolls; let go early, nothing more until the lift
+    r.frame(100, 0, L); r.frame(100, 9, L); r.frame(110, 9, L); r.frame(110, 0, L); r.frame(110, 0, L); r.frame(110, 0); r.frame(110, 0);
+    expect(r.take(), "mDUmm", __LINE__);                                                          // a tap with it held: one right click
+    r.frame(100, 9, L); r.frame(100, 9); r.frame(far, 9); r.frame(far, 0); r.frame(far, 0); expect(r.take(), "mm", __LINE__);       // let go, then moved: nothing
+    r.frame(100, 9, L); r.frame(far, 9, L); r.take(); r.side.gone(); r.tracker.leave([](const PenEvent &) {}); r.frame(100, 0, L); r.frame(100, 0);
+    expect(r.take(), "Emm", __LINE__);                                                            // gone in a scroll: no click afterwards
+    r = {}; r.frame(100, 0, U); r.frame(100, 0, U, U, kPenHoldMs); r.frame(100, 0); expect(r.take(), "Emmm1", __LINE__);   // pressed anew between two frames
+    r = {}; r.choices = penChoices(ClickNone, HoldRight, ClickNone, ClickNone, HoldNone, ClickNone);
+    r.frame(100, 0); r.frame(100, 9, L); r.frame(900, 9, L); r.frame(900, 9); r.frame(900, 0); expect(r.take(), "EmDGGU", __LINE__);
+    r.frame(100, 0, U); r.frame(100, 9, U); r.frame(100, 0, U); r.frame(100, 0); expect(r.take(), "mdum", __LINE__);
+    CHECK(penChoicesValid(kPenChoices) && kPenChoices == 0x01411523 && !penChoicesValid(kPenChoices | 15) && !penChoicesValid(0x01441523) && !penChoicesValid(0x01311523) && !penChoicesValid(0x02411523));
+    for (unsigned c = ClickUndo; c < ClickCount; ++c) CHECK((penKey(PenClick(c)).usage != 0) == (c != ClickRight));
+}
+
 // What IOHIDEventDriver needs to send the report's bytes on as an event of page 0xff00, usage 0x17.
 static void checkDescriptor(IOHIDDevice *device) {
     IOMemoryDescriptor *d = nullptr;
@@ -291,32 +348,56 @@ static void checkDevice() {
     CHECK(liuqin_pen_expire(2100) && !liuqin_pen_expire(2120) && reports.size() == 6);
     CHECK(report(4).payload.type == NX_LMOUSEUP && report(5).payload.type == NX_TABLETPROXIMITY && !report(5).payload.data.proximity.enterProximity);
     CHECK(native_pen_stats[5] == 1 && native_pen_stats[9] == 6 && activity == 6 && native_pen_stats[11] == 0 && native_pen_stats[8] == 4095);
-    // The side button held at the down: a right click; the other one: the eraser.
-    block(p, 1, 1, 9, 0, 0, 0, 1);
-    liuqin_pen_frame(p, kPanelW, kPanelH, 9000);
-    CHECK(report(7).payload.type == NX_RMOUSEDOWN);
-    p[0] = 0xff;
-    CHECK(!liuqin_pen_frame(p, kPanelW, kPanelH, 9010) && report(8).payload.type == NX_RMOUSEUP && native_pen_stats[4] == 1);
+    // A pen with its buttons in the frame: held at the down, the lower one scrolls, the upper one is the eraser.
     block(p, 1, 1, 9, 0, 0, 0, 2);
-    liuqin_pen_frame(p, kPanelW, kPanelH, 9100);
-    CHECK(report(10).payload.data.proximity.pointerType == NX_TABLET_POINTER_ERASER);
-    liuqin_pen_leave();
-    // The same two over Bluetooth, which the frames do not have: the lower one above the glass, then the upper one.
-    block(p, 1, 1, 0, 0, 0, 9, 0);
+    liuqin_pen_frame(p, kPanelW, kPanelH, 9000);
+    CHECK(reports.size() == 8 && report(6).payload.data.proximity.pointerType == NX_TABLET_POINTER_ERASER && report(7).payload.type == NX_LMOUSEDOWN);
+    p[0] = 0xff;
+    CHECK(!liuqin_pen_frame(p, kPanelW, kPanelH, 9010) && report(8).payload.type == NX_LMOUSEUP && native_pen_stats[4] == 1);
+    int fx = 0, fy = 0;
     size_t at = reports.size();
-    liuqin_pen_buttons(kLowerButton);
-    liuqin_pen_leave(); liuqin_pen_frame(p, kPanelW, kPanelH, 9110);   // held as it came near
-    CHECK(reports.size() == at + 2 && report(at + 1).payload.type == NX_MOUSEMOVED);
-    liuqin_pen_buttons(0); liuqin_pen_frame(p, kPanelW, kPanelH, 9114);
-    liuqin_pen_buttons(kLowerButton); liuqin_pen_frame(p, kPanelW, kPanelH, 9118);
-    liuqin_pen_buttons(0); liuqin_pen_frame(p, kPanelW, kPanelH, 9122);
-    CHECK(reports.size() == at + 5 && report(at + 3).payload.type == NX_RMOUSEDOWN && report(at + 4).payload.type == NX_RMOUSEUP);
-    CHECK(report(at + 3).payload.data.mouse.tablet.point.buttons == NX_TABLET_BUTTON_PENLOWERSIDEMASK);
-    liuqin_pen_buttons(kUpperButton); liuqin_pen_frame(p, kPanelW, kPanelH, 9126);
-    CHECK(report(at + 6).payload.data.proximity.pointerType == NX_TABLET_POINTER_ERASER);
-    liuqin_pen_buttons(0); liuqin_pen_frame(p, kPanelW, kPanelH, 9130);
-    CHECK(report(reports.size() - 2).payload.data.proximity.pointerType == NX_TABLET_POINTER_PEN);
+    block(p, 1000, 1000, 9, 0, 0, 0, 1);
+    liuqin_pen_frame(p, kPanelW, kPanelH, 9100);
+    CHECK(reports.size() == at && !liuqin_pen_finger(&fx, &fy));
+    block(p, 1000, 2000, 9, 0, 0, 0, 1);
+    liuqin_pen_frame(p, kPanelW, kPanelH, 9104);
+    CHECK(reports.size() == at && liuqin_pen_finger(&fx, &fy) && fx == 1000 && fy == 1000 && native_pen_actions[3] == 1);
+    liuqin_pen_frame(p, kPanelW, kPanelH, 9108);
+    CHECK(liuqin_pen_finger(&fx, &fy) && fy == 2000);   // the panel's axes, as the fingers
     liuqin_pen_leave();
+    CHECK(!liuqin_pen_finger(&fx, &fy));
+    // Over Bluetooth, which the frames do not have. Near: the lower one is a right click where the pen is, the upper one undoes.
+    const auto press = [](uint8_t held, uint64_t ms) {hostClockNs = ms * 1000000; liuqin_pen_buttons(held, true);};
+    block(p, 1, 1, 0, 0, 0, 9, 0);
+    at = reports.size();
+    liuqin_pen_frame(p, kPanelW, kPanelH, 10000);
+    press(kLowerButton, 10001); liuqin_pen_frame(p, kPanelW, kPanelH, 10004);
+    press(0, 10100); liuqin_pen_frame(p, kPanelW, kPanelH, 10104); liuqin_pen_frame(p, kPanelW, kPanelH, 10108);
+    CHECK(reports.size() == at + 5 && report(at + 3).payload.type == NX_RMOUSEDOWN && report(at + 4).payload.type == NX_RMOUSEUP && typed.empty());
+    CHECK(report(at + 3).payload.data.mouse.tablet.point.buttons == NX_TABLET_BUTTON_PENLOWERSIDEMASK);
+    press(kUpperButton, 10110); liuqin_pen_frame(p, kPanelW, kPanelH, 10112);
+    press(0, 10200); CHECK(typed.empty()); liuqin_pen_frame(p, kPanelW, kPanelH, 10204);
+    CHECK(typed.size() == 1 && typed[0].modifiers == 8 && typed[0].usage == 0x1d && native_pen_actions[1] == 1);
+    press(kUpperButton, 10300); liuqin_pen_frame(p, kPanelW, kPanelH, 10304); liuqin_pen_frame(p, kPanelW, kPanelH, 10704);
+    CHECK(report(reports.size() - 2).payload.data.proximity.pointerType == NX_TABLET_POINTER_ERASER);
+    press(0, 10710); liuqin_pen_frame(p, kPanelW, kPanelH, 10712);
+    CHECK(report(reports.size() - 2).payload.data.proximity.pointerType == NX_TABLET_POINTER_PEN && typed.size() == 1);
+    // A press begun near the glass and let go away from it is not one of both.
+    press(kUpperButton, 10800); liuqin_pen_frame(p, kPanelW, kPanelH, 10804); liuqin_pen_leave(); press(0, 10900);
+    CHECK(typed.size() == 1);
+    // Away: pages. Not long presses, not on the tablet's side, not with the display off, not when the pen goes.
+    press(kLowerButton, 20000); press(0, 20100); press(kUpperButton, 20200); press(0, 20300);
+    CHECK(typed.size() == 3 && typed[1].usage == 0x4e && typed[2].usage == 0x4b && !typed[2].modifiers && native_pen_actions[2] == 2);
+    press(kLowerButton, 21000); press(0, 21000 + kPenHoldMs);
+    docked = true; press(kLowerButton, 22000); press(0, 22100); docked = false;
+    native_legacy_panel_off = 1; press(kLowerButton, 23000); press(0, 23100); native_legacy_panel_off = 0;
+    press(kLowerButton, 24000); liuqin_pen_buttons(0, false);
+    CHECK(typed.size() == 3);
+    // The user's choice.
+    CHECK(!liuqin_pen_choose(0) && native_pen_actions[0] == kPenChoices);
+    CHECK(liuqin_pen_choose(penChoices(ClickNone, HoldNone, ClickScreenshot, ClickRedo, HoldRight, ClickNone)));
+    press(kLowerButton, 25000); press(0, 25100); press(kUpperButton, 25200); press(0, 25300);
+    CHECK(typed.size() == 4 && typed[3].modifiers == 10 && typed[3].usage == 0x21 && liuqin_pen_choose(kPenChoices));
     const size_t sent = reports.size();
     pen->stop(nullptr);
     liuqin_pen_frame(p, kPanelW, kPanelH, 9200);
@@ -331,6 +412,7 @@ int main() {
     checkDecode();
     checkButtons();
     checkTracker();
+    checkSide();
     checkDevice();
     std::printf("pen: %u checks\n", checks);
 }

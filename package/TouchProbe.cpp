@@ -42,6 +42,7 @@ extern volatile uint32_t native_pen_stats[16];
 bool liuqin_pen_frame(const uint8_t *bytes, unsigned xMax, unsigned yMax, uint64_t nowMs);
 bool liuqin_pen_expire(uint64_t nowMs);
 void liuqin_pen_leave(void);
+bool liuqin_pen_finger(int *x, int *y);
 }
 #include "LiuqinPen.h"
 
@@ -1440,6 +1441,14 @@ static void touchThread(void *, wait_result_t) {
             const unsigned onGlass = n + (penNear ? 1u : 0u);
             if (onGlass) penScan.seen();
             if (palm.blocks(penNear, n)) n = 0;
+            int penX, penY;
+            if (!n && penNear && liuqin_pen_finger(&penX, &penY)) {   // the pen scrolls: one finger at its tip (LiuqinPenActions.h)
+                out[0] = {};
+                out[0].slot = 9; out[0].tracking_id = 10;             // the last a finger has: it is never the first finger's
+                out[0].x = penX; out[0].y = penY;
+                out[0].area = 10; out[0].peak = 100; out[0].weight = 100;
+                n = 1;
+            }
             if (const auto why = touch_reload_frame(&reload, pkt, onGlass); why != TouchKeep) {
                 ++s->bad;
                 if (!loadAgain(why)) scheduleReloadRetry(why);

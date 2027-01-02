@@ -121,6 +121,21 @@ for slot, want in (('pen_state', '11'), ('pen_percent', '12')):
     if name.split('.')[1] not in diag or not found or found[1] != want or re.search(match, line.replace('%d', '-1')):
         raise SystemExit(f'FAIL: {slot} does not read its figure of {line}')
     checks += 1
+# What the pen's buttons do: the same numbers in the driver and in the app.
+actions = (ROOT / 'package/LiuqinPenActions.h').read_text()
+app = (ROOT / 'status/0011-pen-buttons.patch').read_text()
+for kind, form in (('click', 'Click'), ('hold', 'Hold')):
+    driver = [n.strip()[len(form):].lower() for n in re.search(rf'enum Pen{form} : uint8_t \{{(.+?)\}}', actions, re.S)[1].split(',')]
+    shown = [n.lower() for n in re.findall(rf'@"pen\.{kind}\.(\w+)"', app)]
+    if driver != [*shown, 'count'] or f'kErhaiPen{form}Count = {len(shown)}' not in app:
+        raise SystemExit(f'FAIL: the app calls the pen buttons {shown}, the driver {driver}')
+    checks += 1
+want = int(re.search(r'kErhaiPenChoices = (0x\w+)', app)[1], 16)
+if f'kPenChoices == {want:#010x}' not in (ROOT / 'package/tests/liuqin_pen_host.cpp').read_text():
+    raise SystemExit(f'FAIL: {want:#x} is not the default of the driver')
+if (ROOT / 'package/LiuqinStatus.cpp').read_text().count('"pen-buttons"') != 3 or 'kDriverKey = @"pen-buttons"' not in app:
+    raise SystemExit('FAIL: the app and LiuqinStatus do not name the pen buttons alike')
+checks += 2
 if not any('ShengWifiInterface' in p.read_text() for p in (ROOT / 'package').glob('*.cpp')):
     raise SystemExit('FAIL: no class ShengWifiInterface')
 print(f'status readings: PASS ({checks} checks)')
