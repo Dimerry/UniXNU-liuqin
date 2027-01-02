@@ -82,6 +82,58 @@ static void checkDecode() {
     CHECK(t.x == s.x && t.y == s.y && t.tiltX == 10);
 }
 
+// Where the two keys are, for the shapes a pen's report map may have.
+static void checkButtons() {
+    PenKeys k;
+    // A keyboard of the boot kind with a number: modifiers, one spare byte, lights, six places.
+    const uint8_t boot[] = {0x05, 1, 0x09, 6, 0xa1, 1, 0x85, 1, 0x05, 7, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 8, 0x81, 2,
+                            0x95, 1, 0x75, 8, 0x81, 3, 0x95, 5, 0x75, 1, 0x05, 8, 0x19, 1, 0x29, 5, 0x91, 2, 0x95, 1, 0x75, 3, 0x91, 3,
+                            0x95, 6, 0x75, 8, 0x15, 0, 0x25, 0x65, 0x05, 7, 0x19, 0, 0x29, 0x65, 0x81, 0, 0xc0};
+    CHECK(k.parse(boot, sizeof boot));
+    const uint8_t lower[] = {1, 0, 0, 0x4e, 0, 0, 0, 0, 0}, both[] = {1, 0, 0, 0x4b, 0, 0x4e, 0, 0, 0}, none[] = {1, 0, 0, 0, 0, 0, 0, 0, 0};
+    CHECK(k.report(lower, sizeof lower) && k.held() == kLowerButton);
+    CHECK(k.report(both, sizeof both) && k.held() == (kLowerButton | kUpperButton));
+    const uint8_t other[] = {2, 0x4e}, modifiers[] = {1, 0x4e, 0x4b, 0, 0, 0, 0, 0, 0};
+    CHECK(!k.report(other, sizeof other) && k.held() == (kLowerButton | kUpperButton));   // another report says nothing of the keys
+    CHECK(k.report(modifiers, sizeof modifiers) && !k.held());
+    CHECK(k.report(both, sizeof both) && k.report(none, sizeof none) && !k.held());
+    CHECK(k.report(both, sizeof both) && k.report(both, 3) && !k.held());                 // a short one
+    CHECK(!k.report(nullptr, 0));
+    // The Focus Pen's: report 2, one byte; a force of 16 bits in report 5 before it.
+    const uint8_t focus[] = {0x05, 0x0d, 0x09, 2, 0xa1, 1, 0x85, 5, 0x09, 0x30, 0x15, 0, 0x26, 0xff, 0x1f, 0x75, 16, 0x95, 1, 0x81, 2, 0xc0,
+                             0x05, 1, 0x09, 6, 0xa1, 1, 0x85, 2, 0x05, 7, 0x19, 0, 0x29, 0x70, 0x15, 0, 0x25, 0x70, 0x75, 8, 0x95, 1, 0x81, 0, 0xc0};
+    const uint8_t up[] = {2, 0x4b}, force[] = {5, 0x4e, 0x4b}, loose[] = {2, 0};
+    CHECK(k.parse(focus, sizeof focus) && k.report(up, 2) && k.held() == kUpperButton && !k.report(force, 3) && k.report(loose, 2) && !k.held());
+    // No numbers, and the two keys by name: places that hold 1 or 2, then a bit each.
+    const uint8_t named[] = {0x05, 7, 0x09, 0x4b, 0x09, 0x4e, 0x15, 1, 0x25, 2, 0x75, 8, 0x95, 1, 0x81, 0};
+    const uint8_t one[] = {1}, two[] = {2}, three[] = {3};
+    CHECK(k.parse(named, sizeof named) && k.report(one, 1) && k.held() == kUpperButton && k.report(two, 1) && k.held() == kLowerButton);
+    CHECK(k.report(three, 1) && !k.held());
+    const uint8_t bits[] = {0x05, 7, 0x09, 0x4b, 0x09, 0x4e, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 2, 0x81, 2, 0x95, 6, 0x81, 3};
+    CHECK(k.parse(bits, sizeof bits) && k.report(one, 1) && k.held() == kUpperButton && k.report(three, 1) && k.held() == 3);
+    const uint8_t wide[] = {0xa4, 0x05, 9, 0xb4, 0x1b, 0x4b, 0, 7, 0, 0x2b, 0x4e, 0, 7, 0, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 8, 0x81, 2};   // whole usages, a push and a pop
+    const uint8_t nine[] = {9};
+    CHECK(k.parse(wide, sizeof wide) && k.report(nine, 1) && k.held() == 3);
+    // Not a pen's: a mouse, one key alone, a constant, an output, no map, and every one of them cut short.
+    const uint8_t mouse[] = {0x05, 9, 0x19, 1, 0x29, 0x60, 0x75, 1, 0x95, 0x60, 0x81, 2};
+    const uint8_t alone[] = {0x05, 7, 0x09, 0x4b, 0x75, 8, 0x95, 1, 0x81, 0}, fixed[] = {0x05, 7, 0x19, 0, 0x29, 0x65, 0x75, 8, 0x95, 1, 0x81, 1};
+    const uint8_t output[] = {0x05, 7, 0x19, 0, 0x29, 0x65, 0x75, 8, 0x95, 1, 0x91, 0}, pop[] = {0xb4};
+    CHECK(!k.parse(mouse, sizeof mouse) && !k.parse(alone, sizeof alone) && !k.parse(fixed, sizeof fixed) && !k.parse(output, sizeof output));
+    CHECK(!k.parse(pop, 1) && !k.parse(nullptr, 9) && !k.report(up, 2) && !k.held());
+    std::srand(1);
+    for (unsigned i = 0; i < 20000; ++i) {   // a damaged map or report: nothing outside is read (the sanitizers look)
+        std::vector<uint8_t> map(boot, boot + sizeof boot);
+        for (unsigned n = 0; n < 3; ++n) map[size_t(std::rand()) % map.size()] = uint8_t(std::rand());
+        map.resize(size_t(std::rand()) % (map.size() + 1));
+        PenKeys any;
+        any.parse(map.data(), map.size());
+        std::vector<uint8_t> r(size_t(std::rand()) % 12, uint8_t(std::rand()));
+        any.report(r.data(), r.size());
+    }
+    ++checks;
+    CHECK(penProduct(0x1915, 0x4d81) && penProduct(0x1915, 0xeaea) && penProduct(0x22, 0x4d80) && !penProduct(0x22, 0x5081) && !penProduct(0x05ac, 0x4d81));
+}
+
 static void checkTracker() {
     {
         Rig r;
@@ -105,6 +157,17 @@ static void checkTracker() {
         Rig r;
         r.frame(100, 100, 0, kBarrel); r.frame(100, 100, 50, kBarrel); r.frame(200, 100, 50); r.frame(200, 100, 0);
         CHECK(r.kinds() == "EmDGU");
+    }
+    {   // the button above the glass is a right click by itself, and one press of it is one click
+        Rig r;
+        r.frame(100, 100, 0); r.frame(100, 100, 0, kBarrel); r.frame(100, 100, 0, kBarrel); r.frame(100, 100, 0); r.frame(100, 100, 0);
+        CHECK(r.events[2].clicks == 1 && r.events[2].press == r.events[4].press && r.kinds() == "EmDGUm");
+        r.frame(100, 100, 0, kBarrel); r.frame(100, 100, 50, kBarrel); r.frame(100, 100, 50); r.frame(100, 100, 0);   // the tip follows
+        CHECK(r.kinds() == "DGGU");
+        r.frame(100, 100, 50, kBarrel); r.frame(100, 100, 0, kBarrel); r.frame(100, 100, 0, kBarrel); r.frame(100, 100, 0);   // a tap with it held
+        CHECK(r.kinds() == "DUmm");
+        r.frame(100, 100, 50); r.frame(100, 100, 50, kBarrel); r.frame(100, 100, 0, kBarrel); r.frame(100, 100, 0);   // pressed in a stroke
+        CHECK(r.kinds() == "dgum");
     }
     {
         Rig r; PenRange range;
@@ -238,6 +301,22 @@ static void checkDevice() {
     liuqin_pen_frame(p, kPanelW, kPanelH, 9100);
     CHECK(report(10).payload.data.proximity.pointerType == NX_TABLET_POINTER_ERASER);
     liuqin_pen_leave();
+    // The same two over Bluetooth, which the frames do not have: the lower one above the glass, then the upper one.
+    block(p, 1, 1, 0, 0, 0, 9, 0);
+    size_t at = reports.size();
+    liuqin_pen_buttons(kLowerButton);
+    liuqin_pen_leave(); liuqin_pen_frame(p, kPanelW, kPanelH, 9110);   // held as it came near
+    CHECK(reports.size() == at + 2 && report(at + 1).payload.type == NX_MOUSEMOVED);
+    liuqin_pen_buttons(0); liuqin_pen_frame(p, kPanelW, kPanelH, 9114);
+    liuqin_pen_buttons(kLowerButton); liuqin_pen_frame(p, kPanelW, kPanelH, 9118);
+    liuqin_pen_buttons(0); liuqin_pen_frame(p, kPanelW, kPanelH, 9122);
+    CHECK(reports.size() == at + 5 && report(at + 3).payload.type == NX_RMOUSEDOWN && report(at + 4).payload.type == NX_RMOUSEUP);
+    CHECK(report(at + 3).payload.data.mouse.tablet.point.buttons == NX_TABLET_BUTTON_PENLOWERSIDEMASK);
+    liuqin_pen_buttons(kUpperButton); liuqin_pen_frame(p, kPanelW, kPanelH, 9126);
+    CHECK(report(at + 6).payload.data.proximity.pointerType == NX_TABLET_POINTER_ERASER);
+    liuqin_pen_buttons(0); liuqin_pen_frame(p, kPanelW, kPanelH, 9130);
+    CHECK(report(reports.size() - 2).payload.data.proximity.pointerType == NX_TABLET_POINTER_PEN);
+    liuqin_pen_leave();
     const size_t sent = reports.size();
     pen->stop(nullptr);
     liuqin_pen_frame(p, kPanelW, kPanelH, 9200);
@@ -250,6 +329,7 @@ static void checkDevice() {
 
 int main() {
     checkDecode();
+    checkButtons();
     checkTracker();
     checkDevice();
     std::printf("pen: %u checks\n", checks);

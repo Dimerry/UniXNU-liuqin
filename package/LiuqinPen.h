@@ -72,6 +72,7 @@ struct PenEvent {
     PenSample sample;
 };
 
+// The button held while the tip comes down makes a right click of it. Pressed above the glass it is one by itself, as on other tablets.
 class PenTracker {
     PenSample last{};
     int32_t tapX = 0, tapY = 0;
@@ -79,6 +80,8 @@ class PenTracker {
     int32_t clicks = 0;
     uint16_t press = 0;
     bool near = false, down = false, eraser = false, right = false;
+    bool byButton = false;   // the button made the press: it ends with the button, a press of the tip with the tip
+    bool held = false;       // the button as of the frame before
 
     PenEvent event(PenEvent::Kind kind) const {return {kind, eraser, right, press, clicks, last};}
     bool beside() const {
@@ -97,13 +100,17 @@ public:
         if (!near) {
             near = true;
             eraser = rubber;
+            held = barrel;   // held while it came near: a click only once the tip is down
             emit(event(PenEvent::Enter));
         }
+        const bool pressed = barrel && !held;
+        held = barrel;
         if (down) {
-            down = tip;
+            down = tip || (byButton && barrel);
             if (!beside()) clicks = 0;
-            emit(event(tip ? PenEvent::Drag : PenEvent::Up));
-        } else if (tip) {
+            emit(event(down ? PenEvent::Drag : PenEvent::Up));
+        } else if (tip || pressed) {
+            byButton = !tip;
             clicks = clicks && barrel == right && nowMs - tapMs < clickMs && beside() ? clicks + 1 : 1;
             down = true;
             right = barrel;

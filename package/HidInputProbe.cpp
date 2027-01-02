@@ -24,6 +24,9 @@ extern "C" IOService *native_hid_touch_allocate(void);
 extern "C" void liuqin_pen_static_init(void) __asm__("__GLOBAL__sub_I_LiuqinPen.cpp");
 extern "C" IOService *liuqin_pen_allocate(void);
 extern "C" void liuqin_pen_publish(IOService *device);
+// LiuqinPenButtons.cpp: its side buttons, over Bluetooth.
+extern "C" void liuqin_pen_buttons_static_init(void) __asm__("__GLOBAL__sub_I_LiuqinPenButtons.cpp");
+extern "C" void liuqin_pen_buttons_match(void);
 extern "C" {
 extern kern_return_t OSKextLoadKextWithIdentifier(const char *);
 volatile uint32_t native_hid_stage,native_hid_resource_found;
@@ -253,7 +256,8 @@ void native_hid_input_probe(void) {
         if(resource && sendHome==1 && native_hid_class_sizes[4]==208) {
             void *handle=OSMetaClass::preModLoad(g_kernel_kmod_info.name);
             if(handle) {
-                native_hid_static_init();liuqin_pen_static_init();native_hid_input_meta_status=OSMetaClass::postModLoad(handle);
+                native_hid_static_init();liuqin_pen_static_init();liuqin_pen_buttons_static_init();
+                native_hid_input_meta_status=OSMetaClass::postModLoad(handle);
                 if(!native_hid_input_meta_status) {
                     IOService *device=native_hid_input_allocate();
                     native_hid_input_object=(uintptr_t)device;
@@ -286,7 +290,7 @@ void native_hid_input_probe(void) {
                         IOService *pen=liuqin_pen_allocate();
                         const bool penAttached=pen && pen->init() && pen->attach(resource);
                         const bool penStarted=penAttached && pen->start(resource);
-                        if(penStarted)liuqin_pen_publish(pen);
+                        if(penStarted){liuqin_pen_publish(pen);liuqin_pen_buttons_match();}
                         else if(pen){if(penAttached)pen->detach(resource);OSSafeReleaseNULL(pen);}
                         IOLog("[hid] pen %s\n",penStarted?"published":"did not start");
                     }

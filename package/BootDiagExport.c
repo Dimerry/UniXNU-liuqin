@@ -1024,6 +1024,7 @@ extern volatile int native_touch_error __attribute__((weak_import));
 extern volatile uint32_t native_touch_irq_stats[4] __attribute__((weak_import));
 extern volatile uint32_t native_touch_wake_diag[7] __attribute__((weak_import));
 extern volatile uint32_t native_pen_stats[16] __attribute__((weak_import));   // LiuqinPen.cpp
+extern volatile uint32_t native_pen_buttons[8] __attribute__((weak_import));   // LiuqinPenButtons.cpp
 
 static int unixnu_require_root(const struct sysctl_req *req) {
   if (!req->newptr) return 0;
@@ -2087,6 +2088,11 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
     uint32_t v[16];
     for (unsigned i = 0; i < 16; ++i) v[i] = native_pen_stats[i];
     DD_PUT(f_pen, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]);
+  }
+  if (&native_pen_buttons) {
+    static const char f_pen_keys[] BL_DC_STR = "[pen keys] connected=%u id=%08x reports=%u/%u lower=%u upper=%u held=%x refused=%u\n";
+    const volatile uint32_t *k = native_pen_buttons;
+    DD_PUT(f_pen_keys, k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7]);
   }
 #pragma clang diagnostic pop
   text[len] = 0;

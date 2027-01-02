@@ -71,6 +71,11 @@ static inline bool osk_is_external_keyboard(bool builtIn,
     return !osk_streq(transport, "Virtual");
 }
 
+// Xiaomi's pens (package/LiuqinPenButtons.h): Bluetooth keyboards to macOS, for their two side buttons, whatever keys their report map has.
+static inline bool osk_is_pen(uint32_t vendor, uint32_t product) {
+    return (vendor == 0x1915u && (product == 0xeaeau || product == 0x4d81u)) || (vendor == 0x0022u && (product == 0x4d80u || product == 0x4d81u));
+}
+
 // The touch keyboard's HID device says by this property whether the keyboard can be seen on the lock screen.
 #define OSK_TOUCH_ON_LOCK_KEY "UnixNUOnLockScreen"
 // By the state of this notification the daemon tells it to be there. notify(3) keeps names of that beginning to the user's processes.

@@ -644,7 +644,7 @@ KEYBOARD_DIR = OUT / 'keyboard'
 KEYBOARD_DIR.mkdir(exist_ok=True)
 hid_command = json.loads((SRC / 'NativeHidInput.command.json').read_text())
 hid_source = next(a for a in hid_command if a.endswith('NativeHidInput.cpp'))
-for stem in ('KeyboardCover', 'LiuqinPen'):
+for stem in ('KeyboardCover', 'LiuqinPen', 'LiuqinPenButtons'):
     device_command, i = [], 0
     while i < len(hid_command):
         value = hid_command[i]
@@ -712,9 +712,15 @@ run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--global
 pen_late = KEYBOARD_DIR / 'LiuqinPen.late.o'   # registered by HidInputProbe.cpp
 run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_LiuqinPen.cpp',
      KEYBOARD_DIR / 'LiuqinPen.o', pen_late])
+# An IOService, not an IOHIDDevice: nothing of it is bound to the original kernel.
+buttons_undefined = [n for n, _, k in object_symbols((KEYBOARD_DIR / 'LiuqinPenButtons.o').read_bytes()) if k == 1 and ('IOHIDInterface' in n or 'IOHIDDevice' in n)]
+require(not buttons_undefined, f'LiuqinPenButtons.o asks for nothing of IOHIDFamily: {buttons_undefined}')
+pen_buttons_late = KEYBOARD_DIR / 'LiuqinPenButtons.late.o'   # registered by HidInputProbe.cpp
+run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_LiuqinPenButtons.cpp',
+     KEYBOARD_DIR / 'LiuqinPenButtons.o', pen_buttons_late])
 hid_probe = ROOT / 'kits/sheng/HidInputProbe.cpp'
 compile_cpp(hid_probe, OUT / 'HidInputProbe.o')
-input_objects = [hid_late, keyboard_late, pen_late, OUT / 'hid-bindings.o', OUT / 'hid-addresses.o', OUT / 'HidInputProbe.o'] + \
+input_objects = [hid_late, keyboard_late, pen_late, pen_buttons_late, OUT / 'hid-bindings.o', OUT / 'hid-addresses.o', OUT / 'HidInputProbe.o'] + \
     [SRC / (stem + '.o') for stem in ('TouchProbe', 'ButtonProbe', 'GeniSpi', 'NvtProtocol', 'NvtTouchCore', 'NvtFirmware')]
 print(f'HID: {len(hid_bindings)} original IOHIDDevice bindings, vtables {hid_vtables} match the original diversities')
 
@@ -1354,6 +1360,8 @@ sources = [
     KITS / 'KeyboardCover.cpp',
     KITS / 'LiuqinPen.cpp',
     KITS / 'LiuqinPen.h',
+    KITS / 'LiuqinPenButtons.cpp',
+    KITS / 'LiuqinPenButtons.h',
     KITS / 'Wn8030.c',
     KITS / 'Wn8030.h',
     USB / 'QcomDwc3.cpp',

@@ -256,7 +256,8 @@ static void inspectHidDevice(io_service_t service, ExternalKeyboard *info, bool 
     const bool typesLetters = descriptor && CFGetTypeID(descriptor) == CFDataGetTypeID() &&
         osk_types_letters(CFDataGetBytePtr(descriptor), (size_t)CFDataGetLength(descriptor));
     if (descriptor) CFRelease(descriptor);
-    *isExternal = osk_is_external_keyboard(builtIn,
+    *isExternal = !osk_is_pen(info->vendorId, info->productId) &&
+                 osk_is_external_keyboard(builtIn,
                                            info->ioClass,
                                            info->transport,
                                            info->primaryUsagePage,

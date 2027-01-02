@@ -43,6 +43,11 @@ static void testDeviceClassification() {
     assert(osk_is_external_keyboard(false, "", "", 1u, 6u, true));
 }
 
+static void testPens() {
+    assert(osk_is_pen(0x1915, 0xeaea) && osk_is_pen(0x1915, 0x4d81) && osk_is_pen(0x0022, 0x4d80) && osk_is_pen(0x0022, 0x4d81));
+    assert(!osk_is_pen(0x1915, 0x4d80) && !osk_is_pen(0x0022, 0xeaea) && !osk_is_pen(0, 0) && !osk_is_pen(0x046d, 0x4d81));
+}
+
 static void testLetters() {
     const auto types = [](std::initializer_list<uint8_t> d) { return osk_types_letters(d.begin(), d.size()); };
     // The first OnePlus Pencil: five slots for F21 alone.
@@ -168,6 +173,7 @@ static void testSystemKeyboard() {
 
 int main() {
     testDeviceClassification();
+    testPens();
     testLetters();
     testRules();
     testStart();

@@ -19,6 +19,7 @@
 #include <libkern/c++/OSString.h>
 #include <kern/clock.h>
 #include "LiuqinPen.h"
+#include "LiuqinPenButtons.h"
 
 extern "C" {
 // 1 while the display driver shows a landscape picture on the portrait panel (GopFramebuffer NativeLegacyDisplay.cpp).
@@ -204,6 +205,12 @@ extern "C" void liuqin_pen_publish(IOService *device) {__atomic_store_n(&gPen, s
 
 static liuqinpen::PenTracker gTracker;
 static liuqinpen::PenRange gRange;
+// The side buttons that came over Bluetooth, as flags of a frame: the lower one the right button, the upper one the eraser.
+static uint8_t gSideButtons;
+extern "C" void liuqin_pen_buttons(uint8_t held) {   // LiuqinPenButtons.cpp, on another thread
+    __atomic_store_n(&gSideButtons, uint8_t((held & liuqinpen::kLowerButton ? liuqinpen::kBarrel : 0) |
+                                            (held & liuqinpen::kUpperButton ? liuqinpen::kEraser : 0)), __ATOMIC_RELEASE);
+}
 
 static bool letGo(LiuqinPen *pen) {
     gRange.near = false;
@@ -232,6 +239,7 @@ extern "C" bool liuqin_pen_frame(const uint8_t *bytes, unsigned xMax, unsigned y
         if (!gRange.near) IOLog("liuqin pen: near, %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n", bytes[0], bytes[1],
                                 bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13]);
         gRange.frame(nowMs);
+        sample.flags |= __atomic_load_n(&gSideButtons, __ATOMIC_ACQUIRE);
         count(2);
         if (sample.flags & kTip) count(3);
         if (uint32_t(sample.pressure) > native_pen_stats[8]) native_pen_stats[8] = uint32_t(sample.pressure);
