@@ -16,7 +16,7 @@ Options:
   --page-size <16k|4k>    CPU page size (default: 16k = 16 KiB CPU + 4 KiB GPU hybrid).
   --gpu-backend <m2v|native>
                           Metal GPU backend (default/qualified for liuqin: m2v metal2vulkan/Turnip).
-  --ram <12gb|8gb|16gb>   Hardware variant: default 12 GB + 256 GB CSOT; 8gb selects the 8 GB + 128 GB Tianma map, 16gb the 16 GB map (or LIUQIN_RAM_GB).
+  --ram <8gb|12gb|16gb>   Hardware variant: default 8 GB + 128 GB Tianma; 12gb selects the 12 GB + 256 GB CSOT map, 16gb the 16 GB map (or LIUQIN_RAM_GB).
   --uefi <path>           Path to uefi-sheng checkout (forwarded to unixnu).
   --init-data             Create a new installation Data seed if none exists (forwarded).
   --dry-run               Print resolved paths, defconfig and command without building.
@@ -32,7 +32,7 @@ OS_RAW=""
 UNIXNU_ARG="${UNIXNU_ROOT:-}"
 PAGE_SIZE_RAW=""
 GPU_BACKEND="${UNIXNU_GPU_BACKEND:-m2v}"
-RAM_RAW="${LIUQIN_RAM_GB:-12}"
+RAM_RAW="${LIUQIN_RAM_GB:-8}"
 UEFI_ARG="${UNIXNU_UEFI:-}"
 INIT_DATA=0
 DRY_RUN=0

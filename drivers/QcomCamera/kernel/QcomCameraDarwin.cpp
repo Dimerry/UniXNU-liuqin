@@ -25,6 +25,7 @@
 #include "QcomCameraDarwin.h"
 #include "QcomCamCci.h"
 #include "QcomCamAutofocus.h"
+#include "QcomCamIsp.h"
 
 struct YudiCamIspStats {
     uint32_t avg_r, avg_g, avg_b, gain_r, gain_g, gain_b;
@@ -85,7 +86,10 @@ struct CameraBridge {
 };
 
 CameraBridge gCam;
-
+static volatile uint32_t gLensPos = 0;
+static volatile int32_t  gAfState = QCOM_AF_OFF;
+static volatile uint32_t gAfTrigger = 0;
+static volatile uint32_t gAfRunning = 0;
 #if defined(__aarch64__) && !defined(QCOM_CAM_HOST_STUB)
 inline size_t dcacheLineSize()
 {
@@ -567,6 +571,8 @@ extern "C" int qcom_camera_probe(void)
 extern "C" void qcom_camera_shutdown(void)
 {
     if (!gCam.initialized && !gCam.lock) return;
+    __atomic_store_n(&gAfTrigger, 0u, __ATOMIC_RELEASE);
+    for (unsigned i = 0; i < 200u && __atomic_load_n(&gAfRunning, __ATOMIC_ACQUIRE) != 0u; ++i) IOSleep(5);
     if (gCam.lock) IOLockLock(gCam.lock);
     stopCamPoller();
     qcom_cam_pipeline_idle(&gCam.pipe);
@@ -640,6 +646,7 @@ extern "C" int qcom_camera_start(uint32_t idx)
 extern "C" void qcom_camera_stop(uint32_t idx)
 {
     if (!gCam.initialized || idx >= QCOM_CAM_ACTIVE_STREAMS) return;
+    if (idx == 0u) __atomic_store_n(&gAfTrigger, 0u, __ATOMIC_RELEASE);
     IOLockLock(gCam.lock);
     const bool wasStreaming = (gCam.pipe.streams[idx].streaming != 0);
     if (wasStreaming || __atomic_load_n(&gCam.pollActiveIdx, __ATOMIC_ACQUIRE) == idx) {
@@ -764,8 +771,13 @@ extern "C" int qcom_camera_copy_yuy2(uint32_t idx, uint8_t *yuy2_dst, uint32_t d
     const int rc = qcom_cam_debayer_raw10_to_yuy2(raw, d->raw_width, d->raw_height,
                                                   d->raw_stride, d->bayer_fmt,
                                                   yuy2_dst, dst_w, dst_h);
-    if (rc == 0 && idx == 0u) {
-        const uint32_t flip = __atomic_load_n(&native_rear_cam_flip, __ATOMIC_ACQUIRE);
+    if (rc == 0) {
+        uint32_t flip = (idx == 0u) ? __atomic_load_n(&native_rear_cam_flip, __ATOMIC_ACQUIRE) : 0u;
+        /* Global horizontal-mirror sysctl (kern.liuqin_cam_flip_h) applies to both cameras. */
+        const QcomCamIspTuning tuning = qcom_cam_isp_default_tuning();
+        QcomCamIspTuning current = tuning;
+        qcom_cam_isp_get_tuning(&current);
+        if (current.flip_h) flip ^= 1u;
         if (flip & 3u) flipYuy2InPlace(yuy2_dst, dst_w, dst_h, flip);
     }
     if (rc == 0) {
@@ -857,6 +869,211 @@ extern "C" int qcom_camera_grab_yuy2(uint32_t idx, uint8_t *yuy2_dst, uint32_t d
     return fresh ? 1 : 0;
 }
 
+/* Integer-only hardware AE for the user-space RAW ISP path. Keeps yudi_cam_isp_stats
+ * (and therefore the kernel ISP path) untouched. Mirrors the old raw camera AE:
+ * mean target 164 above black, p99 highlight ceiling 900, <=5% step per frame. */
+static uint32_t gRawAeHist[1024];
+
+static void rawAeUpdate(uint32_t idx, const uint8_t *raw, const QcomCamSensorDesc *d)
+{
+    if (!raw || !d || idx >= QCOM_CAM_ACTIVE_STREAMS) return;
+    const uint32_t width = d->raw_width, height = d->raw_height, stride = d->raw_stride;
+    if (width < 8u || height < 4u || stride < (width / 4u) * 5u) return;
+    const uint32_t groups = width / 4u;
+    const uint32_t cols = 64u, rows = 32u;
+    memset(gRawAeHist, 0, sizeof(gRawAeHist));
+    uint64_t sum = 0;
+    uint32_t n = 0;
+    for (uint32_t r = 0; r < rows; ++r) {
+        uint32_t y = ((2u * r + 1u) * height) / (2u * rows);
+        y &= ~1u;
+        if (y + 1u >= height) y = height - 2u;
+        const uint8_t *row0 = raw + (size_t)y * stride;
+        const uint8_t *row1 = row0 + stride;
+        for (uint32_t c = 0; c < cols; ++c) {
+            uint32_t g = (c * groups + cols / 2u) / cols;
+            if (g >= groups) g = groups - 1u;
+            for (unsigned ry = 0; ry < 2u; ++ry) {
+                const uint8_t *p = (ry ? row1 : row0) + (size_t)g * 5u;
+                const uint32_t lo = p[4];
+                const uint32_t v0 = ((uint32_t)p[0] << 2) | (lo & 3u);
+                const uint32_t v1 = ((uint32_t)p[1] << 2) | ((lo >> 2) & 3u);
+                const uint32_t v2 = ((uint32_t)p[2] << 2) | ((lo >> 4) & 3u);
+                const uint32_t v3 = ((uint32_t)p[3] << 2) | ((lo >> 6) & 3u);
+                sum += (uint64_t)v0 + v1 + v2 + v3;
+                gRawAeHist[v0]++; gRawAeHist[v1]++; gRawAeHist[v2]++; gRawAeHist[v3]++;
+                n += 4u;
+            }
+        }
+    }
+    if (!n) return;
+
+    const uint32_t mean = (uint32_t)(sum / n);
+    uint32_t clipped = 0;
+    for (uint32_t i = 1000u; i < 1024u; ++i) clipped += gRawAeHist[i];
+    const uint32_t rank99 = (n * 99u) / 100u;
+    uint32_t acc = 0, p99 = 1023u;
+    for (uint32_t i = 0; i < 1024u; ++i) {
+        acc += gRawAeHist[i];
+        if (acc >= rank99) { p99 = i; break; }
+    }
+    const uint32_t clipPermille = (clipped * 1000u) / n;
+    const int32_t signal = (int32_t)mean - 64;
+    const uint32_t meanSignal = signal > 1 ? (uint32_t)signal : 1u;
+
+    // Desired gain ratio in Q16 (1.0 = 65536).
+    uint32_t desired = (164u << 16) / meanSignal;
+    if (p99 > 900u || clipPermille >= 3u) {
+        uint32_t hf = p99 > 0u ? ((900u << 16) / p99) : (1u << 16);
+        if (p99 <= 900u) hf = 64618u; // ~0.986
+        if (p99 >= 990u || clipPermille >= 10u) {
+            const uint32_t floor = 56361u; // ~0.86
+            if (hf > floor) hf = floor;
+        }
+        if (hf > (1u << 16)) hf = 1u << 16;
+        if (hf < desired) desired = hf;
+    }
+    if (desired < (1u << 16) / 4u) desired = (1u << 16) / 4u;
+    if (desired > (1u << 16) * 16u) desired = (1u << 16) * 16u;
+
+    uint32_t exp = gCam.aeExpLines[idx];
+    uint32_t gain = gCam.aeGainReg[idx];
+    const uint32_t oldExp = exp, oldGain = gain;
+    if (desired > 67584u || desired < 63488u) { // outside 1.0 +/- ~3%
+        int64_t step = 65536 + ((int64_t)desired - 65536) / 4;
+        if (step > 68813) step = 68813;   // 1.05
+        if (step < 62259) step = 62259;   // 0.95
+        const uint32_t minExp = idx == 1u ? 160u : 80u;
+        const uint32_t maxExp = idx == 1u ? 6260u : 2200u;
+        const uint32_t minGain = idx == 1u ? 0u : 32u;
+        const uint32_t maxGain = idx == 1u ? 960u : 512u;
+        if (step > 65536) {
+            // Brighten: exposure first, then analogue gain.
+            const uint64_t want = ((uint64_t)exp * (uint64_t)step + 32768u) >> 16;
+            if (want <= maxExp) {
+                exp = (uint32_t)want;
+                if (exp < minExp) exp = minExp;
+            } else {
+                const uint64_t used = ((uint64_t)maxExp << 16) / (uint64_t)exp;
+                if (used > 0u && used <= (uint64_t)step) {
+                    const uint64_t rem = ((uint64_t)step << 16) / used;
+                    exp = maxExp;
+                    uint64_t ng = ((uint64_t)gain * rem + 32768u) >> 16;
+                    if (ng > maxGain) ng = maxGain;
+                    gain = (uint32_t)ng;
+                }
+            }
+        } else {
+            // Darken: analogue gain first, then exposure.
+            const uint64_t want = ((uint64_t)gain * (uint64_t)step + 32768u) >> 16;
+            if (want >= minGain) {
+                gain = (uint32_t)want;
+                if (gain > maxGain) gain = maxGain;
+            } else {
+                const uint64_t used = ((uint64_t)minGain << 16) / (uint64_t)(gain ? gain : 1u);
+                if (used > 0u && used <= (uint64_t)step) {
+                    const uint64_t rem = ((uint64_t)step << 16) / used;
+                    gain = minGain;
+                    uint64_t ne = ((uint64_t)exp * rem + 32768u) >> 16;
+                    if (ne < minExp) ne = minExp;
+                    if (ne > maxExp) ne = maxExp;
+                    exp = (uint32_t)ne;
+                }
+            }
+        }
+        if (exp < minExp) exp = minExp;
+        if (exp > maxExp) exp = maxExp;
+        if (gain < minGain) gain = minGain;
+        if (gain > maxGain) gain = maxGain;
+        // Guarantee progress when rounding leaves both unchanged.
+        if (exp == oldExp && gain == oldGain) {
+            if (step < 65536) {
+                if (gain > minGain) gain--;
+                else if (exp > minExp) exp--;
+            } else {
+                if (exp < maxExp) exp++;
+                else if (gain < maxGain) gain++;
+            }
+        }
+        if (exp != oldExp || gain != oldGain) {
+            gCam.aeExpLines[idx] = exp;
+            gCam.aeGainReg[idx] = (uint16_t)gain;
+            (void)qcom_cam_sensor_set_exposure(&gCam.pipe.ops, d->id, exp);
+            (void)qcom_cam_sensor_set_gain(&gCam.pipe.ops, d->id, (uint16_t)gain);
+        }
+    }
+}
+
+extern "C" int qcom_camera_grab_raw(uint32_t idx, uint8_t *raw_dst, uint32_t raw_cap,
+                                    QcomCameraRawInfo *out, uint32_t *last_seq, uint32_t timeout_ms)
+{
+    if (!gCam.initialized || idx >= QCOM_CAM_ACTIVE_STREAMS || !raw_dst || !out) return -1;
+    const uint32_t prev = last_seq ? *last_seq : 0u;
+    uint32_t cur = __atomic_load_n(&gCam.frameSeq[idx], __ATOMIC_ACQUIRE);
+    if (last_seq && cur == prev && timeout_ms > 0u) {
+        if (gCam.irqAttached[idx] || __atomic_load_n(&gCam.pollRunning, __ATOMIC_ACQUIRE)) {
+            event_t ev = reinterpret_cast<event_t>(const_cast<uint32_t *>(&gCam.frameSeq[idx]));
+            (void)assert_wait_timeout(ev, THREAD_UNINT, timeout_ms, 1000000u);
+            cur = __atomic_load_n(&gCam.frameSeq[idx], __ATOMIC_ACQUIRE);
+            if (cur != prev) (void)thread_wakeup_thread(ev, current_thread());
+            (void)thread_block(THREAD_CONTINUE_NULL);
+            cur = __atomic_load_n(&gCam.frameSeq[idx], __ATOMIC_ACQUIRE);
+            if (cur == prev) {
+                csidIrqDispatch(idx);
+                cur = __atomic_load_n(&gCam.frameSeq[idx], __ATOMIC_ACQUIRE);
+            }
+        } else {
+            for (uint32_t waited = 0u; waited < timeout_ms; waited += 4u) {
+                csidIrqDispatch(idx);
+                cur = __atomic_load_n(&gCam.frameSeq[idx], __ATOMIC_ACQUIRE);
+                if (cur != prev) break;
+                IOSleep(4u);
+            }
+        }
+    }
+
+    IOLockLock(gCam.lock);
+    const QcomCamStreamState &s = gCam.pipe.streams[idx];
+    const QcomCamSensorDesc *d = qcom_cam_sensor_desc(s.sensor_id);
+    const uint8_t *raw = (s.hw_frames > 0u) ? s.dma_va[s.ready_buf & 1u] : nullptr;
+    const size_t invalLen = raw ? frameInvalBytes(s) : 0u;
+    const bool ok = (raw != nullptr && d != nullptr && raw_cap >= d->raw_bytes && s.dma_bytes >= d->raw_bytes);
+    IOLockUnlock(gCam.lock);
+    if (!ok) return -2;
+
+    dcacheInval(raw, invalLen);
+    memcpy(raw_dst, raw, d->raw_bytes);
+    const bool fresh = (cur != prev);
+    if (fresh) {
+        IOLockLock(gCam.lock);
+        rawAeUpdate(idx, raw_dst, d);
+        IOLockUnlock(gCam.lock);
+    }
+
+    IOLockLock(gCam.lock);
+    const uint32_t exp = gCam.aeExpLines[idx];
+    const uint32_t gainReg = gCam.aeGainReg[idx];
+    IOLockUnlock(gCam.lock);
+
+    static const uint32_t kBayerToAbi[4] = { 1u, 3u, 0u, 2u }; // QcomCamBayerFmt -> Sm8475CameraABI
+    const uint32_t bayer = (uint32_t)d->bayer_fmt < 4u ? kBayerToAbi[(uint32_t)d->bayer_fmt] : 1u;
+    memset(out, 0, sizeof(*out));
+    out->sensor = idx + 1u;
+    out->width = d->raw_width;
+    out->height = d->raw_height;
+    out->stride = d->raw_stride;
+    out->bytes = (uint32_t)d->raw_bytes;
+    out->bayer = bayer;
+    out->black = 64u;
+    out->exposure = exp;
+    out->gain_unit = 1024u;
+    if (idx == 0u) out->gain = gainReg * 32u;                 // S5KJN1: reg = gain_x32 << 5
+    else out->gain = (1024u * 1024u) / (1024u > gainReg ? 1024u - gainReg : 1u); // IMX596 global gain
+    out->sequence = cur;
+    if (last_seq) *last_seq = cur;
+    return fresh ? 1 : 0;
+}
+
 extern "C" int qcom_camera_set_exposure(uint32_t idx, uint32_t lines)
 {
     if (!gCam.initialized || idx >= QCOM_CAM_ACTIVE_STREAMS) return -1;
@@ -875,10 +1092,6 @@ extern "C" int qcom_camera_set_gain(uint32_t idx, uint16_t gain_reg)
     return err == 0u ? 0 : -2;
 }
 
-static volatile uint32_t gLensPos = 0;
-static volatile int32_t  gAfState = QCOM_AF_OFF;
-static volatile uint32_t gAfTrigger = 0;
-static volatile uint32_t gAfRunning = 0;
 
 static uint32_t lensWriteDac(uint32_t pos)
 {
@@ -909,7 +1122,6 @@ extern "C" int qcom_camera_get_lens_position(uint32_t *out)
 static void afThread(void *, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "liuqin af");
-    __atomic_store_n(&gAfRunning, 1u, __ATOMIC_RELEASE);
     QcomAf af; memset(&af, 0, sizeof(af));
     /* liuqin GT9764 typical range: infinity ~150, near ~450 (coarse ~60). Conservative defaults. */
     af.infinity = 180u;
@@ -918,48 +1130,63 @@ static void afThread(void *, wait_result_t)
     __atomic_store_n(&gAfState, (int32_t)af.state, __ATOMIC_RELEASE);
 
     while (__atomic_load_n(&gAfTrigger, __ATOMIC_ACQUIRE) != 0u) {
+        QcomAfSample m = {0, 0, 0, QCOM_AF_ONE};
         IOLockLock(gCam.lock);
+        const bool streaming = gCam.initialized && gCam.pipe.powered_up &&
+                               __atomic_load_n(&gCam.pipe.streams[0].streaming, __ATOMIC_ACQUIRE) &&
+                               gCam.sharedDma[0].va != nullptr;
+        if (!streaming) {
+            IOLockUnlock(gCam.lock);
+            break;
+        }
         (void)lensWriteDac(af.want);
         __atomic_store_n(&gLensPos, af.want, __ATOMIC_RELEASE);
+        /* Measure sharpness from the latest rear RAW ping-pong buffer. The DMA pool is only
+         * valid while stream 0 is running, so snapshot and read it under gCam.lock. */
+        const QcomCamStreamState &s = gCam.pipe.streams[0];
+        const QcomCamSensorDesc *d = qcom_cam_sensor_desc(s.sensor_id);
+        if (s.dma_va[s.ready_buf & 1u] && d) {
+            const uint8_t *raw = s.dma_va[s.ready_buf & 1u];
+            dcacheInval(raw, frameInvalBytes(s));
+            const uint32_t stride = d->raw_stride;
+            const uint32_t y0 = (d->raw_height > 600u ? (d->raw_height / 2u - 300u) : 0u);
+            const uint32_t hh = d->raw_height > 600u ? 600u : d->raw_height;
+            const uint32_t gain256 = yudi_cam_isp_stats.gain_g ? yudi_cam_isp_stats.gain_g : 256u;
+            if (d->raw_bytes >= (size_t)(y0 + hh) * stride) {
+                m = qcom_af_measure(raw + (size_t)y0 * stride, d->raw_width, hh,
+                                    stride, d->bayer_fmt, 64u, gain256, 1024u);
+            }
+        }
         IOLockUnlock(gCam.lock);
         IOSleep(40); /* lens settle + frame */
 
-        /* Measure sharpness from latest raw DMA buffer if available. */
-        QcomAfSample m = {0, 0, 0, QCOM_AF_ONE};
-        if (gCam.sharedDma[0].va && gCam.pipe.streams[0].streaming) {
-            const QcomCamSensorDesc *d = qcom_cam_sensor_desc(gCam.pipe.streams[0].sensor_id);
-            const uint32_t w = d ? d->raw_width : 4080u;
-            const uint32_t h = d ? d->raw_height : 2296u;
-            const uint32_t stride = d ? d->raw_stride : ((w + 3u) / 4u) * 5u;
-            const uint32_t bayer = d ? (uint32_t)d->bayer_fmt : (uint32_t)QCOM_CAM_BAYER_GRBG;
-            const uint32_t black = 64u;
-            const uint32_t gain256 = yudi_cam_isp_stats.gain_g ? yudi_cam_isp_stats.gain_g : 256u;
-            /* Use a small center crop by pointing into the middle of the frame */
-            const uint32_t y0 = (h > 600u ? (h/2u - 300u) : 0u);
-            const uint8_t *raw = gCam.sharedDma[0].va + (size_t)y0 * stride;
-            const uint32_t hh = h > 600u ? 600u : h;
-            m = qcom_af_measure(raw, w, hh, stride, bayer, black, gain256, 1024u);
-        } else {
-            /* No raw frame access: fallback coarse sweep then hold. */
-            m.sharpness = QCOM_AF_ONE; m.mean = 32 * QCOM_AF_ONE; m.clipped = 0; m.light = QCOM_AF_ONE;
-        }
         qcom_af_next(&af, &m);
         __atomic_store_n(&gAfState, (int32_t)af.state, __ATOMIC_RELEASE);
         if (af.state == QCOM_AF_HELD) break;
     }
 
-    __atomic_store_n(&gAfRunning, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&gAfState, QCOM_AF_OFF, __ATOMIC_RELEASE);
     __atomic_store_n(&gAfTrigger, 0u, __ATOMIC_RELEASE);
-    thread_deallocate(current_thread());
+    __atomic_store_n(&gAfRunning, 0u, __ATOMIC_RELEASE);
+    thread_terminate(current_thread());
 }
 
 extern "C" int qcom_camera_af_trigger(void)
 {
-    if (__atomic_load_n(&gAfRunning, __ATOMIC_ACQUIRE)) return 0;
-    __atomic_store_n(&gAfTrigger, 1u, __ATOMIC_RELEASE);
+    if (!gCam.lock || !gCam.initialized) return -1;
+    if (__atomic_exchange_n(&gAfRunning, 1u, __ATOMIC_ACQ_REL) != 0u) return 0;
+    IOLockLock(gCam.lock);
+    const bool can_run = gCam.pipe.powered_up && __atomic_load_n(&gCam.pipe.streams[0].streaming, __ATOMIC_ACQUIRE);
+    if (can_run) __atomic_store_n(&gAfTrigger, 1u, __ATOMIC_RELEASE);
+    IOLockUnlock(gCam.lock);
+    if (!can_run) {
+        __atomic_store_n(&gAfRunning, 0u, __ATOMIC_RELEASE);
+        return -1;
+    }
     thread_t t = nullptr;
     if (kernel_thread_start(afThread, nullptr, &t) != KERN_SUCCESS) {
         __atomic_store_n(&gAfTrigger, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&gAfRunning, 0u, __ATOMIC_RELEASE);
         return -1;
     }
     thread_deallocate(t);

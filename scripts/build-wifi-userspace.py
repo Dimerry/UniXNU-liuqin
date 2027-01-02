@@ -117,6 +117,62 @@ liuqin_osk.stage(out, out / 'bin', out / 'daemons', args.page_size)
 camera = Path(__file__).resolve().parents[1] / 'userland/camera'
 if (camera / 'build.sh').is_file():
     subprocess.run(['bash', str(camera / 'build.sh'), str(out)], check=True)
+# IconServices keeps a root-owned app icon cache in /Library/Caches; refresh it once per
+# LiuqinCamera bundle change so Applications and Launchpad pick up the painted icon and name.
+icon_script = (
+    'app=/Applications/LiuqinCamera.app; '
+    '[ -d "$app" ] || exit 0; '
+    'stamp=/Users/Shared/LiuqinCamera/.icon-stamp; '
+    'hash=$(/usr/bin/shasum -a 256 "$app/Contents/Info.plist" "$app/Contents/Resources/Assets.car" '
+    '"$app/Contents/Resources/AppIcon.icns" "$app/Contents/MacOS/LiuqinCamera" 2>/dev/null '
+    '| /usr/bin/shasum -a 256 | /usr/bin/cut -d" " -f1); '
+    '[ -n "$hash" ] || exit 0; '
+    '[ -f "$stamp" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$hash" ] && exit 0; '
+    'rm -rf /Library/Caches/com.apple.iconservices.store; '
+    'mkdir -p /Users/Shared/LiuqinCamera; '
+    '/usr/bin/touch "$app" "$app/Contents/Info.plist"; '
+    '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" >/dev/null 2>&1; '
+    'printf "%s\n" "$hash" > "$stamp"; '
+    '/usr/bin/killall iconservicesd >/dev/null 2>&1; '
+    '/usr/bin/killall iconservicesagent >/dev/null 2>&1; '
+    '/usr/bin/killall Dock >/dev/null 2>&1; true'
+)
+icon_job = {'Label': 'org.unixnu.camera-icon-refresh',
+            'ProgramArguments': ['/bin/sh', '-c', icon_script],
+            'RunAtLoad': True, 'UserName': 'root'}
+(out / 'daemons/LaunchDaemons/org.unixnu.camera-icon-refresh.plist').write_bytes(plistlib.dumps(icon_job))
+# Apply the camera tuning preset saved by Liuqin Camera at boot so every camera client
+# (Virtual UVC, Photo Booth, FaceTime) gets the same defaults before the app is opened.
+camera_tuning_script = r"""
+f=/Users/Shared/LiuqinCamera/tuning.conf
+[ -r "$f" ] || exit 0
+exp=-500; con=1160; sat=1500; blk=0; wht=255000
+wba=1; wbb=0; wbg=0; fliph=0; rearflip=2
+while IFS='=' read -r k v; do
+  [ -n "$k" ] || continue
+  case "$k" in
+    exposureEV|exposure) exp=$(/usr/bin/awk -v x="$v" 'BEGIN{printf "%.0f", x*1000}') ;;
+    contrast) con=$(/usr/bin/awk -v x="$v" 'BEGIN{printf "%.0f", x*1000}') ;;
+    saturation) sat=$(/usr/bin/awk -v x="$v" 'BEGIN{printf "%.0f", x*1000}') ;;
+    black|blackLevel) blk=$(/usr/bin/awk -v x="$v" 'BEGIN{printf "%.0f", x*1000}') ;;
+    white|whiteLevel) wht=$(/usr/bin/awk -v x="$v" 'BEGIN{printf "%.0f", x*1000}') ;;
+    wbAuto) wba=$(/usr/bin/awk -v x="$v" 'BEGIN{printf "%.0f", x >= 0.5 ? 1 : 0}') ;;
+    wbBalance) wbb=$(/usr/bin/awk -v x="$v" 'BEGIN{printf "%.0f", x*1000}') ;;
+    wbGreenRed) wbg=$(/usr/bin/awk -v x="$v" 'BEGIN{printf "%.0f", x*1000}') ;;
+    flipH|mirror) fliph=$(/usr/bin/awk -v x="$v" 'BEGIN{printf "%.0f", x >= 0.5 ? 1 : 0}') ;;
+    rearFlip) rearflip=$(/usr/bin/awk -v x="$v" 'BEGIN{printf "%.0f", x >= 0.5 ? 2 : 0}') ;;
+  esac
+done < "$f"
+/usr/sbin/sysctl -w kern.liuqin_cam_exposure_ev="$exp" kern.liuqin_cam_contrast="$con" \
+  kern.liuqin_cam_saturation="$sat" kern.liuqin_cam_black="$blk" kern.liuqin_cam_white="$wht" \
+  kern.liuqin_cam_wb_auto="$wba" kern.liuqin_cam_wb_balance="$wbb" \
+  kern.liuqin_cam_wb_green_red="$wbg" kern.liuqin_cam_flip_h="$fliph" \
+  kern.liuqin_rear_cam_flip="$rearflip" >/dev/null 2>&1 || true
+"""
+camera_tuning_job = {'Label': 'org.unixnu.camera-tuning',
+                     'ProgramArguments': ['/bin/sh', '-c', camera_tuning_script],
+                     'RunAtLoad': True, 'UserName': 'root', 'ProcessType': 'Background'}
+(out / 'daemons/LaunchDaemons/org.unixnu.camera-tuning.plist').write_bytes(plistlib.dumps(camera_tuning_job))
 rotate_dir = Path(__file__).resolve().parents[1] / 'userland/rotate'
 if (rotate_dir / 'liuqin-rotated.m').is_file():
     rot_bin = out / 'bin/liuqin-rotated'

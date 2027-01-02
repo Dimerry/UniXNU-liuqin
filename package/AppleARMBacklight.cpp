@@ -45,6 +45,7 @@ extern "C" {extern volatile int32_t native_backlight_stats[16];}
 // with no status bit set, [5] the last status an interrupt saw.
 extern "C" {volatile int32_t native_backlight_request[6];}
 extern "C" int armcpu_spi_attach(uint32_t, bool, void (*)(void *), void *, uint32_t *, uint64_t *) __attribute__((weak_import));
+extern "C" void sheng_als_target_reset(void) __attribute__((weak_import));
 // The frames the display shows (GopFramebuffer NativeLegacyDisplay.cpp): [7] copies, [9] flips, [10] latches.
 extern "C" volatile uint32_t native_legacy_swapstat[16] __attribute__((weak_import));
 
@@ -93,6 +94,8 @@ static const int32_t kMacMarketingTable[17] SHENG_BL_RO_CONST = {
 };
 #endif
 constexpr uint32_t kStepMs = 16, kPollMs = 1, kStepDeadlineMs = 25, kAttachMs = 250, kAttachTries = 240;
+constexpr uint64_t kManualPauseNs = 30ull * 1000ull * 1000ull * 1000ull;
+constexpr uint64_t kRelightGraceNs = 3ull * 1000ull * 1000ull * 1000ull;
 
 struct Window {IOMemoryMap *map; volatile uint32_t *va;};
 Window gGcc, gSe[2];
@@ -116,6 +119,7 @@ volatile uint64_t gWakeAt;
 IOTimerEventSource *volatile gWakeTimer;
 IOTimerEventSource *volatile gReqTimer;
 volatile uint64_t gManualBacklightNs;
+volatile uint64_t gRelightGraceUntilNs;
 volatile uint32_t gDisplayOff;
 extern "C" volatile int32_t native_als_auto = 1;
 // [0] ALS updates applied, [1] last ALS goal level, [2] skipped (manual pause), [3] skipped (off/lid)
@@ -229,6 +233,7 @@ class ShengBacklight : public IOService {
     uint32_t level = 0, from = 0, to = 0, target = 0, attachTries = 0;
     uint32_t lastLitLevel = kMaxLevel / 2, darkFrames = 0, requestsLogged = 0;
     uint32_t asked = kMaxLevel;   // the level of the last request taken
+    uint32_t brightnessSeen = 0;  // nonzero after the system's first lit brightness request
     int32_t cfg1 = -1;
     uint64_t start = 0, period = 0, darkSince = 0;
     bool irqMode = false, published = false, darkWatch = false;
@@ -470,7 +475,6 @@ class ShengBacklight : public IOService {
     }
 #endif
     void setLevel(uint32_t value) {
-        __atomic_store_n(&gDisplayOff, value == 0 ? 1u : 0u, __ATOMIC_RELEASE);
         if (value > 0) {
             lastLitLevel = value;
             darkWatch = false;
@@ -630,6 +634,7 @@ class ShengBacklight : public IOService {
         published = true;
         const int32_t read = native_backlight_stats[3] > 0 ? native_backlight_stats[3] : native_backlight_stats[4];
         level = to = target = read > 0 ? (uint32_t)read : kMaxLevel / 2;
+        __atomic_store_n(&gDisplayOff, level == 0 ? 1u : 0u, __ATOMIC_RELEASE);
         // The CPU and GPU governors take 0 for a dark panel; until the first brightness write it shows the level read.
         if (native_backlight_stats[2] == 0) native_backlight_stats[2] = (int32_t)level;
         // CoreBrightness finds the backlight by backlight-control = true and takes it for the built-in display's only when
@@ -784,12 +789,39 @@ public:
         // gate; int-277 got 53 requests in the first 41 s and none after): a newer request replaces one not yet taken. The request timer, not
         // the interrupt source, carries it: int-278 signalled the interrupt source for 345 requests and wrote none.
         // Only pause auto-brightness on genuine manual brightness adjustments, not no-op refreshes,
-        // ±8 DBV nits-quantization round-trips, or display-off (goal == 0) writes from corebrightnessd.
+        // ±8 DBV nits-quantization round-trips, display-off (goal == 0) writes, or the brightness
+        // restored on boot/wake/lid-open. A fade to off must not clear gDisplayOff mid-way either, or
+        // an ALS tick can overwrite the pending dark request.
+        const uint64_t nowNs = backlightNowNs();
+        const uint32_t wasOff = __atomic_load_n(&gDisplayOff, __ATOMIC_ACQUIRE);
+        const bool dark = wasOff || __atomic_load_n(&gSystemAsleep, __ATOMIC_ACQUIRE) ||
+                          __atomic_load_n(&gWaking, __ATOMIC_ACQUIRE) || __atomic_load_n(&gLidClosed, __ATOMIC_ACQUIRE);
+        const bool firstLit = __atomic_load_n(&brightnessSeen, __ATOMIC_ACQUIRE) == 0;
         __atomic_store_n(&gDisplayOff, goal == 0 ? 1u : 0u, __ATOMIC_RELEASE);
+        if (goal == 0) __atomic_store_n(&gRelightGraceUntilNs, 0ull, __ATOMIC_RELEASE);
+        else if (dark || firstLit) __atomic_store_n(&gRelightGraceUntilNs, nowNs + kRelightGraceNs, __ATOMIC_RELEASE);
         const uint32_t diffA = goal > asked ? goal - asked : asked - goal;
         const uint32_t diffL = goal > level ? goal - level : level - goal;
-        if (goal > 0 && diffA > 8 && diffL > 8) {
-            __atomic_store_n(&gManualBacklightNs, backlightNowNs(), __ATOMIC_RELEASE);
+        if (goal > 0) {
+            if (firstLit) {
+                __atomic_store_n(&brightnessSeen, 1u, __ATOMIC_RELEASE);
+                if (&sheng_als_target_reset) sheng_als_target_reset();
+            } else if (dark) {
+                // Restored after display-off/sleep/lid: let the ALS controller emit its target again.
+                if (&sheng_als_target_reset) sheng_als_target_reset();
+            } else {
+                const uint64_t grace = __atomic_load_n(&gRelightGraceUntilNs, __ATOMIC_ACQUIRE);
+                if (grace && nowNs < grace) {
+                    // CoreBrightness ramps the restored level in small steps after a wake; none of
+                    // them is a manual adjustment, and the ALS must not interleave with them.
+                    if (&sheng_als_target_reset) sheng_als_target_reset();
+                } else if (diffA > 8 && diffL > 8) {
+                    __atomic_store_n(&gManualBacklightNs, nowNs, __ATOMIC_RELEASE);
+                    if (&sheng_als_target_reset) sheng_als_target_reset();
+                }
+            }
+        } else if (&sheng_als_target_reset) {
+            sheng_als_target_reset();
         }
         __atomic_store_n(&gRequest, 1ull << 63 | (uint64_t)goal << 16 | milliseconds, __ATOMIC_RELEASE);
         request->setTimeoutUS(1);
@@ -830,8 +862,13 @@ extern "C" int sheng_backlight_set_als_nits(int32_t nits_16_16) {
         return 0;
     }
     const uint64_t now = backlightNowNs();
+    const uint64_t grace = __atomic_load_n(&gRelightGraceUntilNs, __ATOMIC_ACQUIRE);
+    if (grace && now < grace) {
+        native_backlight_als_stats[3] = native_backlight_als_stats[3] + 1u;
+        return 0;
+    }
     const uint64_t manual = __atomic_load_n(&gManualBacklightNs, __ATOMIC_ACQUIRE);
-    if (manual && now > manual && (now - manual) < 30000000000ull) {
+    if (manual && now > manual && (now - manual) < kManualPauseNs) {
         native_backlight_als_stats[2] = native_backlight_als_stats[2] + 1u;
         return 0;
     }

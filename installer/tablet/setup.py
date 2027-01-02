@@ -427,7 +427,10 @@ class Installer:
                 self.wifi = None
                 self.ui.choose('没有找到 Wi-Fi', why.get(getattr(problem, 'why', ''), why['radio']), [dict(id='again', kind='main', title='再试一次')], back=True)
                 continue
-            items = [dict(id=str(number), title=one['name'], bars=one['bars'], text='需要密码' if one['secure'] else '') for number, one in enumerate(found)]
+            saved = net.saved()
+            items = [dict(id=str(number), title=one['name'], bars=one['bars'],
+                          text='已保存' if one['secure'] and one['name'] in saved else '需要密码' if one['secure'] else '')
+                     for number, one in enumerate(found)]
             choice = self.ui.choose('连接 Wi-Fi', error or ('点一个网络。' if items else '附近没有搜到网络。'),
                                     [*items, dict(id='again', title='重新搜索'), dict(id='proxy', title='HTTP 代理（可选）', text=net.proxy())], small=True, back=True)
             error = ''
@@ -437,13 +440,19 @@ class Installer:
                 self.proxy()
                 continue
             one = found[int(choice)]
+            have_password = one['secure'] and one['name'] in saved
             try:
-                password = self.ui.ask('type', title=one['name'], text='输入这个网络的密码。', button='连接', least=8, back=True)['text'] if one['secure'] else ''
+                password = self.ui.ask('type', title=one['name'],
+                                       text='已保存的密码已填好，点“连接”继续。' if have_password else '输入这个网络的密码。',
+                                       button='连接', least=8, value=saved.get(one['name'], '') if have_password else '',
+                                       back=True)['text'] if one['secure'] else ''
             except Back:
                 continue
             self.ui.show('list', title='正在连接…', text=one['name'], items=[])
             try:
                 self.wifi.connect(one['name'], password)
+                if one['secure'] and password:
+                    net.remember(one['name'], password)
                 self.online = True
                 self.status()
                 self.proxy()     # the network is up: ask for a proxy, blank and confirm for none

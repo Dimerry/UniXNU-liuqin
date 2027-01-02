@@ -276,7 +276,7 @@ static int liuqin_slpi_orient_get SYSCTL_HANDLER_ARGS {
   int v = &native_slpi_orient ? __atomic_load_n(&native_slpi_orient, __ATOMIC_ACQUIRE) : -1;
   return sysctl_handle_int(oidp, &v, 0, req);
 }
-static const char d_slpi_orient[] BDE_DC = "SLPI gravity orientation degrees (0/90/180/270 or -1)";
+static const char d_slpi_orient[] BDE_DC = "SLPI gravity orientation degrees (0/90/180/270, -2 flat, -1 unknown)";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_slpi_orient, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, liuqin_slpi_orient_get, "I", d_slpi_orient);
 
 static int liuqin_slpi_seq_get SYSCTL_HANDLER_ARGS {
@@ -309,7 +309,7 @@ static int liuqin_touch_rot_rw SYSCTL_HANDLER_ARGS {
   __atomic_store_n(&native_touch_rot, (uint32_t)v, __ATOMIC_RELEASE);
   return 0;
 }
-static const char d_touch_rot[] BDE_DC = "Dynamic display rotation for touch and stylus (0/90/180/270)";
+static const char d_touch_rot[] BDE_DC = "Current display rotation (0/90/180/270) for stylus tilt, camera and orientation consumers";
 SYSCTL_PROC(_kern, OID_AUTO, liuqin_touch_rot, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0, liuqin_touch_rot_rw, "I", d_touch_rot);
 
 static int liuqin_kbd_attached_get SYSCTL_HANDLER_ARGS {

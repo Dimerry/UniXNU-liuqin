@@ -33,6 +33,7 @@ using sheng_uvc::kCamCount;
 using sheng_uvc::kFrameBytes;
 using sheng_uvc::kFrameWidth;
 using sheng_uvc::kFrameHeight;
+using sheng_uvc::kMaxFrameBytes;
 using sheng_uvc::kHeaderBytes;
 using sheng_uvc::UsbSetupPacket;
 using sheng_uvc::UvcProbeCommit;
@@ -225,7 +226,7 @@ public:
             IOLockWakeup(qLock, &qCount, false);
             IOLockUnlock(qLock);
         }
-        if (yuy2Buf) { IOFreeData(yuy2Buf, kFrameBytes); yuy2Buf = nullptr; }
+        if (yuy2Buf) { IOFreeData(yuy2Buf, kMaxFrameBytes); yuy2Buf = nullptr; }
         if (qLock) { IOLockFree(qLock); qLock = nullptr; }
         super::free();
     }
@@ -489,12 +490,17 @@ public:
                                                : static_cast<uint32_t>(sizeof(UvcProbeCommit));
                         buf->readBytes(0, &incoming, n);
                     }
-                    st = sheng_uvc::defaultProbeCommit();
-                    st.bmHint = incoming.bmHint;
-                    if (cs == 0x02) probeState[camIdx] = st;
+                    const sheng_uvc::FrameSpec &spec = sheng_uvc::frameSpec(incoming.bFrameIndex);
+                    UvcProbeCommit chosen = sheng_uvc::defaultProbeCommit();
+                    chosen.bmHint = incoming.bmHint;
+                    chosen.bFrameIndex = (incoming.bFrameIndex == 2u) ? 2u : 1u;
+                    chosen.dwFrameInterval = spec.interval100;
+                    chosen.dwMaxVideoFrameSize = spec.bytes;
+                    st = chosen;
+                    if (cs == 0x02) probeState[camIdx] = chosen;
                     respLen = ioLen;
-                } else if (isIn && (bReq == 0x81 || bReq == 0x82 || bReq == 0x83 || bReq == 0x87)) {
-                    UvcProbeCommit out = (bReq == 0x81) ? st : sheng_uvc::defaultProbeCommit();
+                } else if (isIn && (bReq == 0x81 || bReq == 0x82 || bReq == 0x83 || bReq == 0x84 || bReq == 0x87)) {
+                    UvcProbeCommit out = (bReq == 0x87) ? sheng_uvc::defaultProbeCommit() : st;
                     const uint32_t n = (ioLen >= 34u) ? 34u : ((ioLen >= 26u) ? 26u : ioLen);
                     memcpy(resp, &out, n);
                     respLen = n;
@@ -706,7 +712,7 @@ public:
     }
 
     void bulkStreamerLoop() {
-        if (!yuy2Buf) yuy2Buf = static_cast<uint8_t *>(IOMallocData(kFrameBytes));
+        if (!yuy2Buf) yuy2Buf = static_cast<uint8_t *>(IOMallocData(kMaxFrameBytes));
         if (!yuy2Buf) {
             IOLockLock(qLock);
             streamerRunning = false;
@@ -718,6 +724,9 @@ public:
         uint32_t failedCam = UINT32_MAX;
         uint32_t failCount = 0;
         uint64_t lastRetryNs = 0;
+        uint32_t frameWidth = kFrameWidth;
+        uint32_t frameHeight = kFrameHeight;
+        uint32_t frameBytes = kFrameBytes;
         uint32_t frameOff = kFrameBytes;
         uint32_t lastSeq = 0;
         uint8_t  fid = 0;
@@ -747,18 +756,22 @@ public:
                             failedCam = UINT32_MAX;
                             failCount = 0;
                             gUvcStats.streamOpens++;
+                            const sheng_uvc::FrameSpec &spec = sheng_uvc::frameSpec(commitState[qr.camIdx].bFrameIndex);
+                            frameWidth = spec.width;
+                            frameHeight = spec.height;
+                            frameBytes = spec.bytes;
                         } else {
                             openCam = UINT32_MAX;
                             failedCam = qr.camIdx;
                             failCount++;
                             lastRetryNs = nowNs;
                         }
-                        frameOff = kFrameBytes;
+                        frameOff = frameBytes;
                         lastSeq = 0;
                     }
                 }
 
-                if (frameOff >= kFrameBytes) {
+                if (frameOff >= frameBytes) {
                     // Flush completed previous-frame chunks before blocking for the next hardware frame.
                     if (nDone > 0) {
                         completeReqBatchOnWorkLoop(doneReqs, nDone);
@@ -766,11 +779,11 @@ public:
                     }
                     bool gotReal = false;
                     if (openCam < kCamCount) {
-                        gotReal = (qcom_camera_grab_yuy2(openCam, yuy2Buf, kFrameWidth, kFrameHeight,
+                        gotReal = (qcom_camera_grab_yuy2(openCam, yuy2Buf, frameWidth, frameHeight,
                                                          &lastSeq, kFrameWaitMs) >= 0);
                     }
                     if (!gotReal) {
-                        fillNeutralBlackYuy2(yuy2Buf, kFrameBytes);
+                        fillNeutralBlackYuy2(yuy2Buf, frameBytes);
                         IOSleep(33u); // pace fallback at ~30 fps
                     }
                     frameOff = 0;
@@ -781,7 +794,7 @@ public:
                 IOMemoryDescriptor *buf = uvc_req_get_buffer(qr.req);
                 const uint32_t reqLen = uvc_req_get_io_length(qr.req);
                 bool isEof = false;
-                const uint32_t payload = sheng_uvc::computeChunkSize(frameOff, reqLen, &isEof);
+                const uint32_t payload = sheng_uvc::computeChunkSize(frameOff, reqLen, frameBytes, &isEof);
 
                 uint8_t hdr[12]{};
                 const uint16_t sof = static_cast<uint16_t>((nowMicroframes() >> 3) & 0x7ffu);

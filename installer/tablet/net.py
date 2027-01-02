@@ -4,10 +4,12 @@
 Also an HTTP proxy for everything that is downloaded, if the user names one."""
 import email.utils
 import http.client
+import json
 import os
 import re
 import socket
 import subprocess
+import tempfile
 import time
 import urllib.request
 from collections import deque
@@ -15,6 +17,45 @@ from pathlib import Path
 
 PROBE = 'http://captive.apple.com/hotspot-detect.html'
 CONTROL, CONFIG, NAMES = Path('/run/wpa_supplicant'), Path('/run/wpa_supplicant.conf'), Path('/run/resolv.conf')
+def _saved_path():
+    given = os.environ.get('INSTALLER_WIFI_SAVED')
+    if given:
+        return Path(given)
+    if Path('/run').is_dir() and os.access('/run', os.W_OK):
+        return Path('/run/installer-wifi.json')
+    return Path(tempfile.gettempdir()) / f'installer-wifi-{os.getpid()}.json'
+
+
+SAVED = _saved_path()
+
+
+def saved():
+    """Saved passwords by network name, kept in /run across installer restarts and self-updates."""
+    try:
+        data = json.loads(SAVED.read_text())
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {name: password for name, password in data.items() if isinstance(name, str) and isinstance(password, str)}
+
+
+def remember(name, password):
+    """Remember a password that just worked; the next Wi-Fi page fills it in but still waits for the user."""
+    if not isinstance(name, str) or not name or not isinstance(password, str) or not password:
+        return
+    networks = saved()
+    if networks.get(name) == password:
+        return
+    networks[name] = password
+    try:
+        SAVED.parent.mkdir(parents=True, exist_ok=True)
+        temporary = SAVED.with_name(SAVED.name + '.tmp')
+        temporary.write_text(json.dumps(networks, ensure_ascii=False, sort_keys=True) + '\n')
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, SAVED)
+    except OSError:
+        pass
 
 
 class Failed(Exception):

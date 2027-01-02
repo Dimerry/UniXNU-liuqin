@@ -12,9 +12,9 @@
 #   scripts/build-mac.sh pack VERSION          pack/VERSION, what scripts/build-installer.py puts into installer.img; after the step system;
 #                                              the first time it asks for this Mac's password
 #
-# LIUQIN_RAM_GB=8 in front of a step builds for the 8 GB tablet (default: 12 GB). pack then adds that build to the pack/VERSION there is, so
-# that one installer.img has both and the tablet takes its own; boot and system take the 128 GB storage and the Tianma panel with it.
-# LIUQIN_RAM_GB=16 does the same for the 16 GB tablet, for pack only: boot and system would take it for one with 256 GB of storage.
+# The default build is the 8 GB + 128 GB Tianma tablet. LIUQIN_RAM_GB=12 in front of a step builds the 12 GB + 256 GB CSOT reference;
+# LIUQIN_RAM_GB=16 builds the 16 GB tablet (pack only; boot and system would take 256 GB storage for it). pack then adds another
+# memory variant to the pack/VERSION that already exists, so one installer.img has all builds and the tablet takes its own.
 # Everything goes into the folder that holds this checkout. Nothing here touches the tablet, and nothing outside that folder is
 # written, except disk images in the system's temporary folder. What it makes holds Apple's files and your account: keep it to yourself.
 set -euo pipefail
@@ -35,11 +35,11 @@ export UNIXNU_ROOT="$PROJ/UniXNU"
 die() { echo "error: $*" >&2; exit 1; }
 
 ram_gb() {
-  case "${LIUQIN_RAM_GB:-12}" in
+  case "${LIUQIN_RAM_GB:-8}" in
     12|12gb|12GB) echo 12 ;;
     8|8gb|8GB) echo 8 ;;
     16|16gb|16GB) echo 16 ;;
-    *) die "unsupported LIUQIN_RAM_GB '${LIUQIN_RAM_GB:-}': expected 12, 8 or 16" ;;
+    *) die "unsupported LIUQIN_RAM_GB '${LIUQIN_RAM_GB:-}': expected 8, 12 or 16" ;;
   esac
 }
 
@@ -226,10 +226,14 @@ boot() {
 pack() {   # with an account of nobody's (admin, admin) and a placeholder for the device number, which the installer replaces
   local version=${1:?a version, such as 0.1.0} P="$PROJ/pack" image="$PROJ/UniXNU/out/ipsw/26C5035r/141-22233-021.dmg"
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "three numbers with dots between them: $version"
-  if [ "$(ram_gb)" = 12 ]; then [ ! -e "$P/$version" ] || die "pack/$version exists already; take another version"
-  else
-    [ -f "$P/$version/pack.json" ] || die "make pack $version for 12 GB first; the build for $(ram_gb) GB is added to it"
+  local existing=0 primary
+  if [ -f "$P/$version/pack.json" ]; then
+    existing=1
+    primary=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["memory"])' "$P/$version/pack.json")
+    [ "$(ram_gb)" != "$primary" ] || die "pack/$version exists already; take another version"
     [ ! -e "$P/$version/memory-$(ram_gb)" ] || die "pack/$version has a build for $(ram_gb) GB already"
+  else
+    [ "$(ram_gb)" = 8 ] || die "make pack $version for 8 GB first; the build for $(ram_gb) GB is added to it"
   fi
   [ -f "$image" ] || die "run the step images first"
   [ -f "$WORK/userdata/userdata-root.json" ] || die "run the step system first"
@@ -242,12 +246,13 @@ pack() {   # with an account of nobody's (admin, admin) and a placeholder for th
   export LIUQIN_VERSION="$version"
   package "$P/seed/seed.dbr" 0000000000000002
   rm -rf "$P/base"; mkdir "$P/base"; cp "$WORK/boot/boot.img" "$WORK/boot/boot.json" "$WORK/payload/payload.img" "$WORK/payload/payload.json" "$P/base/"
-  if [ "$(ram_gb)" != 12 ]; then
+  if [ "$existing" = 0 ]; then
+    LIUQIN_RAM_GB="$(ram_gb)" python3 "$DEVICE/scripts/make-installer-pack.py" "$WORK" --base "$P/base" --seed "$P/seed" --kernelcache "$UNIXNU_KERNELCACHE" --ipsw "$IPSW" --version "$version" "$P/$version"
+    echo "ready: $P/$version"
+  else
     LIUQIN_RAM_GB="$(ram_gb)" python3 "$DEVICE/scripts/make-installer-pack.py" --add-to "$P/$version" --base "$P/base" --seed "$P/seed" --kernelcache "$UNIXNU_KERNELCACHE"
-    echo "ready: $P/$version, now also for $(ram_gb) GB"; return
+    echo "ready: $P/$version, now also for $(ram_gb) GB"
   fi
-  python3 "$DEVICE/scripts/make-installer-pack.py" "$WORK" --base "$P/base" --seed "$P/seed" --kernelcache "$UNIXNU_KERNELCACHE" --ipsw "$IPSW" --version "$version" "$P/$version"
-  echo "ready: $P/$version"
 }
 
 system() {

@@ -1234,7 +1234,11 @@ if MACOS and (CAM_SRC / 'include/QcomCamPipeline.h').is_file():
     cam_flags = ('-I', str(CAM_SRC / 'include'), '-I', str(CAM_SRC / 'kernel'), '-I', str(KITS), '-DXNU_TARGET_OS_OSX=1', '-mgeneral-regs-only', '-Oz')
     compile_cpp(CAM_SRC / 'kernel/QcomCameraDarwin.cpp', cam_out / 'QcomCameraDarwin.o', cam_flags)
     compile_cpp(KITS / 'LiuqinCameraProbe.cpp', cam_out / 'LiuqinCameraProbe.o', cam_flags)
-    cam_objs += [cam_out / 'QcomCameraDarwin.o', cam_out / 'LiuqinCameraProbe.o']
+    compile_cpp(KITS / 'LiuqinCameraRaw.cpp', cam_out / 'LiuqinCameraRaw.o', cam_flags)
+    run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',
+         '--globalize-symbol=__GLOBAL__sub_I_LiuqinCameraRaw.cpp',
+         cam_out / 'LiuqinCameraRaw.o', cam_out / 'LiuqinCameraRaw.late.o'])
+    cam_objs += [cam_out / 'QcomCameraDarwin.o', cam_out / 'LiuqinCameraProbe.o', cam_out / 'LiuqinCameraRaw.late.o']
     _uvc_spec = _ilu.spec_from_file_location('build_sheng_uvc', DEVICE / 'scripts/build-sheng-uvc.py')
     _uvc_mod = _ilu.module_from_spec(_uvc_spec)
     _uvc_spec.loader.exec_module(_uvc_mod)
@@ -1244,9 +1248,10 @@ if MACOS and (CAM_SRC / 'include/QcomCamPipeline.h').is_file():
         TRIPLE, sdk, llvm, slide, object_symbols, object_vtable, discriminator, require,
     )
     input_objects += cam_objs
-    camera_sources = [KITS / 'LiuqinCameraProbe.cpp', KITS / 'ShengVirtualUvc.cpp', KITS / 'ShengUvcProto.h',
+    camera_sources = [KITS / 'LiuqinCameraProbe.cpp', KITS / 'LiuqinCameraRaw.cpp', KITS / 'ShengVirtualUvc.cpp',
+                      KITS / 'ShengUvcProto.h', CAM_SRC / 'include/Sm8475CameraABI.h',
                       DEVICE / 'scripts/usb-uvc-26C5035r.json', CAM_SRC / 'kernel/QcomCameraDarwin.cpp',
-                      CAM_SRC / 'src/QcomCamHw.c', CAM_SRC / 'src/QcomCamIsp.c']
+                      CAM_SRC / 'kernel/QcomCameraDarwin.h', CAM_SRC / 'src/QcomCamHw.c', CAM_SRC / 'src/QcomCamIsp.c']
     print(f'Camera (liuqin SM8475): Front IMX596 + Rear S5KJN1 + Virtual UVC 1.1 ({len(cam_objs)} objects)')
 # The side-mounted FPC1264 fingerprint sensor (liuqin): power rail, reset/IRQ and QTEE fpcliu TA channel.
 FINGERPRINT_OUT = board_dir / 'fingerprint'
