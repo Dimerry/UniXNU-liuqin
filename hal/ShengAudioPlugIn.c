@@ -123,7 +123,12 @@ static AudioStreamBasicDescription format(UInt32 channels) {
 }
 #define REPLY(type, value) do { if (inDataSize < sizeof(type)) return kAudioHardwareBadPropertySizeError; *(type *)outData = (value); *outDataSize = sizeof(type); return 0; } while (0)
 #define REPLY_STR(text) REPLY(CFStringRef, CFSTR(text))
-static UInt32 latencyFrames(void) {return gControl ? gControl->lead_frames : 2 * SHENG_AUDIO_PERIOD_FRAMES;}
+// Frames ahead of the play position the audio server has to write (ShengAudioAbi.h: sample time t is the frame the DSP plays at host
+// time anchor + t, so the device has no latency of its own beyond that timeline). The service needs the plug-in to have written
+// lead_frames ahead of the play position, which is why this also goes into the safety offset. It is not device latency: reporting it
+// as kAudioDevicePropertyLatency too made clients that subtract the output latency from the device time (AVFoundation, browsers on
+// CoreAudio) put the sound a full lead_frames (300 ms) before the picture: audio ahead, video behind.
+static UInt32 safetyFrames(void) {return (gControl ? gControl->lead_frames : 2 * SHENG_AUDIO_PERIOD_FRAMES) + 2 * SHENG_AUDIO_PERIOD_FRAMES;}
 
 // ---- IUnknown --------------------------------------------------------------------------------------------------------------------
 static HRESULT QueryInterface(void *self, REFIID uuid, LPVOID *out);
@@ -360,10 +365,12 @@ static OSStatus propertyData(AudioObjectID o, const AudioObjectPropertyAddress *
         case kAudioDevicePropertyDeviceIsRunning: REPLY(UInt32, gIoUsers > 0);
         case kAudioDevicePropertyDeviceCanBeDefaultDevice: REPLY(UInt32, 1);
         case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice: REPLY(UInt32, 1);
-        case kAudioDevicePropertyLatency: REPLY(UInt32, latencyFrames());
+        // The device's time stamps are the play position itself (ShengAudioAbi.h), so the latency beyond them is 0; what the audio
+        // server must look out for is the write-ahead below.
+        case kAudioDevicePropertyLatency: REPLY(UInt32, 0);
         // The service takes a period lead_frames before it plays (its own queue and the DSP's); the service measures and publishes it, so
         // the audio server writes each frame at least that early.
-        case kAudioDevicePropertySafetyOffset: REPLY(UInt32, latencyFrames() + 2 * SHENG_AUDIO_PERIOD_FRAMES);
+        case kAudioDevicePropertySafetyOffset: REPLY(UInt32, safetyFrames());
         case kAudioDevicePropertyNominalSampleRate: REPLY(Float64, kRate);
         case kAudioDevicePropertyAvailableNominalSampleRates: REPLY(AudioValueRange, ((AudioValueRange){kRate, kRate}));
         case kAudioDevicePropertyIsHidden: REPLY(UInt32, 0);
