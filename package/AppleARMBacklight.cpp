@@ -46,6 +46,7 @@ extern "C" {extern volatile int32_t native_backlight_stats[16];}
 extern "C" {volatile int32_t native_backlight_request[6];}
 extern "C" int armcpu_spi_attach(uint32_t, bool, void (*)(void *), void *, uint32_t *, uint64_t *) __attribute__((weak_import));
 extern "C" void sheng_als_target_reset(void) __attribute__((weak_import));
+extern "C" void sheng_als_manual_adjust(uint32_t mnits) __attribute__((weak_import));
 // The frames the display shows (GopFramebuffer NativeLegacyDisplay.cpp): [7] copies, [9] flips, [10] latches.
 extern "C" volatile uint32_t native_legacy_swapstat[16] __attribute__((weak_import));
 
@@ -818,6 +819,8 @@ public:
                 } else if (diffA > 8 && diffL > 8) {
                     __atomic_store_n(&gManualBacklightNs, nowNs, __ATOMIC_RELEASE);
                     if (&sheng_als_target_reset) sheng_als_target_reset();
+                    if (&sheng_als_manual_adjust && __atomic_load_n(&native_als_auto, __ATOMIC_ACQUIRE))
+                        sheng_als_manual_adjust(milliNitsForLevel(goal));
                 }
             }
         } else if (&sheng_als_target_reset) {
