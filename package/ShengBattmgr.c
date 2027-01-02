@@ -49,6 +49,13 @@ static const struct {uint8_t opcode, property, slow;} kFields[BmFields] = {
     [BmSlaveAuthentic] = {SHENG_BATTMGR_OP_BOARD_GET, 139, 1},
     [BmInputSuspend] = {SHENG_BATTMGR_OP_BOARD_GET, 37, 0},
 };
+/* The pen's numbers and their meaning are psych2090707/liuqin-fedora's (patches 0017 and 0018, from Xiaomi's qti_battery_charger.c): the
+ * address of the pen on the tablet's side (0 when there is none, or it lies the wrong way), two hall sensors (0: a magnet is near), its
+ * charge in percent (0xff not known; the last one stays when the pen is gone), the current the coil gives and the state of the charging
+ * (4: power flows). */
+static const uint8_t kPenProperty[PenFields] = {
+    [PenMacLow] = 53, [PenMacHigh] = 54, [PenHall3] = 58, [PenHall4] = 59, [PenCharge] = 57, [PenOutCurrent] = 55, [PenChargeState] = 65,
+};
 #define NO_CYCLE 0xff
 enum {MovesFrom = 119};
 static uint32_t property_of(const ShengBattmgr *b)
@@ -71,6 +78,7 @@ void sheng_battmgr_init(ShengBattmgr *b)
     for (unsigned i = 0; i < sizeof *b; ++i) ((uint8_t *)b)[i] = 0;
     b->cursor = NO_CYCLE;
     b->last_timeout = -1;
+    b->pen_last = -1;
     b->sdp_limit_ua = 900000;  /* a configured USB 3 port's 900 mA; the firmware's current limiting backs off if the port sags */
     b->limit_port = -1;
     b->keyboard_wanted = b->keyboard_acked = b->keyboard_in_flight = -1;
@@ -119,7 +127,7 @@ void sheng_battmgr_refresh(ShengBattmgr *b, int slow)
 
 uint32_t sheng_battmgr_next(ShengBattmgr *b, uint8_t out[SHENG_BATTMGR_REQUEST_BYTES])
 {
-    if (b->in_flight || b->limit_in_flight || b->keyboard_in_flight >= 0) return 0;
+    if (b->in_flight || b->limit_in_flight || b->keyboard_in_flight >= 0 || b->pen_in_flight) return 0;
     if (b->keyboard_wanted >= 0 && b->keyboard_wanted != b->keyboard_acked && b->keyboard_tries < 3) {
         header(out, SHENG_BATTMGR_OP_BOARD_SET);
         put32(out + 12, 0);
@@ -138,6 +146,14 @@ uint32_t sheng_battmgr_next(ShengBattmgr *b, uint8_t out[SHENG_BATTMGR_REQUEST_B
         b->limit_in_flight = b->limit_due;
         b->limit_due = 0;
         b->limit_tries++;
+        return SHENG_BATTMGR_REQUEST_BYTES;
+    }
+    if (b->cursor == NO_CYCLE && b->pen_due) {
+        header(out, SHENG_BATTMGR_OP_BOARD_GET);
+        put32(out + 12, 0);
+        put32(out + 16, kPenProperty[b->pen_cursor]);
+        put32(out + 20, 0);
+        b->pen_in_flight = 1;
         return SHENG_BATTMGR_REQUEST_BYTES;
     }
     if (b->cursor == NO_CYCLE || b->cursor >= BmFields) return 0;
@@ -167,6 +183,41 @@ static void check_limit(ShengBattmgr *b)
     b->limit_due = want;
 }
 
+/* The pen's fields come after a cycle, so that they never hold up the battery's. One that is under way goes on. */
+static void pen_wanted(ShengBattmgr *b)
+{
+    if (b->pen_due || b->pen_strikes >= PenStrikes) return;
+    b->pen_due = 1;
+    b->pen_cursor = 0;
+    b->pen_valid = 0;
+}
+
+static int pen_has(const ShengBattmgr *b, int field) {return (b->pen_valid >> field) & 1;}
+static int pen_flows(const ShengBattmgr *b)
+{
+    return pen_has(b, PenChargeState) && b->pen_value[PenChargeState] == 4 && pen_has(b, PenOutCurrent) && b->pen_value[PenOutCurrent] > 0;
+}
+static int pen_there(const ShengBattmgr *b)
+{
+    return (pen_has(b, PenMacLow) && b->pen_value[PenMacLow]) || (pen_has(b, PenMacHigh) && b->pen_value[PenMacHigh]) || pen_flows(b);
+}
+
+static void pen_done(ShengBattmgr *b)
+{
+    b->pen_due = 0;
+    b->pen_cycles++;
+    /* the charge counts only with the pen there: the firmware keeps the last one */
+    if (pen_there(b) && pen_has(b, PenCharge) && b->pen_value[PenCharge] >= 0 && b->pen_value[PenCharge] <= 100)
+        b->pen_last = b->pen_value[PenCharge];
+}
+
+void sheng_battmgr_pen(const ShengBattmgr *b, ShengPenSnapshot *s)
+{
+    s->percent = b->pen_last;
+    s->near_magnet = (pen_has(b, PenHall3) && !b->pen_value[PenHall3]) || (pen_has(b, PenHall4) && !b->pen_value[PenHall4]);
+    s->state = !pen_there(b) ? PenAway : pen_flows(b) ? PenCharging : b->pen_last == 100 ? PenFull : PenIdle;
+}
+
 /* Ends the cycle when the cursor ran past the last field; starts the remembered one. Returns 1 when a cycle ended. */
 static int finish(ShengBattmgr *b)
 {
@@ -174,6 +225,7 @@ static int finish(ShengBattmgr *b)
     b->cursor = NO_CYCLE;
     b->cycles_done++;
     check_limit(b);
+    pen_wanted(b);
     if (b->refresh_wanted) {
         const int slow = b->refresh_wanted == 2;
         b->refresh_wanted = 0;
@@ -186,6 +238,13 @@ void sheng_battmgr_timeout(ShengBattmgr *b)
 {
     if (b->keyboard_in_flight >= 0) {b->keyboard_in_flight = -1; b->keyboard_result = -60; b->timeouts++; return;}
     if (b->limit_in_flight) {b->limit_in_flight = 0; b->limit_result = -60; b->timeouts++; return;}
+    if (b->pen_in_flight) {  /* no more of it in this round: the channel is not held up seven times */
+        b->pen_in_flight = b->pen_due = 0;
+        b->pen_valid = 0;
+        b->pen_strikes++;
+        b->timeouts++;
+        return;
+    }
     if (b->cursor == NO_CYCLE || !b->in_flight) return;
     b->timeouts++;
     b->last_timeout = b->cursor;
@@ -225,6 +284,20 @@ int sheng_battmgr_receive(ShengBattmgr *b, const uint8_t *data, uint32_t length)
         b->limit_in_flight = 0;
         sheng_battmgr_refresh(b, 0);  /* read the limit back */
         return BmAnswer;
+    }
+    if (b->pen_in_flight) {
+        if (length < 24 || opcode != SHENG_BATTMGR_OP_BOARD_GET || le32(data + 12) != kPenProperty[b->pen_cursor]) {b->ignored++; return BmIgnored;}
+        b->pen_in_flight = 0;
+        b->pen_strikes = 0;
+        b->responses++;
+        if (le32(data + 20)) b->errors++;
+        else {
+            b->pen_value[b->pen_cursor] = (int32_t)le32(data + 16);
+            b->pen_valid |= (uint8_t)(1u << b->pen_cursor);
+        }
+        if (++b->pen_cursor < PenFields) return BmAnswer;
+        pen_done(b);
+        return BmPenDone;
     }
     if (b->cursor == NO_CYCLE || b->cursor >= BmFields || !b->in_flight || length < 24) {b->ignored++; return BmIgnored;}
     const uint32_t property = le32(data + 12), value = le32(data + 16), result = le32(data + 20);

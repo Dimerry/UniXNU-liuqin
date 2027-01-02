@@ -39,6 +39,10 @@ enum {
     BmAuthentic, BmSlaveAuthentic, BmInputSuspend, BmFields
 };
 
+/* What the firmware says about a pen on the tablet's side, read after each cycle (liuqin's numbers). It charges the pen by itself. */
+enum {PenMacLow, PenMacHigh, PenHall3, PenHall4, PenCharge, PenOutCurrent, PenChargeState, PenFields};
+enum {PenStrikes = 3};
+
 typedef struct {
     int32_t value[BmFields];
     uint32_t valid;               /* bit per field in the latest refresh */
@@ -58,6 +62,12 @@ typedef struct {
     uint8_t keyboard_tries;
     uint32_t keyboard_sets;
     int32_t keyboard_result;
+    int32_t pen_value[PenFields];
+    uint8_t pen_valid;            /* bit per field of the newest pen cycle */
+    uint8_t pen_due, pen_cursor, pen_in_flight;
+    uint8_t pen_strikes;          /* cycles in a row that ended without an answer; at PenStrikes the pen is not asked for any more */
+    uint32_t pen_cycles;
+    int pen_last;                 /* the pen's newest known charge, percent, -1 none; stays when the pen is taken off */
     uint8_t moved;                /* how much higher this firmware numbers the board's properties from 119 on (ShengChargeAuth.h) */
 } ShengBattmgr;
 
@@ -77,7 +87,11 @@ typedef struct {
     int adapter_mv, adapter_ma, adapter_watts;
 } ShengBatterySnapshot;
 
-enum {BmIgnored = 0, BmAnswer = 1, BmCycleDone = 2, BmNotified = 3, BmEnabled = 4};
+/* The pen on the tablet's side. state: PenAway also when nothing is known. */
+enum {PenAway = 0, PenIdle = 1, PenCharging = 2, PenFull = 3};
+typedef struct {int state, percent, near_magnet;} ShengPenSnapshot;
+
+enum {BmIgnored = 0, BmAnswer = 1, BmCycleDone = 2, BmNotified = 3, BmEnabled = 4, BmPenDone = 5};
 
 const char *sheng_battmgr_revision(void);
 void sheng_battmgr_init(ShengBattmgr *b);
@@ -87,7 +101,7 @@ void sheng_battmgr_keyboard(ShengBattmgr *b, int attached);
 uint32_t sheng_battmgr_enable_request(uint8_t out[SHENG_BATTMGR_ENABLE_BYTES]);
 /* Starts a refresh cycle (no effect while one runs: it is remembered and runs after). slow: also the fields that hardly change. */
 void sheng_battmgr_refresh(ShengBattmgr *b, int slow);
-/* The next request: the latest keyboard state, a due input current limit, or the running cycle's next field; 0 when nothing is to be
+/* The next request: the latest keyboard state, a due input current limit, the running cycle's next field, or the pen's; 0 when nothing is to be
  * sent now (one in flight, or nothing due). */
 uint32_t sheng_battmgr_next(ShengBattmgr *b, uint8_t out[SHENG_BATTMGR_REQUEST_BYTES]);
 /* The owner's request timer ran out: the field is skipped (a limit set counts as tried). */
@@ -96,6 +110,9 @@ void sheng_battmgr_timeout(ShengBattmgr *b);
 int sheng_battmgr_receive(ShengBattmgr *b, const uint8_t *data, uint32_t length);
 /* The power source values from the fields read so far. */
 void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s);
+
+/* The pen as the newest pen cycle left it; percent is the last known one. */
+void sheng_battmgr_pen(const ShengBattmgr *b, ShengPenSnapshot *s);
 
 #ifdef __cplusplus
 }

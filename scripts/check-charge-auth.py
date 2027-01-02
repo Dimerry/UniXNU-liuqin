@@ -656,7 +656,9 @@ def main():
         properties = (ctypes.c_uint8 * 32)()
         for moved in (0, 3):
             n = lib.refresh_properties(properties, moved)
-            check(list(properties[:n]) == [120 + moved, 121 + moved, 152 + moved, 153 + moved, 6, 46, 19, 3, 139 + moved, 37], f'board properties read: {list(properties[:n])}')
+            check(list(properties[:n]) == [120 + moved, 121 + moved, 152 + moved, 153 + moved, 6, 46, 19, 3, 139 + moved, 37,
+                                               53, 54, 58, 59, 57, 55, 65],   # the last seven: the pen's
+                  f'board properties read: {list(properties[:n])}')
 
         temperature, busy, others = ctypes.c_int(), ctypes.c_uint(), ctypes.c_uint32()
         def adc(value, wait=0, fault=0):

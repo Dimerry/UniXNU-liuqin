@@ -24,6 +24,7 @@ extern "C" {
 // 1 while the display driver shows a landscape picture on the portrait panel (GopFramebuffer NativeLegacyDisplay.cpp).
 extern volatile uint32_t native_legacy_turned __attribute__((weak_import));
 void native_hid_pen_activity(void);   // HidInputProbe.cpp
+bool sheng_battery_pen_docked(void) __attribute__((weak_import));   // ShengBattery.cpp
 // kern.unixnu_disp_diag: [0] the scan: 0 off, 1 on, 2 not taken, 3 given up; [1] tries; [2] frames near, [3] of them touching; [4] the pen left,
 // [5] its frames stopped; [6] identity frames; [7] frames refused; [8] the hardest press; [9] events sent; [10] the last error; [11] frames
 // whose 14 bytes do not sum to zero; [12] to [15] the newest frame with a pen.
@@ -222,6 +223,12 @@ extern "C" bool liuqin_pen_frame(const uint8_t *bytes, unsigned xMax, unsigned y
         count(bytes[0] == 0xf0 ? 6 : 7);
         break;
     case PenDecode::Sample:
+        // A pen that hangs on the tablet's side and charges is not in use (Xiaomi's driver turns the scan off then): it must not move the
+        // pointer or keep the fingers out. One that touches the glass is, whatever the last reading of the battery's side says.
+        if (!(sample.flags & kTip) && &sheng_battery_pen_docked && sheng_battery_pen_docked()) {
+            letGo(pen);
+            break;
+        }
         if (!gRange.near) IOLog("liuqin pen: near, %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n", bytes[0], bytes[1],
                                 bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13]);
         gRange.frame(nowMs);

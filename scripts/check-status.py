@@ -113,6 +113,14 @@ found = re.search(match.replace('\\\\', '\\'), re.sub('%u', lambda _, n=iter(ran
 if name.split('.')[1] not in diag or not found or found[1] != '14':   # the fourth number of the line
     raise SystemExit(f'FAIL: gpu_load does not read the busy figure of {line}')
 checks += 1
+line = re.search(r'"(pen: state[^"]*)\\n"', diag)[1]
+for slot, want in (('pen_state', '11'), ('pen_percent', '12')):
+    name, match = re.search(slot + r': \{ sysctl: "([\w.]+)", match: "(.+?)" \}', profile).groups()
+    numbers = iter(range(11, 99))
+    found = re.search(match, re.sub('%[dx]', lambda _: str(next(numbers)), line))
+    if name.split('.')[1] not in diag or not found or found[1] != want or re.search(match, line.replace('%d', '-1')):
+        raise SystemExit(f'FAIL: {slot} does not read its figure of {line}')
+    checks += 1
 if not any('ShengWifiInterface' in p.read_text() for p in (ROOT / 'package').glob('*.cpp')):
     raise SystemExit('FAIL: no class ShengWifiInterface')
 print(f'status readings: PASS ({checks} checks)')

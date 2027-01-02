@@ -30,6 +30,9 @@
     gpu_temp: { iokit: "LiuqinStatus", key: "gpu-temp-mc", scale: 0.001 },
     // The share of the last two seconds in which the GPU had work: a line of the text package/BootDiagExport.c makes.
     gpu_load: { sysctl: "kern.unixnu_disp_diag", match: "\\[gpu dcvs\\].* busy=([0-9]+)%" },
+    // The pen, as the charging firmware tells it while it hangs on the tablet's side: a line package/BootDiagExport.c makes.
+    pen_percent: { sysctl: "kern.unixnu_pen_battery", match: "percent=([0-9]+)" },
+    pen_state: { sysctl: "kern.unixnu_pen_battery", match: "state=([0-9]+)" },
     refresh_rate: { iokit: "LiuqinStatus", key: "refresh-hz" },
     // package/AppleARMBacklight.cpp
     brightness: { iokit: "ShengBacklight", key: "IODisplayParameters/brightness" },

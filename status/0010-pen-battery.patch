@@ -1,0 +1,226 @@
+liuqin: the pen's charge in the power card
+
+Asked for by the owner. The expanded power card has a row for the pen: its charge and whether it charges while it hangs on the tablet's
+side, and the last known charge once it is taken off. Two new sources in the profile give it; without them, or before the pen was there
+since the start, there is no row.
+
+diff --git a/docs/PROFILE.en.md b/docs/PROFILE.en.md
+index 22067a9..40e4386 100644
+--- a/docs/PROFILE.en.md
++++ b/docs/PROFILE.en.md
+@@ -88,6 +88,8 @@ Frequencies are in MHz, temperatures in °C, the speed limit and brightness in p
+ | `skin_temp` | °C | Body in the power card's Thermal row. |
+ | `refresh_rate` | Hz | The Display row's refresh rate, in place of the display mode's. |
+ | `brightness` | % | The Display row's brightness. |
++| `pen_percent` | % | The Pen row of the power card: the charge last read. Without it there is no such row. |
++| `pen_state` | 0 to 3 | 0 the pen is not on the tablet, 1 on it but not charging, 2 charging, 3 full. |
+ 
+ Three more keys are not sources:
+ 
+diff --git a/docs/PROFILE.md b/docs/PROFILE.md
+index b69d353..b730ad1 100644
+--- a/docs/PROFILE.md
++++ b/docs/PROFILE.md
+@@ -88,6 +88,8 @@ App 启动时读一次配置，按下面的顺序取第一个能读到、`schema
+ | `skin_temp` | °C | 电源卡“温控”行的“机身”。 |
+ | `refresh_rate` | Hz | 屏幕行的刷新率，取代显示模式报告的值。 |
+ | `brightness` | % | 屏幕行的亮度。 |
++| `pen_percent` | % | 电源卡的“触控笔”行：最近一次读到的电量。没有时不显示这一行。 |
++| `pen_state` | 0 到 3 | 0 笔不在平板上，1 吸着但没有充电，2 充电中，3 已充满。 |
+ 
+ 另外三项不是数据源：
+ 
+diff --git a/resources/en.lproj/Localizable.strings b/resources/en.lproj/Localizable.strings
+index c6e267e..94d550a 100644
+--- a/resources/en.lproj/Localizable.strings
++++ b/resources/en.lproj/Localizable.strings
+@@ -137,6 +137,11 @@
+ "menu.customize" = "Customize…";
+ "menu.changelog" = "Release Notes";
+ "panel.power.kv.battery" = "Battery";
++"panel.power.kv.pen" = "Pen";
++"panel.power.val.penAway" = "Last seen at %d%%";
++"panel.power.val.penIdle" = "%d%% · not charging";
++"panel.power.val.penCharging" = "%d%% · charging";
++"panel.power.val.penFull" = "%d%% · full";
+ "panel.power.val.health" = "Health %@";
+ "panel.power.val.cycles" = "%u cycles";
+ "panel.net.title" = "Network";
+diff --git a/resources/zh-Hans.lproj/Localizable.strings b/resources/zh-Hans.lproj/Localizable.strings
+index 27a9956..e52fcb7 100644
+--- a/resources/zh-Hans.lproj/Localizable.strings
++++ b/resources/zh-Hans.lproj/Localizable.strings
+@@ -137,6 +137,11 @@
+ "menu.customize" = "自定义…";
+ "menu.changelog" = "更新日志";
+ "panel.power.kv.battery" = "电池";
++"panel.power.kv.pen" = "触控笔";
++"panel.power.val.penAway" = "上次 %d%%";
++"panel.power.val.penIdle" = "%d%% · 未在充电";
++"panel.power.val.penCharging" = "%d%% · 充电中";
++"panel.power.val.penFull" = "%d%% · 已充满";
+ "panel.power.val.health" = "健康 %@";
+ "panel.power.val.cycles" = "循环 %u 次";
+ "panel.net.title" = "网络";
+diff --git a/resources/zh-Hant.lproj/Localizable.strings b/resources/zh-Hant.lproj/Localizable.strings
+index 33febed..49aa719 100644
+--- a/resources/zh-Hant.lproj/Localizable.strings
++++ b/resources/zh-Hant.lproj/Localizable.strings
+@@ -137,6 +137,11 @@
+ "menu.customize" = "自訂…";
+ "menu.changelog" = "更新紀錄";
+ "panel.power.kv.battery" = "電池";
++"panel.power.kv.pen" = "觸控筆";
++"panel.power.val.penAway" = "上次 %d%%";
++"panel.power.val.penIdle" = "%d%% · 未在充電";
++"panel.power.val.penCharging" = "%d%% · 充電中";
++"panel.power.val.penFull" = "%d%% · 已充滿";
+ "panel.power.val.health" = "健康度 %@";
+ "panel.power.val.cycles" = "循環 %u 次";
+ "panel.net.title" = "網路";
+diff --git a/src/Profile.h b/src/Profile.h
+index eb5ea82..c943b5b 100644
+--- a/src/Profile.h
++++ b/src/Profile.h
+@@ -70,6 +70,8 @@ extern NSString *const kErhaiSlotGpuLimitFreq;
+ extern NSString *const kErhaiSlotGpuIrq;
+ extern NSString *const kErhaiSlotGpuTemp;
+ extern NSString *const kErhaiSlotGpuLoad;
++extern NSString *const kErhaiSlotPenPercent;
++extern NSString *const kErhaiSlotPenState;
+ extern NSString *const kErhaiSlotSkinTemp;
+ extern NSString *const kErhaiSlotRefreshRate;
+ extern NSString *const kErhaiSlotBrightness;
+diff --git a/src/Profile.m b/src/Profile.m
+index d6ff0cf..7085879 100644
+--- a/src/Profile.m
++++ b/src/Profile.m
+@@ -14,6 +14,8 @@ NSString *const kErhaiSlotGpuLimitFreq = @"gpu_limit_freq";
+ NSString *const kErhaiSlotGpuIrq = @"gpu_irq";
+ NSString *const kErhaiSlotGpuTemp = @"gpu_temp";
+ NSString *const kErhaiSlotGpuLoad = @"gpu_load";
++NSString *const kErhaiSlotPenPercent = @"pen_percent";
++NSString *const kErhaiSlotPenState = @"pen_state";
+ NSString *const kErhaiSlotSkinTemp = @"skin_temp";
+ NSString *const kErhaiSlotRefreshRate = @"refresh_rate";
+ NSString *const kErhaiSlotBrightness = @"brightness";
+@@ -348,7 +350,7 @@ static NSArray<NSString *> *profileCandidates(void) {
+     NSArray *slots = @[kErhaiSlotClusterFreq, kErhaiSlotClusterMaxFreq, kErhaiSlotClusterLimitFreq, kErhaiSlotCpuTemp,
+                        kErhaiSlotCpuSpeedLimit, kErhaiSlotGpuName, kErhaiSlotGpuMaxFreq, kErhaiSlotGpuLimitFreq, kErhaiSlotGpuIrq,
+                        kErhaiSlotGpuTemp, kErhaiSlotGpuLoad, kErhaiSlotSkinTemp,
+-                       kErhaiSlotRefreshRate, kErhaiSlotBrightness];
++                       kErhaiSlotRefreshRate, kErhaiSlotBrightness, kErhaiSlotPenPercent, kErhaiSlotPenState];
+     warnUnknown(hardware, [slots arrayByAddingObjectsFromArray:@[@"cluster_names", @"network_classes",
+                                                                   @"fast_charge"]], @"hardware");
+     NSMutableDictionary *sources = [NSMutableDictionary dictionary];
+diff --git a/src/StatusPopoverView.m b/src/StatusPopoverView.m
+index 2fc6109..10d6408 100644
+--- a/src/StatusPopoverView.m
++++ b/src/StatusPopoverView.m
+@@ -1087,6 +1087,7 @@ static const ErhaiFlagBox kPanelBoxes[] = {
+     NSTextField *_powerInputRow;
+     NSTextField *_powerWattsRow;
+     NSTextField *_powerBatteryRow;
++    NSTextField *_powerPenRow;
+     NSTextField *_powerThermalRow;
+ 
+     ErhaiBentoCardView *_hwCard;
+@@ -1412,6 +1413,7 @@ static NSTextField *addTileFooter(NSView *card, CGFloat width, NSTextField *__st
+     _powerInputRow = [_powerDetail addRow:L(@"panel.power.kv.input")];
+     _powerWattsRow = [_powerDetail addRow:L(@"panel.power.kv.power")];
+     _powerBatteryRow = [_powerDetail addRow:L(@"panel.power.kv.battery")];
++    _powerPenRow = [_powerDetail addRow:L(@"panel.power.kv.pen")];
+     _powerThermalRow = [_powerDetail addRow:L(@"panel.power.kv.thermal")];
+     [_powerCard addSubview:_powerDetail];
+ }
+@@ -2127,6 +2129,12 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
+                                                    ErhaiTemp(details.skinTempC)]];
+     reshape |= [_powerDetail setValue:ErhaiJoin(thermal) ofRow:_powerThermalRow];
+ 
++    NSString *penFormat = L(@"panel.power.val.penAway");
++    if (power.penState == ErhaiPenIdle) penFormat = L(@"panel.power.val.penIdle");
++    else if (power.penState == ErhaiPenCharging) penFormat = L(@"panel.power.val.penCharging");
++    else if (power.penState == ErhaiPenFull) penFormat = L(@"panel.power.val.penFull");
++    reshape |= [_powerDetail setValue:power.penValid ? [NSString stringWithFormat:penFormat, power.penPercent] : nil ofRow:_powerPenRow];
++
+     if (!power.valid) {
+         setText(_powerStateLabel, L(@"panel.power.unavailable"));
+         _powerBadgePill.hidden = YES;
+diff --git a/src/SystemMetrics.h b/src/SystemMetrics.h
+index aa53cd4..4eb6d4e 100644
+--- a/src/SystemMetrics.h
++++ b/src/SystemMetrics.h
+@@ -109,6 +109,13 @@ typedef struct {
+     uint64_t uptimeSeconds;
+ } ErhaiPanelDetails;
+ 
++typedef NS_ENUM(int, ErhaiPenState) {
++    ErhaiPenAway,      // off the tablet: its charge is the last one read
++    ErhaiPenIdle,      // on the tablet's side, not charging
++    ErhaiPenCharging,
++    ErhaiPenFull,
++};
++
+ typedef struct {
+     BOOL valid;
+     BOOL batteryInstalled;
+@@ -136,6 +143,10 @@ typedef struct {
+     double batteryW;
+     // Charging at 18 W or more, or from an adapter the profile names fast.
+     BOOL fastCharging;
++    // The pen's last known charge, and where it is.
++    BOOL penValid;
++    int penPercent;
++    ErhaiPenState penState;
+ } ErhaiPowerSample;
+ 
+ NS_ASSUME_NONNULL_BEGIN
+diff --git a/src/SystemMetrics.m b/src/SystemMetrics.m
+index 265055e..0a8906f 100644
+--- a/src/SystemMetrics.m
++++ b/src/SystemMetrics.m
+@@ -133,6 +133,8 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
+     ErhaiSource *_gpuIrq;
+     ErhaiSource *_gpuTemp;
+     ErhaiSource *_gpuLoad;
++    ErhaiSource *_penPercent;
++    ErhaiSource *_penState;
+     ErhaiSource *_skinTemp;
+     ErhaiSource *_refreshRate;
+     ErhaiSource *_brightness;
+@@ -177,6 +179,8 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
+     _gpuIrq = [profile source:kErhaiSlotGpuIrq];
+     _gpuTemp = [profile source:kErhaiSlotGpuTemp];
+     _gpuLoad = [profile source:kErhaiSlotGpuLoad];
++    _penPercent = [profile source:kErhaiSlotPenPercent];
++    _penState = [profile source:kErhaiSlotPenState];
+     _skinTemp = [profile source:kErhaiSlotSkinTemp];
+     _refreshRate = [profile source:kErhaiSlotRefreshRate];
+     _brightness = [profile source:kErhaiSlotBrightness];
+@@ -585,6 +589,12 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
+     ErhaiPowerSample out = {0};
+     io_service_t batt = _battery.service;
+     if (!batt) return out;
++    double pen = 0, penState = 0;
++    if (full && [_penPercent read:&pen] && pen >= 0 && pen <= 100) {
++        out.penValid = YES;
++        out.penPercent = (int)pen;
++        if ([_penState read:&penState] && penState >= ErhaiPenAway && penState <= ErhaiPenFull) out.penState = (ErhaiPenState)(int)penState;
++    }
+ 
+     BOOL rawExt = NO, ext = NO;
+     BOOL hasRawExt = regBool(batt, @"AppleRawExternalConnected", &rawExt);
+diff --git a/tests/popover_test.m b/tests/popover_test.m
+index ec13bd4..9ea75cb 100644
+--- a/tests/popover_test.m
++++ b/tests/popover_test.m
+@@ -72,7 +72,8 @@ static void feed(ErhaiStatusPopoverController *c, double totalGiB, double swapGi
+                            .temperatureC = 32, .temperatureValid = YES, .timeToFullMin = 125,
+                            .adapterDescription = "PD 3.0 USB-C Power Adapter", .healthValid = YES, .healthPct = 100,
+                            .cyclesValid = YES, .cycleCount = 1500, .inputMv = 11000, .inputMa = 5900,
+-                           .inputW = 65, .loadW = 15, .batteryW = 50, .fastCharging = YES };
++                           .inputW = 65, .loadW = 15, .batteryW = 50, .fastCharging = YES,
++                           .penValid = YES, .penPercent = 100, .penState = ErhaiPenIdle };
+     [c updateWithCpu:cpu cpuSparkline:history cpuCount:6 gpuSparkline:history gpuCount:6 memory:mem details:d network:net rxSparkline:history
+          txSparkline:history netCount:6 power:p thermalState:NSProcessInfoThermalStateCritical];
+ }

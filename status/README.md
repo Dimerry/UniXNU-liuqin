@@ -13,6 +13,7 @@ MiPadTools 在菜单栏显示 CPU、内存、网速和功耗，点开是详细�
 - `0008-liuqin-power-telemetry.patch`：电源读数带上有效性标记（电量、电压/电流、温度、外接电源、充电状态、整机/输入/电芯功率），无有效读数时显示“不可用”而不是凭旧值或 0 估算；面板另外显示适配器能力，菜单栏和电源卡只显示有效的功耗/输入。
 - `0008-never-collapse.patch`：菜单栏放不下时，读数不再被收进“«”。macOS 27 把放不下的图标收到“«”后面，而读数是一整个很宽的图标，一收就全部看不见（[#30](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/issues/30) 很可能就是这样；各项读数的开关本来就默认打开）。现在给它加上 AppKit 自己的“不许收起”标记（`behavior` 的第 6 位，不公开；不认识它的系统照旧）。地方不够时，改由别的图标收进“«”。这是读 27.3 的 AppKit 和 MenuBarAgent 的代码得知的，还没有在平板上试过。
 - 菜单栏常驻固定开启（`0008-never-collapse.patch`），面板里不再留开关：自动旋转、自动亮度、刷新率和保持唤醒四个快捷开关正好排成一行。
+- `0010-pen-battery.patch`：展开面板后，电源卡多一行“触控笔”：吸在平板侧边时显示电量和“充电中”“已充满”或“未在充电”，取下来以后显示最近一次的电量（“上次 80%”）。设备配置多了 `pen_percent` 和 `pen_state`。还没有在平板上试过。
 - `AppIcon.svg`、`AppIcon.icns`：图标。其中的苹果和 mi 标分别是 Apple 和小米的商标。
 - `org.unixnu.mipadtools.plist`：登录后打开它的启动项。
 
