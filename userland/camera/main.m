@@ -786,25 +786,32 @@ typedef struct {
 #define kLiuqinTuningDirectory "/Users/Shared/LiuqinCamera"
 #define kLiuqinTuningPath "/Users/Shared/LiuqinCamera/tuning.conf"
 
-static LiuqinTuning liuqinTuningBuiltinDefaults(void)
+static LiuqinTuning liuqinTuningBuiltinDefaultsForCamera(BOOL front)
 {
-    LiuqinTuning t = {kSm8475CameraDefaultExposureEV, kSm8475CameraDefaultContrast, kSm8475CameraDefaultSaturation, kSm8475CameraDefaultBlackLevel, kSm8475CameraDefaultWhiteLevel, kSm8475CameraDefaultWBAuto, kSm8475CameraDefaultWBBalance, kSm8475CameraDefaultWBGreenRed, 0.0f, 1.0f};
+    LiuqinTuning t = {
+        front ? kSm8475CameraFrontDefaultExposureEV : kSm8475CameraDefaultExposureEV,
+        kSm8475CameraDefaultContrast,
+        front ? kSm8475CameraFrontDefaultSaturation : kSm8475CameraDefaultSaturation,
+        kSm8475CameraDefaultBlackLevel, kSm8475CameraDefaultWhiteLevel,
+        kSm8475CameraDefaultWBAuto, kSm8475CameraDefaultWBBalance,
+        kSm8475CameraDefaultWBGreenRed, 0.0f, 1.0f,
+    };
     return t;
 }
 
-static void liuqinTuningClamp(LiuqinTuning *t)
+static void liuqinTuningClampWithDefaults(LiuqinTuning *t, const LiuqinTuning *defaults)
 {
     if (!t) return;
-    if (!isfinite(t->exposure_ev)) t->exposure_ev = kSm8475CameraDefaultExposureEV;
-    if (!isfinite(t->contrast)) t->contrast = kSm8475CameraDefaultContrast;
-    if (!isfinite(t->saturation)) t->saturation = kSm8475CameraDefaultSaturation;
-    if (!isfinite(t->black_level)) t->black_level = 0.0f;
-    if (!isfinite(t->white_level)) t->white_level = 255.0f;
-    if (!isfinite(t->wb_auto)) t->wb_auto = 1.0f;
-    if (!isfinite(t->wb_balance)) t->wb_balance = 0.0f;
-    if (!isfinite(t->wb_green_red)) t->wb_green_red = 0.0f;
-    if (!isfinite(t->flip_h)) t->flip_h = 0.0f;
-    if (!isfinite(t->rear_flip)) t->rear_flip = 1.0f;
+    if (!isfinite(t->exposure_ev)) t->exposure_ev = defaults->exposure_ev;
+    if (!isfinite(t->contrast)) t->contrast = defaults->contrast;
+    if (!isfinite(t->saturation)) t->saturation = defaults->saturation;
+    if (!isfinite(t->black_level)) t->black_level = defaults->black_level;
+    if (!isfinite(t->white_level)) t->white_level = defaults->white_level;
+    if (!isfinite(t->wb_auto)) t->wb_auto = defaults->wb_auto;
+    if (!isfinite(t->wb_balance)) t->wb_balance = defaults->wb_balance;
+    if (!isfinite(t->wb_green_red)) t->wb_green_red = defaults->wb_green_red;
+    if (!isfinite(t->flip_h)) t->flip_h = defaults->flip_h;
+    if (!isfinite(t->rear_flip)) t->rear_flip = defaults->rear_flip;
     if (t->exposure_ev < -2.0f) t->exposure_ev = -2.0f;
     if (t->exposure_ev > 2.0f) t->exposure_ev = 2.0f;
     if (t->contrast < 0.25f) t->contrast = 0.25f;
@@ -828,15 +835,20 @@ static void liuqinTuningClamp(LiuqinTuning *t)
     t->rear_flip = t->rear_flip >= 0.5f ? 1.0f : 0.0f;
 }
 
-static int liuqinTuningLoadDefault(LiuqinTuning *out)
+// Read tuning.conf into separate rear and front presets. Legacy unprefixed keys
+// belong to the rear camera (and were the shared defaults before the split);
+// keys with a "front." prefix override the front camera.
+static int liuqinTuningLoadDefault(LiuqinTuning *rear, LiuqinTuning *front)
 {
-    LiuqinTuning t = liuqinTuningBuiltinDefaults();
-    if (!out) return 0;
-    *out = t;
+    const LiuqinTuning rearDefaults = liuqinTuningBuiltinDefaultsForCamera(NO);
+    const LiuqinTuning frontDefaults = liuqinTuningBuiltinDefaultsForCamera(YES);
+    if (!rear || !front) return 0;
+    *rear = rearDefaults;
+    *front = frontDefaults;
     FILE *f = fopen(kLiuqinTuningPath, "r");
     if (!f) return 0;
     char line[256];
-    int seen = 0;
+    int seenRear = 0, seenFront = 0;
     while (fgets(line, sizeof line, f)) {
         char *eq = strchr(line, '=');
         if (!eq) continue;
@@ -852,39 +864,48 @@ static int liuqinTuningLoadDefault(LiuqinTuning *out)
         errno = 0;
         double v = strtod(val, &end);
         if (end == val || errno) continue;
-        if (!strcmp(key, "saturation")) { t.saturation = (float)v; seen |= 1; }
-        else if (!strcmp(key, "exposureEV") || !strcmp(key, "exposure")) { t.exposure_ev = (float)v; seen |= 2; }
-        else if (!strcmp(key, "contrast")) { t.contrast = (float)v; seen |= 4; }
-        else if (!strcmp(key, "black") || !strcmp(key, "blackLevel")) { t.black_level = (float)v; seen |= 8; }
-        else if (!strcmp(key, "white") || !strcmp(key, "whiteLevel")) { t.white_level = (float)v; seen |= 16; }
-        else if (!strcmp(key, "wbAuto")) { t.wb_auto = (float)v; seen |= 32; }
-        else if (!strcmp(key, "wbBalance")) { t.wb_balance = (float)v; seen |= 64; }
-        else if (!strcmp(key, "wbGreenRed")) { t.wb_green_red = (float)v; seen |= 128; }
-        else if (!strcmp(key, "flipH") || !strcmp(key, "mirror")) { t.flip_h = (float)v; seen |= 256; }
-        else if (!strcmp(key, "rearFlip")) { t.rear_flip = (float)v; seen |= 512; }
+        LiuqinTuning *t = rear;
+        int *seen = &seenRear;
+        if (!strncmp(key, "front.", 6)) { t = front; seen = &seenFront; key += 6; }
+        if (!strcmp(key, "saturation")) { t->saturation = (float)v; *seen |= 1; }
+        else if (!strcmp(key, "exposureEV") || !strcmp(key, "exposure")) { t->exposure_ev = (float)v; *seen |= 2; }
+        else if (!strcmp(key, "contrast")) { t->contrast = (float)v; *seen |= 4; }
+        else if (!strcmp(key, "black") || !strcmp(key, "blackLevel")) { t->black_level = (float)v; *seen |= 8; }
+        else if (!strcmp(key, "white") || !strcmp(key, "whiteLevel")) { t->white_level = (float)v; *seen |= 16; }
+        else if (!strcmp(key, "wbAuto")) { t->wb_auto = (float)v; *seen |= 32; }
+        else if (!strcmp(key, "wbBalance")) { t->wb_balance = (float)v; *seen |= 64; }
+        else if (!strcmp(key, "wbGreenRed")) { t->wb_green_red = (float)v; *seen |= 128; }
+        else if (!strcmp(key, "flipH") || !strcmp(key, "mirror")) { t->flip_h = (float)v; *seen |= 256; }
+        else if (!strcmp(key, "rearFlip")) { t->rear_flip = (float)v; *seen |= 512; }
     }
     fclose(f);
-    if (!seen) return 0;
-    liuqinTuningClamp(&t);
-    *out = t;
-    return 1;
+    liuqinTuningClampWithDefaults(rear, &rearDefaults);
+    liuqinTuningClampWithDefaults(front, &frontDefaults);
+    return (seenRear || seenFront) ? 1 : 0;
 }
 
-static int liuqinTuningSaveDefault(const LiuqinTuning *in)
+static int liuqinTuningSaveDefault(const LiuqinTuning *rear, const LiuqinTuning *front)
 {
-    if (!in) return -1;
-    LiuqinTuning t = *in;
-    liuqinTuningClamp(&t);
+    if (!rear || !front) return -1;
+    LiuqinTuning r = *rear, f = *front;
+    const LiuqinTuning rearDefaults = liuqinTuningBuiltinDefaultsForCamera(NO);
+    const LiuqinTuning frontDefaults = liuqinTuningBuiltinDefaultsForCamera(YES);
+    liuqinTuningClampWithDefaults(&r, &rearDefaults);
+    liuqinTuningClampWithDefaults(&f, &frontDefaults);
     if (mkdir(kLiuqinTuningDirectory, 0755) != 0 && errno != EEXIST) return -1;
     char tmp[256];
     snprintf(tmp, sizeof tmp, "%s.tmp.%ld", kLiuqinTuningPath, (long)getpid());
-    FILE *f = fopen(tmp, "w");
-    if (!f) return -1;
-    fprintf(f, "saturation=%.6f\nexposureEV=%.6f\ncontrast=%.6f\nblack=%.6f\nwhite=%.6f\n"
-               "wbAuto=%.0f\nwbBalance=%.6f\nwbGreenRed=%.6f\nflipH=%.0f\nrearFlip=%.0f\n",
-            t.saturation, t.exposure_ev, t.contrast, t.black_level, t.white_level,
-            t.wb_auto, t.wb_balance, t.wb_green_red, t.flip_h, t.rear_flip);
-    const int closerc = fclose(f);
+    FILE *fout = fopen(tmp, "w");
+    if (!fout) return -1;
+    fprintf(fout, "saturation=%.6f\nexposureEV=%.6f\ncontrast=%.6f\nblack=%.6f\nwhite=%.6f\n"
+                  "wbAuto=%.0f\nwbBalance=%.6f\nwbGreenRed=%.6f\nflipH=%.0f\nrearFlip=%.0f\n"
+                  "front.saturation=%.6f\nfront.exposureEV=%.6f\nfront.contrast=%.6f\nfront.black=%.6f\nfront.white=%.6f\n"
+                  "front.wbAuto=%.0f\nfront.wbBalance=%.6f\nfront.wbGreenRed=%.6f\nfront.flipH=%.0f\nfront.rearFlip=%.0f\n",
+            r.saturation, r.exposure_ev, r.contrast, r.black_level, r.white_level,
+            r.wb_auto, r.wb_balance, r.wb_green_red, r.flip_h, r.rear_flip,
+            f.saturation, f.exposure_ev, f.contrast, f.black_level, f.white_level,
+            f.wb_auto, f.wb_balance, f.wb_green_red, f.flip_h, f.rear_flip);
+    const int closerc = fclose(fout);
     if (closerc != 0) { unlink(tmp); return -1; }
     chmod(tmp, 0644);
     if (rename(tmp, kLiuqinTuningPath) != 0) { unlink(tmp); return -1; }
@@ -950,6 +971,7 @@ static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
     BOOL _mirror;
     BOOL _rearFlip;
     BOOL _usingFront;
+    LiuqinTuning _cameraTunings[2];   // [0] rear, [1] front
     NSLock *_tuningLock;
     NSBitmapImageRep *_latest;
     dispatch_queue_t _captureQueue;
@@ -977,8 +999,12 @@ static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
         atomic_init(&_wantedSensor, 1);
         atomic_init(&_wantRecording, false);
         atomic_init(&_previewActive, false);
-        LiuqinTuning t = liuqinTuningBuiltinDefaults();
-        liuqinTuningLoadDefault(&t);
+        LiuqinTuning rear = liuqinTuningBuiltinDefaultsForCamera(NO);
+        LiuqinTuning front = liuqinTuningBuiltinDefaultsForCamera(YES);
+        liuqinTuningLoadDefault(&rear, &front);
+        _cameraTunings[0] = rear;
+        _cameraTunings[1] = front;
+        LiuqinTuning t = rear;
         _values[0] = t.exposure_ev;
         _values[1] = t.contrast;
         _values[2] = t.saturation;
@@ -1125,15 +1151,23 @@ static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
 
 - (void)resetTuning:(id)sender {
     (void)sender;
-    LiuqinTuning t = liuqinTuningBuiltinDefaults();
+    LiuqinTuning t = liuqinTuningBuiltinDefaultsForCamera(_usingFront);
+    [_tuningLock lock];
+    _cameraTunings[_usingFront ? 1 : 0] = t;
+    [_tuningLock unlock];
     [self setValuesFromTuning:t apply:YES];
-    [self showToast:@"已恢复默认参数"];
+    [self showToast:_usingFront ? @"已恢复前置默认参数" : @"已恢复后置默认参数"];
 }
 - (void)saveTuning:(id)sender {
     (void)sender;
     LiuqinTuning t = [self snapshotTuning];
-    if (liuqinTuningSaveDefault(&t) == 0) {
-        [self showToast:@"已设为所有 App 默认参数"];
+    [_tuningLock lock];
+    _cameraTunings[_usingFront ? 1 : 0] = t;
+    LiuqinTuning rear = _cameraTunings[0];
+    LiuqinTuning front = _cameraTunings[1];
+    [_tuningLock unlock];
+    if (liuqinTuningSaveDefault(&rear, &front) == 0) {
+        [self showToast:@"已设为前后摄默认参数"];
     } else {
         [self showToast:@"保存默认参数失败"];
     }
@@ -1430,17 +1464,33 @@ static CGImagePropertyOrientation LiuqinOrientationForRotation(int rot)
     [self showStatus:@"正在切换摄像头…"];
     atomic_store(&_wantedSensor, _usingFront ? kSm8475CameraFront : kSm8475CameraRear);
 }
+- (void)rememberActiveTuning {
+    LiuqinTuning current = [self snapshotTuning];
+    [_tuningLock lock];
+    _cameraTunings[_usingFront ? 1 : 0] = current;
+    [_tuningLock unlock];
+}
+- (void)loadActiveCameraTuning {
+    [_tuningLock lock];
+    LiuqinTuning t = _cameraTunings[_usingFront ? 1 : 0];
+    [_tuningLock unlock];
+    [self setValuesFromTuning:t apply:NO];
+}
 - (void)selectRearCamera:(id)sender {
     (void)sender;
     if (!_usingFront) return;
+    [self rememberActiveTuning];
     _usingFront = NO;
+    [self loadActiveCameraTuning];
     [self refreshCameraButtons];
     [self switchCameraAfterSelectionChange];
 }
 - (void)selectFrontCamera:(id)sender {
     (void)sender;
     if (_usingFront) return;
+    [self rememberActiveTuning];
     _usingFront = YES;
+    [self loadActiveCameraTuning];
     [self refreshCameraButtons];
     [self switchCameraAfterSelectionChange];
 }

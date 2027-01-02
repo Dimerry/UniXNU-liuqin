@@ -218,13 +218,13 @@ static uint32_t gEmaGainR = 0U, gEmaGainG = 0U, gEmaGainB = 0U;
 static uint32_t gEmaRawW = 0U;
 static uint32_t gEmaFmt = 0xFFFFFFFFU;
 
-/* Default look preset tuned on Liuqin Camera: saturation 1.50, exposure -0.50 EV,
+/* Default rear look preset tuned on Liuqin Camera: saturation 2.17, exposure 0.00 EV,
  * contrast 1.16, black 0, white 255.  Units are milli (1.0 = 1000). */
-static QcomCamIspTuning gTuning = {-500, 1160, 1500, 0, 255000, 1, 0, 0, 0};
+static QcomCamIspTuning gTuning = {0, 1160, 2170, 0, 255000, 1, 0, 0, 0};
 
 QcomCamIspTuning qcom_cam_isp_default_tuning(void)
 {
-    QcomCamIspTuning t = {-500, 1160, 1500, 0, 255000, 1, 0, 0, 0};
+    QcomCamIspTuning t = {0, 1160, 2170, 0, 255000, 1, 0, 0, 0};
     return t;
 }
 

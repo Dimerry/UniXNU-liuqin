@@ -163,6 +163,16 @@ static inline LiuqinIspTuning liuqinIspDefaultTuning(void)
   return t;
 }
 
+static inline LiuqinIspTuning liuqinIspDefaultTuningForSensor(uint32_t sensor)
+{
+  LiuqinIspTuning t = liuqinIspDefaultTuning();
+  if (sensor == kSm8475CameraFront) {
+    t.exposure_ev = kSm8475CameraFrontDefaultExposureEV;
+    t.saturation = kSm8475CameraFrontDefaultSaturation;
+  }
+  return t;
+}
+
 static inline LiuqinIspPost liuqinIspIdentityPost(void)
 {
   LiuqinIspPost p;
