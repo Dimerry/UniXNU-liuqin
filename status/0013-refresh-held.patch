@@ -1,0 +1,218 @@
+liuqin: why the panel is slower than the rate chosen
+
+Asked for by the owner, who had 144 Hz chosen in System Settings and saw 120 here. While the pen is off the tablet the panel runs at 120 Hz,
+because its touch controller tells nothing of the pen at 144; the same after 144 Hz did not last. The expanded hardware card has a row that
+says so, only while it is the case. A new source in the profile, refresh_held, gives the reason.
+
+diff --git a/docs/PROFILE.en.md b/docs/PROFILE.en.md
+index 40e4386..78029c8 100644
+--- a/docs/PROFILE.en.md
++++ b/docs/PROFILE.en.md
+@@ -87,6 +87,7 @@ Frequencies are in MHz, temperatures in °C, the speed limit and brightness in p
+ | `gpu_temp` | °C | The GPU row. |
+ | `skin_temp` | °C | Body in the power card's Thermal row. |
+ | `refresh_rate` | Hz | The Display row's refresh rate, in place of the display mode's. |
++| `refresh_held` | 0 to 2 | Why the panel runs slower than the rate chosen in System Settings: 0 it does not, 1 for the pen, 2 the rate did not last. 1 and 2 show a Refresh row. |
+ | `brightness` | % | The Display row's brightness. |
+ | `pen_percent` | % | The Pen row of the power card: the charge last read. Without it there is no such row. |
+ | `pen_state` | 0 to 3 | 0 the pen is not on the tablet, 1 on it but not charging, 2 charging, 3 full. |
+diff --git a/docs/PROFILE.md b/docs/PROFILE.md
+index b730ad1..43f16c3 100644
+--- a/docs/PROFILE.md
++++ b/docs/PROFILE.md
+@@ -87,6 +87,7 @@ App 启动时读一次配置，按下面的顺序取第一个能读到、`schema
+ | `gpu_temp` | °C | GPU 行。 |
+ | `skin_temp` | °C | 电源卡“温控”行的“机身”。 |
+ | `refresh_rate` | Hz | 屏幕行的刷新率，取代显示模式报告的值。 |
++| `refresh_held` | 0 到 2 | 屏幕为什么比系统设置里选的慢：0 没有变慢，1 为了触控笔，2 选的刷新率没能保持。1 和 2 时多一行“刷新率”。 |
+ | `brightness` | % | 屏幕行的亮度。 |
+ | `pen_percent` | % | 电源卡的“触控笔”行：最近一次读到的电量。没有时不显示这一行。 |
+ | `pen_state` | 0 到 3 | 0 笔不在平板上，1 吸着但没有充电，2 充电中，3 已充满。 |
+diff --git a/resources/en.lproj/Localizable.strings b/resources/en.lproj/Localizable.strings
+index 1a91c5f..c8700ef 100644
+--- a/resources/en.lproj/Localizable.strings
++++ b/resources/en.lproj/Localizable.strings
+@@ -158,10 +158,13 @@
+ "panel.gpu.kv.freq" = "Clock";
+ "panel.gpu.kv.temp" = "Temperature";
+ "panel.hw.kv.display" = "Display";
++"panel.hw.kv.refresh" = "Refresh";
+ "panel.hw.kv.storage" = "Storage";
+ "panel.hw.kv.uptime" = "Uptime";
+ "panel.hw.kv.system" = "System";
+ "panel.hw.val.brightness" = "Brightness %@";
++"panel.hw.val.refreshPen" = "120 Hz while the pen is off";
++"panel.hw.val.refreshFailed" = "144 Hz failed, back at 120";
+ "cust.refresh.seconds" = "%gs";
+ "switch.error.unavailable" = "The %@ service that switches operating systems is not available.";
+ "switch.error.rejected" = "The device did not accept the boot request (0x%x).";
+diff --git a/resources/zh-Hans.lproj/Localizable.strings b/resources/zh-Hans.lproj/Localizable.strings
+index 6dd676c..b78a57c 100644
+--- a/resources/zh-Hans.lproj/Localizable.strings
++++ b/resources/zh-Hans.lproj/Localizable.strings
+@@ -158,10 +158,13 @@
+ "panel.gpu.kv.freq" = "频率";
+ "panel.gpu.kv.temp" = "温度";
+ "panel.hw.kv.display" = "屏幕";
++"panel.hw.kv.refresh" = "刷新率";
+ "panel.hw.kv.storage" = "存储";
+ "panel.hw.kv.uptime" = "运行";
+ "panel.hw.kv.system" = "系统";
+ "panel.hw.val.brightness" = "亮度 %@";
++"panel.hw.val.refreshPen" = "笔取下时用 120，吸回恢复 144";
++"panel.hw.val.refreshFailed" = "144 没能保持，已退回 120";
+ "cust.refresh.seconds" = "%g 秒";
+ "switch.error.unavailable" = "找不到切换系统所需的 %@ 服务。";
+ "switch.error.rejected" = "设备没有接受启动请求（0x%x）。";
+diff --git a/resources/zh-Hant.lproj/Localizable.strings b/resources/zh-Hant.lproj/Localizable.strings
+index 40a20b3..7f52227 100644
+--- a/resources/zh-Hant.lproj/Localizable.strings
++++ b/resources/zh-Hant.lproj/Localizable.strings
+@@ -158,10 +158,13 @@
+ "panel.gpu.kv.freq" = "頻率";
+ "panel.gpu.kv.temp" = "溫度";
+ "panel.hw.kv.display" = "螢幕";
++"panel.hw.kv.refresh" = "更新率";
+ "panel.hw.kv.storage" = "儲存空間";
+ "panel.hw.kv.uptime" = "運作時間";
+ "panel.hw.kv.system" = "系統";
+ "panel.hw.val.brightness" = "亮度 %@";
++"panel.hw.val.refreshPen" = "筆取下時用 120，吸回恢復 144";
++"panel.hw.val.refreshFailed" = "144 未能維持，已退回 120";
+ "cust.refresh.seconds" = "%g 秒";
+ "switch.error.unavailable" = "找不到切換系統所需的 %@ 服務。";
+ "switch.error.rejected" = "裝置沒有接受啟動請求（0x%x）。";
+diff --git a/src/Profile.h b/src/Profile.h
+index c943b5b..c831ed6 100644
+--- a/src/Profile.h
++++ b/src/Profile.h
+@@ -74,6 +74,7 @@ extern NSString *const kErhaiSlotPenPercent;
+ extern NSString *const kErhaiSlotPenState;
+ extern NSString *const kErhaiSlotSkinTemp;
+ extern NSString *const kErhaiSlotRefreshRate;
++extern NSString *const kErhaiSlotRefreshHeld;
+ extern NSString *const kErhaiSlotBrightness;
+ 
+ @interface ErhaiProfile : NSObject
+diff --git a/src/Profile.m b/src/Profile.m
+index 7085879..c290919 100644
+--- a/src/Profile.m
++++ b/src/Profile.m
+@@ -18,6 +18,7 @@ NSString *const kErhaiSlotPenPercent = @"pen_percent";
+ NSString *const kErhaiSlotPenState = @"pen_state";
+ NSString *const kErhaiSlotSkinTemp = @"skin_temp";
+ NSString *const kErhaiSlotRefreshRate = @"refresh_rate";
++NSString *const kErhaiSlotRefreshHeld = @"refresh_held";
+ NSString *const kErhaiSlotBrightness = @"brightness";
+ 
+ enum { kMaxExpanded = 16 };
+@@ -350,7 +351,7 @@ static NSArray<NSString *> *profileCandidates(void) {
+     NSArray *slots = @[kErhaiSlotClusterFreq, kErhaiSlotClusterMaxFreq, kErhaiSlotClusterLimitFreq, kErhaiSlotCpuTemp,
+                        kErhaiSlotCpuSpeedLimit, kErhaiSlotGpuName, kErhaiSlotGpuMaxFreq, kErhaiSlotGpuLimitFreq, kErhaiSlotGpuIrq,
+                        kErhaiSlotGpuTemp, kErhaiSlotGpuLoad, kErhaiSlotSkinTemp,
+-                       kErhaiSlotRefreshRate, kErhaiSlotBrightness, kErhaiSlotPenPercent, kErhaiSlotPenState];
++                       kErhaiSlotRefreshRate, kErhaiSlotRefreshHeld, kErhaiSlotBrightness, kErhaiSlotPenPercent, kErhaiSlotPenState];
+     warnUnknown(hardware, [slots arrayByAddingObjectsFromArray:@[@"cluster_names", @"network_classes",
+                                                                   @"fast_charge"]], @"hardware");
+     NSMutableDictionary *sources = [NSMutableDictionary dictionary];
+diff --git a/src/StatusPopoverView.m b/src/StatusPopoverView.m
+index 570599d..f87a1ae 100644
+--- a/src/StatusPopoverView.m
++++ b/src/StatusPopoverView.m
+@@ -1094,6 +1094,7 @@ static const ErhaiFlagBox kPanelBoxes[] = {
+     ErhaiBentoCardView *_hwCard;
+     ErhaiDetailList *_hwDetail;
+     NSTextField *_hwDisplayRow;
++    NSTextField *_hwRefreshRow;
+     NSTextField *_hwStorageRow;
+     NSTextField *_hwUptimeRow;
+     NSTextField *_hwSystemRow;
+@@ -1425,6 +1426,7 @@ static NSTextField *addTileFooter(NSView *card, CGFloat width, NSTextField *__st
+     addCardHeader(_hwCard, @"desktopcomputer", L(@"panel.hw.title"), kInnerWidth - kTitleX - kInset, NULL);
+     _hwDetail = [[ErhaiDetailList alloc] initWithFontSize:10.5];
+     _hwDisplayRow = [_hwDetail addRow:L(@"panel.hw.kv.display")];
++    _hwRefreshRow = [_hwDetail addRow:L(@"panel.hw.kv.refresh")];
+     _hwStorageRow = [_hwDetail addRow:L(@"panel.hw.kv.storage")];
+     _hwUptimeRow = [_hwDetail addRow:L(@"panel.hw.kv.uptime")];
+     _hwSystemRow = [_hwDetail addRow:L(@"panel.hw.kv.system")];
+@@ -2242,6 +2244,11 @@ static NSBitmapImageRep *bitmap(NSSize size, CGFloat scale) {
+     if (details.brightnessValid) [display addObject:[NSString stringWithFormat:L(@"panel.hw.val.brightness"),
+                                                      ErhaiPercent(details.brightnessPct)]];
+     reshape |= [_hwDetail setValue:display.count ? ErhaiJoin(display) : @"--" ofRow:_hwDisplayRow];
++    // Only while the rate is not the one chosen in System Settings.
++    NSString *held = nil;
++    if (details.displayRefreshHeld == ErhaiRefreshForPen) held = L(@"panel.hw.val.refreshPen");
++    else if (details.displayRefreshHeld == ErhaiRefreshFailed) held = L(@"panel.hw.val.refreshFailed");
++    reshape |= [_hwDetail setValue:held ofRow:_hwRefreshRow];
+     reshape |= [_hwDetail setValue:details.storageValid ? ErhaiRatio(ErhaiGiB(details.storageUsedBytes),
+                                                                      ErhaiGiB(details.storageTotalBytes), @"GB")
+                                                         : @"--"
+diff --git a/src/SystemMetrics.h b/src/SystemMetrics.h
+index 4eb6d4e..6554ed8 100644
+--- a/src/SystemMetrics.h
++++ b/src/SystemMetrics.h
+@@ -67,6 +67,13 @@ typedef NS_OPTIONS(uint32_t, ErhaiAvailable) {
+ };
+ 
+ // The panel's details, sampled while it shows them.
++// Why the panel runs slower than the rate chosen in System Settings.
++typedef NS_ENUM(int, ErhaiRefreshHeld) {
++    ErhaiRefreshFree,      // it does not
++    ErhaiRefreshForPen,    // the pen is off the tablet, and needs the slower rate
++    ErhaiRefreshFailed,    // the chosen rate did not last
++};
++
+ typedef struct {
+     ErhaiAvailable available;
+     unsigned clusterCount;
+@@ -99,6 +106,7 @@ typedef struct {
+     uint32_t displayWidthPx;
+     uint32_t displayHeightPx;
+     double displayRefreshHz;
++    ErhaiRefreshHeld displayRefreshHeld;
+     BOOL brightnessValid;
+     double brightnessPct;
+ 
+diff --git a/src/SystemMetrics.m b/src/SystemMetrics.m
+index 0a8906f..2398f62 100644
+--- a/src/SystemMetrics.m
++++ b/src/SystemMetrics.m
+@@ -137,6 +137,7 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
+     ErhaiSource *_penState;
+     ErhaiSource *_skinTemp;
+     ErhaiSource *_refreshRate;
++    ErhaiSource *_refreshHeld;
+     ErhaiSource *_brightness;
+ 
+     ErhaiService *_battery;
+@@ -183,6 +184,7 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
+     _penState = [profile source:kErhaiSlotPenState];
+     _skinTemp = [profile source:kErhaiSlotSkinTemp];
+     _refreshRate = [profile source:kErhaiSlotRefreshRate];
++    _refreshHeld = [profile source:kErhaiSlotRefreshHeld];
+     _brightness = [profile source:kErhaiSlotBrightness];
+     _battery = [[ErhaiService alloc] initWithClass:@"IOPMPowerSource"];
+     _kernelRelease = readSysctlString("kern.osrelease");
+@@ -569,6 +571,9 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
+         out.displayRefreshHz = _displayRefreshHz;
+         double hz = 0;
+         if ([_refreshRate read:&hz] && hz > 0) out.displayRefreshHz = hz;
++        double held = 0;
++        if ([_refreshHeld read:&held] && held >= ErhaiRefreshFree && held <= ErhaiRefreshFailed)
++            out.displayRefreshHeld = (ErhaiRefreshHeld)(int)held;
+         out.brightnessValid = [_brightness read:&out.brightnessPct];
+ 
+         struct statfs fs;
+diff --git a/tests/popover_test.m b/tests/popover_test.m
+index 8e310bf..d322522 100644
+--- a/tests/popover_test.m
++++ b/tests/popover_test.m
+@@ -59,7 +59,7 @@ static void feed(ErhaiStatusPopoverController *c, double totalGiB, double swapGi
+                             .gpuIrqActive = YES, .gpuTempValid = YES, .gpuTempC = 105, .skinTempValid = YES,
+                             .skinTempC = 55, .gpuFreqValid = YES, .gpuMaxMhz = 1100, .gpuLimitMhz = 900,
+                             .displayValid = YES, .displayWidthPx = 2800, .displayHeightPx = 2000,
+-                            .displayRefreshHz = 144, .brightnessValid = YES, .brightnessPct = 100,
++                            .displayRefreshHz = 120, .displayRefreshHeld = ErhaiRefreshForPen, .brightnessValid = YES, .brightnessPct = 100,
+                             .storageValid = YES, .storageTotalBytes = 1907 * gib, .storageUsedBytes = 1000 * gib,
+                             .uptimeSeconds = 99 * 86400 + 23 * 3600 };
+     d.clusters[0] = (ErhaiClusterInfo){ .cores = 2, .freqValid = YES, .mhz = 4320, .limitMhz = 4320 };

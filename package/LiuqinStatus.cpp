@@ -9,7 +9,9 @@
 //   cpu-temp-mc, gpu-temp-mc         the hottest sensor of the processor and of the GPU, in thousandths of a degree (ThermalProbe.cpp)
 //   cpu-limit-pct                    how much of its highest clock the hottest cluster may use (HeatLimit.h), 100 while nothing is hot
 //   gpu-mhz, gpu-max-mhz             the GPU's clock, the mean of the last two seconds, and its highest (PongAdrenoPlatform.cpp)
-//   refresh-hz                       the refresh rate macOS has chosen for the panel (patches/gopframebuffer/0005)
+//   refresh-hz                       the rate macOS makes its pictures at: the one chosen, or the panel's own when that is slower
+//                                    (patches/gopframebuffer/0005)
+//   refresh-held                     why the panel is slower than the choice: 0 it is not, 1 for the pen, 2 it did not last (LiuqinPanelRate.cpp)
 //   pending-next                     "fastboot" or "update" while the next restart goes there
 // Settable by root and by the user at the screen:
 //   request-next = "fastboot"        the next restart goes to fastboot: the reboot reason in the power chip (BootReset.c), the same cell
@@ -44,6 +46,7 @@ void sheng_thermal_sample(void);
 // PongAdrenoPlatform.cpp: [4] the GPU's level in MHz; [5] its mean over two seconds, [6] the highest level
 extern volatile uint32_t native_liuqin_gpu_stats[8], native_gpu_dcvs[15];
 unsigned native_legacy_refresh_hz(void);   // NativeLegacyDisplay.cpp
+unsigned liuqin_panel_held(void) __attribute__((weak_import));   // LiuqinPanelRate.cpp
 void sheng_battery_watch(void);   // ShengBattery.cpp: someone looks at the power figures
 int boot_reset_next(int where, char *text, unsigned cap);   // BootReset.c
 bool liuqin_pen_choose(uint32_t choices) __attribute__((weak_import));   // LiuqinPen.cpp: what the pen's side buttons do
@@ -94,6 +97,7 @@ class LiuqinStatus : public IOService {
         if (native_gpu_dcvs[6]) number("gpu-max-mhz", native_gpu_dcvs[6]);
         const uint32_t hz = native_legacy_refresh_hz();
         if (hz) number("refresh-hz", hz);
+        if (&liuqin_panel_held) number("refresh-held", liuqin_panel_held());
         IOLockUnlock(lock);
         sheng_battery_watch();
     }

@@ -235,8 +235,8 @@ int main() {
 	const uint64_t s = 1000000000ull; auto at = [&](double t) {return gNow + uint64_t(t * s);};
 	const auto take = [] {gHand = true;}; const auto put = [] {gHand = false;};
 	assert(liuqin_panel_set(144) == 144); gFollows = 0; uint32_t slowed = native_panel_slowed;
-	gEvents = {{at(40), take}, {at(43), [] {assert(!gRuns && gLowered && gSetting == 120 && gFollowed == 120 && strstr(gWhy, "pen") && liuqin_panel_set(144) == 120);}},
-		{at(44), put}, {at(47), [] {assert(gRuns && gSetting == 144 && gFollowed == 144); native_legacy_panel_off = 1;}},   // proven: the power key means nothing now
+	gEvents = {{at(40), take}, {at(43), [] {assert(!gRuns && gLowered && gSetting == 120 && gFollowed == 120 && strstr(gWhy, "pen") && liuqin_panel_held() == 1 && liuqin_panel_set(144) == 120);}},
+		{at(44), put}, {at(47), [] {assert(gRuns && !liuqin_panel_held() && gSetting == 144 && gFollowed == 144); native_legacy_panel_off = 1;}},   // proven: the power key means nothing now
 		{at(48), take}, {at(50), [] {assert(gRuns); native_legacy_panel_off = 0;}},      // not while the panel is off
 		{at(53), [] {assert(!gRuns); native_legacy_panel_off = 1; gHand = false;}}, {at(55), [] {assert(!gRuns); native_legacy_panel_off = 0;}},
 		{at(58), [] {assert(gRuns && liuqin_panel_set(60) == 60);}}};
@@ -244,7 +244,7 @@ int main() {
 	// Chosen with the pen in hand: 120 until it is back, and then a first time under the same guard as any. Another rate ends it.
 	gProven = false; gHand = true; gFollows = 0; assert(liuqin_panel_set(144) == 120 && gLowered && gWatched && !gRuns);
 	gEvents = {{at(50), put}, {at(53), [] {assert(gRuns); native_legacy_panel_off = 1;}}}; gThread(nullptr, 0);
-	assert(gFollows == 144120 && strstr(gWhy, "turned off") && !gLowered && liuqin_panel_set(144) == 120); assert(slow());
+	assert(gFollows == 144120 && strstr(gWhy, "turned off") && !gLowered && liuqin_panel_set(144) == 120 && liuqin_panel_held() == 2); assert(slow() && liuqin_panel_set(120) == 120 && !liuqin_panel_held());
 	gHand = true; assert(liuqin_panel_set(144) == 120); gEvents = {{at(3), [] {assert(liuqin_panel_set(120) == 120);}}}; gFollows = 0; gThread(nullptr, 0);
 	assert(!gFollows && !gLowered && !gWatched); assert(slow());
 	gForPen = false; assert(liuqin_panel_set(144) == 144 && gRuns && liuqin_panel_set(60) == 60); gForPen = true; gHand = false; gThread(nullptr, 0); assert(slow());
@@ -252,7 +252,7 @@ int main() {
 	const struct {uint32_t *at; uint32_t value; const char *why;} others[] = {
 		{&gIntf[1][2], 449 << 16 | 2, "interface 2 register 0x8"}, {&gIntf[0][7], 216 * 448 + 3, "0x1c"}, {&gIntf[1][9], 3096 * 448, "0x24"}, {&gIntf[0][0x170 / 4], 3121 * 448, "0x170"},
 		{&gDsi[1][0x2c / 4], 3121u << 16 | 448, "link 1"}, {&gDsi[0][9], 400 << 16 | 48, "link 0"}, {&gCtl[0xf4 / 4], 2, "control 0"}, {&gCc[0x80f0 / 4], 5, "display clock"}, {&gCc[4], 30, "display clock"}};
-	for (const auto &o : others) {vendor120(); *o.at = o.value; assert((ask(120, 448, 448 * 3122) == V{60, 120}) && strstr(gWhy, o.why)); assert(liuqin_panel_set(144) == 144 && !gRuns);}
+	for (const auto &o : others) {vendor120(); *o.at = o.value; assert((ask(120, 448, 448 * 3122) == V{60, 120}) && strstr(gWhy, o.why)); assert(liuqin_panel_set(144) == 144 && !gRuns && !liuqin_panel_held());}
 	vendor120(); gNo144 = 1; assert((ask(120, 448, 448 * 3122) == V{60, 120})); gNo144 = 0;
 	// Registers that are not in use stay 0, a clock that is fast enough stays, others get the slowest divider that will do.
 	vendor120(); gIntf[0][0x170 / 4] = gIntf[1][0x170 / 4] = 0; assert(ask(120, 448, 448 * 3122).size() == 3 && !::gFast.intf[0][7] && !::gFast.intf[1][5]);

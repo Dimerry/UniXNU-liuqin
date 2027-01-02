@@ -500,6 +500,13 @@ extern "C" unsigned liuqin_panel_rates(unsigned *rates, unsigned most) {
     return count;
 }
 
+// Why the panel is slower than the 144 Hz macOS has chosen: 0 it is not, 1 for the pen, 2 because 144 Hz did not come about or did not
+// last (kern.unixnu_panel says what happened). MiPadTools shows it (LiuqinStatus.cpp).
+extern "C" unsigned liuqin_panel_held(void) {
+    if (!gCan || gAsked != 144 || gRuns) return 0;
+    return gLowered ? 1 : 2;
+}
+
 // kern.unixnu_panel: the panel's rate measured now, the rate macOS has chosen, and the registers that a change of the panel's own timing
 // starts from. Reading only.
 extern "C" size_t liuqin_panel_report(char *out, size_t capacity) {

@@ -34,6 +34,7 @@
     pen_percent: { sysctl: "kern.unixnu_pen_battery", match: "percent=([0-9]+)" },
     pen_state: { sysctl: "kern.unixnu_pen_battery", match: "state=([0-9]+)" },
     refresh_rate: { iokit: "LiuqinStatus", key: "refresh-hz" },
+    refresh_held: { iokit: "LiuqinStatus", key: "refresh-held" },
     // package/AppleARMBacklight.cpp
     brightness: { iokit: "ShengBacklight", key: "IODisplayParameters/brightness" },
     // The Wi-Fi interface is an Ethernet one to macOS (drivers/LiuqinWifi).
