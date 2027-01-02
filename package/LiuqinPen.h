@@ -61,7 +61,7 @@ inline PenSample turn(PenSample s, bool turned) {
     return s;
 }
 // The display turned in System Settings or by userland/rotate: SkyLight turns the place by itself, the tilt it takes as it comes
-// (Dimerry/UniXNU-liuqin, package/LiuqinPenService.cpp).
+// (Dimerry/UniXNU-liuqin, TouchProbe.cpp / kern.liuqin_touch_rot).
 inline PenSample turnTilt(PenSample s, uint32_t degrees) {
     const int32_t x = s.tiltX, y = s.tiltY;
     if (degrees == 90) {s.tiltX = -y; s.tiltY = x;}
