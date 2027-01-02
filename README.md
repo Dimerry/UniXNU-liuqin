@@ -12,19 +12,19 @@
 
 </div>
 
-> **当前版本：`0.5.28`**，下载：[Release 0.5.28](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.5.28)（包含 **12 GB / 8 GB / 16 GB** 配置，兼容华星屏与天马屏）。
+> **当前版本：`0.5.29`**，下载：[Release 0.5.29](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.5.29)（包含 **12 GB / 8 GB / 16 GB** 配置，兼容华星屏与天马屏）。
 
 ## 移植阶段
 
 1. **底层 bring-up（已完成）**：打通启动、显示、触控、存储、USB、电源、音频、Wi‑Fi、蓝牙和睡眠唤醒。
-2. **功能补全和测试（当前，`0.5.28`）**：合入上游 `0.5.26`，补齐相机调优、安装器双渠道更新等，并做真机验证和回归测试。
+2. **功能补全和测试（当前，`0.5.29`）**：合入上游 `0.5.26`，补齐相机调优、安装器双渠道更新等，并做真机验证和回归测试。
 3. **性能优化**：继续优化 GPU/合成器、CPU 调度温控、内存、I/O、外接显示器和续航。
 4. **稳定版发布**：完成长期稳定性、多配置兼容和安装更新流程验证后发布。
 
 ## 本 fork 与来源
 
 - **上游主线**：[fangjiejiee/xiaomi-pad-6pro-2-macos](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos)（当前 `0.5.26`）。
-- **本 fork**：[Dimerry/UniXNU-liuqin](https://github.com/Dimerry/UniXNU-liuqin)（当前 `0.5.28`）。
+- **本 fork**：[Dimerry/UniXNU-liuqin](https://github.com/Dimerry/UniXNU-liuqin)（当前 `0.5.29`）。
 - **0.4.4 社区功能基座**：本 fork 早期的 120 Hz/MiPadTools 开关、双摄 Virtual UVC、SLPI 四向自动旋转与连续自动亮度、小米灵感触控笔 2 代及磁吸充电 HUD、麦克风降噪、GPU/TurnipMetal 与 Core Image 调优，同步自 [paigugaijiao/xiaomi-pad-6pro-2-macos](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos) 的 `custom-full-v1`（0.4.4 社区功能融合版）。感谢原作者的整理、移植与实机调优。
 
 本 fork 在上游 `0.5.26` 和上述社区基座之上保留或新增：
@@ -45,7 +45,7 @@
 
 | 内存 | 存储 | 屏幕 | 状态 |
 | --- | --- | --- | --- |
-| 12 GB | 256 GB | 华星屏 | ✅ `0.5.28` 包含；沿用 0.4.11 / 0.4.12 验证基础 |
+| 12 GB | 256 GB | 华星屏 | ✅ `0.5.29` 包含；沿用 0.4.11 / 0.4.12 验证基础 |
 | 12 GB | 其他容量 | 华星屏 | 🟡 社区适配，安装包包含 |
 | 12 GB | 不限 | 天马屏 | 🟡 社区适配，安装包内置天马屏触控固件 |
 | 8 GB | 不限 | 天马屏 / 华星屏 | ✅ 安装包包含；8 GB + 128 GB 天马屏已实机验证，其他配置为社区适配 |
