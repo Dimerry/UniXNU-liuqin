@@ -151,21 +151,26 @@ IOReturn Sm8475CameraUserClient::clientClose()
     IOReturn rc = kIOReturnSuccess;
     IOLockLock(gServeLock);
     closed_ = true;
-    if (active_ && serial_ == gToken.serial) {
-        const uint32_t sensor = sensor_;
+    IOBufferMemoryDescriptor *ring = nullptr;
+    uint32_t sensor = 0;
+    const bool owned = active_ && serial_ != 0 && serial_ == gToken.serial;
+    if (owned) {
+        sensor = sensor_;
         gToken.serial = 0;
         gToken.sensor = 0;
+        gToken.lastSeq = 0;
         gStatus.state = kSm8475CameraStopped;
         gStatus.cleanOff = 1;
         active_ = false;
+        serial_ = 0;
+        sensor_ = 0;
         clearSlots();
+        ring = gToken.ring;
         gToken.ring = nullptr;
-        IOLockUnlock(gServeLock);
-        if (sensor == 1u || sensor == 2u) qcom_camera_stop(sensor - 1u);
-        if (!isInactive()) terminate();
-        return rc;
     }
     IOLockUnlock(gServeLock);
+    if (ring) ring->release();
+    if (owned && (sensor == 1u || sensor == 2u)) qcom_camera_stop(sensor - 1u);
     if (!isInactive()) terminate();
     return rc;
 }
@@ -173,14 +178,21 @@ IOReturn Sm8475CameraUserClient::clientClose()
 void Sm8475CameraUserClient::free()
 {
     if (gServeLock) {
+        IOBufferMemoryDescriptor *ring = nullptr;
         IOLockLock(gServeLock);
-        if (active_ && serial_ == gToken.serial) {
+        if (serial_ != 0 && serial_ == gToken.serial) {
             gToken.serial = 0;
-            active_ = false;
+            gToken.sensor = 0;
+            gToken.lastSeq = 0;
             clearSlots();
-            if (gToken.ring) { gToken.ring->release(); gToken.ring = nullptr; }
+            ring = gToken.ring;
+            gToken.ring = nullptr;
         }
+        active_ = false;
+        serial_ = 0;
+        sensor_ = 0;
         IOLockUnlock(gServeLock);
+        if (ring) ring->release();
     }
     IOUserClient::free();
 }
@@ -224,19 +236,54 @@ IOReturn Sm8475CameraUserClient::startLive(const Sm8475CameraLiveStartArgs &args
 
     const int rc = qcom_camera_start(args.sensor - 1u);
     if (rc != 0) {
+        IOBufferMemoryDescriptor *ringToFree = nullptr;
         IOLockLock(gServeLock);
         if (gToken.serial == serial_) {
-            if (gToken.ring) { gToken.ring->release(); gToken.ring = nullptr; }
+            ringToFree = gToken.ring;
+            gToken.ring = nullptr;
             gToken.serial = 0;
+            gToken.sensor = 0;
+            gToken.lastSeq = 0;
             active_ = false;
+            serial_ = 0;
+            sensor_ = 0;
+            clearSlots();
             gStatus.state = kSm8475CameraFailed;
             gStatus.failedStep = 1;
             gStatus.cleanOff = 1;
         }
         IOLockUnlock(gServeLock);
+        if (ringToFree) ringToFree->release();
         IOLog("liuqin raw camera: start sensor=%u failed rc=%d\n", args.sensor, rc);
         return kIOReturnError;
     }
+
+    IOBufferMemoryDescriptor *staleRing = nullptr;
+    uint32_t staleSensor = 0;
+    IOLockLock(gServeLock);
+    if (closed_ || !active_ || gToken.serial != serial_ || serial_ != gToken.serial) {
+        /* clientClose() may have won the race while we were starting hardware. */
+        staleRing = (gToken.serial == serial_) ? gToken.ring : nullptr;
+        if (gToken.serial == serial_) {
+            gToken.ring = nullptr;
+            gToken.serial = 0;
+            gToken.sensor = 0;
+            gToken.lastSeq = 0;
+            clearSlots();
+        }
+        staleSensor = args.sensor;
+        active_ = false;
+        serial_ = 0;
+        sensor_ = 0;
+        gStatus.state = kSm8475CameraStopped;
+        gStatus.cleanOff = 1;
+        IOLockUnlock(gServeLock);
+        if (staleRing) staleRing->release();
+        if (staleSensor == 1u || staleSensor == 2u) qcom_camera_stop(staleSensor - 1u);
+        return kIOReturnNotOpen;
+    }
+    gStatus.state = kSm8475CameraStreaming;
+    IOLockUnlock(gServeLock);
     IOLog("liuqin raw camera: started sensor=%u\n", args.sensor);
     return kIOReturnSuccess;
 }
@@ -244,21 +291,27 @@ IOReturn Sm8475CameraUserClient::startLive(const Sm8475CameraLiveStartArgs &args
 IOReturn Sm8475CameraUserClient::stopLive(uint32_t sensor)
 {
     if (!gServeLock) return kIOReturnNotReady;
+    IOBufferMemoryDescriptor *ring = nullptr;
     IOLockLock(gServeLock);
-    if (gToken.serial == 0 || !active_) {
+    if (gToken.serial == 0 || !active_ || serial_ != gToken.serial) {
         IOLockUnlock(gServeLock);
         return kIOReturnNotOpen;
     }
     gToken.serial = 0;
     gToken.sensor = 0;
+    gToken.lastSeq = 0;
     active_ = false;
+    serial_ = 0;
+    sensor_ = 0;
     clearSlots();
-    if (gToken.ring) { gToken.ring->release(); gToken.ring = nullptr; }
+    ring = gToken.ring;
+    gToken.ring = nullptr;
     gStatus.state = kSm8475CameraStopped;
     gStatus.cleanOff = 1;
     gStatus.produced = gToken.produced;
     gStatus.dropped = gToken.dropped;
     IOLockUnlock(gServeLock);
+    if (ring) ring->release();
     (void)sensor;
     return kIOReturnSuccess;
 }
