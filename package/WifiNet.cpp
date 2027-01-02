@@ -95,8 +95,10 @@ enum {
 // The scan request's type field (offset 0x34): 3 asks for the results already held; the framework reads them at once, without waiting
 // for the scan-done event.
 enum { kScanTypeCached = 3 };
-// events (26C5035r numbers airportd gives names to: SCAN_CACHE_UPDATED is 15, not the old 10)
-enum { kEvPowerChanged = 1, kEvSsidChanged = 2, kEvBssidChanged = 3, kEvLinkChanged = 4, kEvAssocDone = 9, kEvScanDone = 15, kEvDriverAvailable = 55 };
+// events (26C5035r: SCAN_DONE is 10 and SCAN_CACHE_UPDATED is 15; a live scan posts SCAN_DONE then
+// SCAN_CACHE_UPDATED, while the daemon waits for SCAN_DONE to finish its live scan and locationd listens for
+// SCAN_CACHE_UPDATED to consume the refreshed BSS cache)
+enum { kEvPowerChanged = 1, kEvSsidChanged = 2, kEvBssidChanged = 3, kEvLinkChanged = 4, kEvAssocDone = 9, kEvScanDone = 10, kEvScanCacheUpdated = 15, kEvDriverAvailable = 55 };
 // results of an association, as the framework numbers them
 enum { kAssocPending = 0, kAssocOk = 1, kAssocFailed = 2, kAssocTimeout = 9, kAssocBadKey = 21 };
 
@@ -214,7 +216,7 @@ void post_event(uint32_t code, const void *payload, size_t length) {
   msg.dv[0].data_length = sizeof name; msg.dv[0].data_ptr = name;
   msg.dv[1].data_length = static_cast<uint32_t>(length); msg.dv[1].data_ptr = const_cast<void *>(payload);
   const int error = sheng_kev_post(&msg);
-  if (code != kEvScanDone || error) log(6, "wifi-net: event %u bytes %u -> %d", code, static_cast<unsigned>(length), error);
+  if ((code != kEvScanDone && code != kEvScanCacheUpdated) || error) log(6, "wifi-net: event %u bytes %u -> %d", code, static_cast<unsigned>(length), error);
 }
 // The radio was switched. airportd does that once it knows the interface, so the event is not lost on it; said again it changes nothing.
 void post_power(bool on) {
@@ -298,10 +300,18 @@ void visible_status(nw_wifi_status &st) {
 }
 
 // ---- what the module tells us ----
-void on_scan_done() { __atomic_store_n(&gScanning, 0u, __ATOMIC_RELEASE); gScanCursor = 0; post_event(kEvScanDone, nullptr, 0); }
+// A scan that went on the air refreshes the BSS cache after the daemon's scan wait ends: both events go out.
+// The cache only has results, the scan itself is over, so cached_scan_done posts only SCAN_DONE.
+void post_scan_done(bool cache_updated) {
+  __atomic_store_n(&gScanning, 0u, __ATOMIC_RELEASE);
+  gScanCursor = 0;
+  post_event(kEvScanDone, nullptr, 0);
+  if (cache_updated && gPower) post_event(kEvScanCacheUpdated, nullptr, 0);
+}
+void on_scan_done() { post_scan_done(true); }
 // A scan answered from the cache finishes after the time a short scan takes: answered at once, the daemon asks again straight away.
 thread_call_t gCachedScan;
-void cached_scan_done(thread_call_param_t, thread_call_param_t) { on_scan_done(); }
+void cached_scan_done(thread_call_param_t, thread_call_param_t) { post_scan_done(false); }
 void on_connect_done(int result) {
   if (!gPower || gLinkSuppressed || gSleepRadioOff) {
     log(6, "wifi-net: ignore join completion after explicit disconnect: %d", result);

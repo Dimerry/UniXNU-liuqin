@@ -788,16 +788,16 @@ typedef struct {
 
 static LiuqinTuning liuqinTuningBuiltinDefaults(void)
 {
-    LiuqinTuning t = {0.0f, 1.16f, 2.17f, 0.0f, 255.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    LiuqinTuning t = {kSm8475CameraDefaultExposureEV, kSm8475CameraDefaultContrast, kSm8475CameraDefaultSaturation, kSm8475CameraDefaultBlackLevel, kSm8475CameraDefaultWhiteLevel, kSm8475CameraDefaultWBAuto, kSm8475CameraDefaultWBBalance, kSm8475CameraDefaultWBGreenRed, 0.0f, 1.0f};
     return t;
 }
 
 static void liuqinTuningClamp(LiuqinTuning *t)
 {
     if (!t) return;
-    if (!isfinite(t->exposure_ev)) t->exposure_ev = 0.0f;
-    if (!isfinite(t->contrast)) t->contrast = 1.16f;
-    if (!isfinite(t->saturation)) t->saturation = 2.17f;
+    if (!isfinite(t->exposure_ev)) t->exposure_ev = kSm8475CameraDefaultExposureEV;
+    if (!isfinite(t->contrast)) t->contrast = kSm8475CameraDefaultContrast;
+    if (!isfinite(t->saturation)) t->saturation = kSm8475CameraDefaultSaturation;
     if (!isfinite(t->black_level)) t->black_level = 0.0f;
     if (!isfinite(t->white_level)) t->white_level = 255.0f;
     if (!isfinite(t->wb_auto)) t->wb_auto = 1.0f;

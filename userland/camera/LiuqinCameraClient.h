@@ -14,9 +14,9 @@ NS_ASSUME_NONNULL_BEGIN
 @interface LiuqinCameraClient : NSObject
 @property(nonatomic, readonly) kern_return_t lastError;
 @property(nonatomic, readonly) unsigned sensor;      // kSm8475CameraRear / kSm8475CameraFront
-@property float exposureCompensation; // EV stops, default 0
+@property float exposureCompensation; // EV stops, default -0.50
 @property float contrast;             // default 1.16
-@property float saturation;           // default 2.17
+@property float saturation;           // default 1.50
 @property float blackLevel;           // 0..128, default 0
 @property float whiteLevel;           // 16..255, default 255
 @property BOOL whiteBalanceAuto;      // YES default

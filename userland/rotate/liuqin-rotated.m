@@ -311,7 +311,30 @@ static bool isRefresh60Preferred(void) {
     return prefBool(CFSTR("Refresh60Hz"), false);
 }
 
+static bool hasBootArg(const char *wanted) {
+    char args[2048] = {};
+    size_t n = sizeof args - 1;
+    if (sysctlbyname("kern.bootargs", args, &n, NULL, 0) != 0) return false;
+    const size_t len = strlen(wanted);
+    for (const char *p = args; *p;) {
+        while (*p == ' ') ++p;
+        const char *end = p;
+        while (*end && *end != ' ') ++end;
+        if ((size_t)(end - p) == len && !strncmp(p, wanted, len)) return true;
+        p = end;
+    }
+    return false;
+}
+
+static bool isDisabledByBootArg(void) {
+    return hasBootArg("liuqin-rotate=0");
+}
+
 static void syncAutoBrightness(int *lastApplied) {
+    if (hasBootArg("als-auto=0")) {
+        *lastApplied = 0;
+        return;
+    }
     int want = isAutoBrightnessEnabled() ? 1 : 0;
     if (*lastApplied == want) return;
     if (writeSysctlInt("kern.liuqin_als_auto", want)) {
@@ -358,13 +381,6 @@ static void syncRefreshRate(CGDirectDisplayID d, bool fromNotify, bool justWoke,
             note("refresh rate changed externally to %d Hz (synced Refresh60Hz=%d)", curHz, newPref60);
         }
     }
-}
-
-static bool isDisabledByBootArg(void) {
-    char args[2048] = {};
-    size_t n = sizeof args - 1;
-    if (sysctlbyname("kern.bootargs", args, &n, NULL, 0) != 0) return false;
-    return strstr(args, "liuqin-rotate=0") != NULL;
 }
 
 int main(int argc, char **argv) {
@@ -424,12 +440,9 @@ int main(int argc, char **argv) {
             }
         }
 
-        if (isDisabledByBootArg()) {
-            note("disabled by boot-arg liuqin-rotate=0");
-            return 0;
-        }
-
-        note("started (mp_ready=%d)", gMp.ready ? 1 : 0);
+        const bool rotationDisabled = isDisabledByBootArg();
+        if (rotationDisabled) note("rotation disabled by boot-arg liuqin-rotate=0");
+        else note("started (mp_ready=%d)", gMp.ready ? 1 : 0);
         __block int pendingDeg = -1;
         __block uint64_t pendingSince = 0;
         __block uint64_t lastApply = 0;
@@ -472,7 +485,7 @@ int main(int argc, char **argv) {
                 notify_post("org.liuqin.rotated.orientation");
             }
 
-            if (locked) {
+            if (rotationDisabled || locked) {
                 pendingDeg = -1;
                 return;
             }

@@ -14,10 +14,10 @@ enum { kSm8475CameraRGGB = 0, kSm8475CameraGRBG = 1, kSm8475CameraGBRG = 2, kSm8
 #define kSm8475CameraLiveVersion 2u
 #define kSm8475CameraSlotBytes (16u * 1024u * 1024u)
 
-// Default look preset tuned on Liuqin Camera: saturation 2.17, exposure 0.00 EV,
+// Default look preset tuned on Liuqin Camera: saturation 1.50, exposure -0.50 EV,
 // contrast 1.16, black level 0, white level 255.
-#define kSm8475CameraDefaultSaturation 2.17f
-#define kSm8475CameraDefaultExposureEV 0.00f
+#define kSm8475CameraDefaultSaturation 1.50f
+#define kSm8475CameraDefaultExposureEV -0.50f
 #define kSm8475CameraDefaultContrast 1.16f
 #define kSm8475CameraDefaultBlackLevel 0.0f
 #define kSm8475CameraDefaultWhiteLevel 255.0f

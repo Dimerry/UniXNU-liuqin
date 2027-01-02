@@ -35,9 +35,9 @@ static CGColorSpaceRef liuqinCameraSrgbSpace(void) {
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _exposureCompensation = 0.0f;
-        _contrast = 1.16f;
-        _saturation = 2.17f;
+        _exposureCompensation = kSm8475CameraDefaultExposureEV;
+        _contrast = kSm8475CameraDefaultContrast;
+        _saturation = kSm8475CameraDefaultSaturation;
         _blackLevel = 0.0f;
         _whiteLevel = 255.0f;
         _whiteBalanceAuto = YES;

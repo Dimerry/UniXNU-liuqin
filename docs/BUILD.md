@@ -105,6 +105,7 @@ aarch64-linux-gnu-strip --strip-debug linux-apfs-rw/apfs.ko
 | `scripts/check-cpu-levels.py`、`scripts/check-gpu-levels.py`、`scripts/check-heat-limit.py` | 处理器、三级缓存、显卡的升降频规则和过热限频。前两个在寄存器和负载的模型上跑真正的调频代码；电压是假设的，省多少电要在平板上量（`scripts/compare-sched.sh`） |
 | `scripts/check-video.py` | 硬件编解码：时钟和内存映射在寄存器模型上运行；QcomIris 自己的全部测试按这颗芯片的设置再跑一遍，包括 2880×1800 的编码。第一次会下载固定版本的源码 |
 | `scripts/check-copy-wait.py` | 内屏上由处理器复制的画面（分辨率和屏幕不同时）：显卡画完才复制，最多等 0.25 秒，不影响显卡自己的复制 |
+| `scripts/check-als.py` | 自动亮度控制器的光线曲线、平滑、提交与重试、阈值和重新启用时的贴合 |
 | `scripts/check-panel-rate.py` | 内屏的刷新率：在模型上量出 60、90、120、144 Hz（量的时候被打断也不会认错），显示没有供电时不碰寄存器；切到 144 Hz 和各种出错时退回 120 Hz（接口、链路和时钟的模型）；在系统设置里换刷新率时驱动做什么 |
 | `scripts/check-sheng-dp-host.py`、`scripts/check-sheng-dp-pipe-host.py` | 外接显示器：EDID、时序、链路参数和各处接线；显示控制器的寄存器模型拒绝 SM8475 没有的地址，并确认不碰内屏在用的部分 |
 | `scripts/check-installer-vm.py installer.img …` | 整个 `installer.img` 在一台虚拟平板里：别的内存和屏幕会被拒绝或标成社区适配（`--memory 8 --panel tm` 换一台虚拟平板走完全部步骤）；点触屏安装、中途断电、继续、从选择页进安装程序、联网更新、恢复安卓；`install-single look-single restore-single` 是 0 GB 的单系统。约 8 分钟 |

@@ -12,30 +12,30 @@
 
 </div>
 
-> **当前版本：`0.5.27`**，下载：[Release 0.5.27](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.5.27)（包含 **12 GB / 8 GB / 16 GB** 配置，兼容华星屏与天马屏）。
+> **当前版本：`0.5.28`**，下载：[Release 0.5.28](https://github.com/Dimerry/UniXNU-liuqin/releases/tag/0.5.28)（包含 **12 GB / 8 GB / 16 GB** 配置，兼容华星屏与天马屏）。
 
 ## 移植阶段
 
 1. **底层 bring-up（已完成）**：打通启动、显示、触控、存储、USB、电源、音频、Wi‑Fi、蓝牙和睡眠唤醒。
-2. **功能补全和测试（当前，`0.5.27`）**：合入上游 `0.5.26`，补齐相机调优、安装器双渠道更新等，并做真机验证和回归测试。
+2. **功能补全和测试（当前，`0.5.28`）**：合入上游 `0.5.26`，补齐相机调优、安装器双渠道更新等，并做真机验证和回归测试。
 3. **性能优化**：继续优化 GPU/合成器、CPU 调度温控、内存、I/O、外接显示器和续航。
 4. **稳定版发布**：完成长期稳定性、多配置兼容和安装更新流程验证后发布。
 
 ## 本 fork 与来源
 
 - **上游主线**：[fangjiejiee/xiaomi-pad-6pro-2-macos](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos)（当前 `0.5.26`）。
-- **本 fork**：[Dimerry/UniXNU-liuqin](https://github.com/Dimerry/UniXNU-liuqin)（当前 `0.5.27`）。
+- **本 fork**：[Dimerry/UniXNU-liuqin](https://github.com/Dimerry/UniXNU-liuqin)（当前 `0.5.28`）。
 - **0.4.4 社区功能基座**：本 fork 早期的 120 Hz/MiPadTools 开关、双摄 Virtual UVC、SLPI 四向自动旋转与连续自动亮度、小米灵感触控笔 2 代及磁吸充电 HUD、麦克风降噪、GPU/TurnipMetal 与 Core Image 调优，同步自 [paigugaijiao/xiaomi-pad-6pro-2-macos](https://github.com/paigugaijiao/xiaomi-pad-6pro-2-macos) 的 `custom-full-v1`（0.4.4 社区功能融合版）。感谢原作者的整理、移植与实机调优。
 
 本 fork 在上游 `0.5.26` 和上述社区基座之上保留或新增：
 
 - **系统与性能**：合入上游 USB 3.0、60/120/144 Hz 内屏速率、硬件视频编解码、外接显示器 GPU 复制、合成器优化、天气修复和 16 GB 支持。
-- **相机**：前置 IMX596 + 后置 S5KJN1，纯内核 Virtual UVC 1.1，后置默认正向无镜像；加入相机调优（CDAF 自动对焦、ISP AE/AWB/LSC）和 Liuqin Camera 调参 App。
+- **相机**：前置 IMX596 + 后置 S5KJN1，纯内核 Virtual UVC 1.1，后置默认正向无镜像；加入相机调优（CDAF 自动对焦、ISP AE/AWB/LSC）和 Liuqin Camera 调参 App；4:3 预览、竖屏上下布局、录像 16:9 居中裁切与计时器、无方向元数据的 PNG 照片；默认饱和度 1.50、曝光补偿 -0.50 EV。
 - **传感器与输入**：SLPI 自动旋转与连续自动亮度；小米灵感触控笔 2 代（悬停、压感、倾斜、按键）；磁吸充电检测和 `liuqin-pen-hud` 悬浮弹窗。
 - **触控 ID**：FPC1264 指纹录入与锁屏解锁（AKS BioUnlock）。
 - **8 GB 低位内存**：8 GB + 128 GB 天马屏已实机验证；安装包同时包含 12 GB / 8 GB / 16 GB 配置。
 - **音频与状态栏**：麦克风降噪；MiPadTools 菜单栏状态与 60/120 Hz、自动旋转/亮度开关。
-- **安装器与更新**：同时检查本 fork 与上游发布渠道；无更新渠道显示“暂无更新”占位；选择上游时提示上游不含本 fork 功能、切回需手动刷 `installer.img`；连上 Wi‑Fi 后提示填写 HTTP 代理（留空不启用）；更新大小以 MB 显示。
+- **安装器与更新**：保存已连接过的 Wi‑Fi 密码并预填密码页；同时检查本 fork 与上游发布渠道；无更新渠道显示“暂无更新”占位；选择上游时提示上游不含本 fork 功能、切回需手动刷 `installer.img`；连上 Wi‑Fi 后提示填写 HTTP 代理（留空不启用）；更新大小以 MB 显示。
 
 **注意**：上游 `fangjiejiee` 不带本 fork 的功能和修复。如果选择了上游版本，之后再更新回本 fork 需要用电脑下载本仓库的 `installer.img`，在 fastboot 下执行 `fastboot boot installer.img` 手动刷入。
 
@@ -45,7 +45,7 @@
 
 | 内存 | 存储 | 屏幕 | 状态 |
 | --- | --- | --- | --- |
-| 12 GB | 256 GB | 华星屏 | ✅ `0.5.27` 包含；沿用 0.4.11 / 0.4.12 验证基础 |
+| 12 GB | 256 GB | 华星屏 | ✅ `0.5.28` 包含；沿用 0.4.11 / 0.4.12 验证基础 |
 | 12 GB | 其他容量 | 华星屏 | 🟡 社区适配，安装包包含 |
 | 12 GB | 不限 | 天马屏 | 🟡 社区适配，安装包内置天马屏触控固件 |
 | 8 GB | 不限 | 天马屏 / 华星屏 | ✅ 安装包包含；8 GB + 128 GB 天马屏已实机验证，其他配置为社区适配 |

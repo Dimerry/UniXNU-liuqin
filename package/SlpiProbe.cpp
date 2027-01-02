@@ -67,6 +67,7 @@ extern volatile int32_t native_als_auto __attribute__((weak_import));
 volatile int32_t native_slpi_stats[16];
 volatile int32_t native_slpi_orient = -1;
 volatile uint32_t native_slpi_orient_seq = 0;
+static volatile uint32_t gAlsManualEpoch;
 char native_slpi_text[96];
 char native_slpi_miss[96];
 volatile int32_t liuqin_slpi_shm[12];
@@ -99,6 +100,7 @@ static uint32_t gLastAlsMlux = 0;
 static bool gHaveAlsSample = false;
 static uint64_t gLastAlsTickMs = 0;
 static int32_t gLastAlsAutoSeen = -1;
+static uint32_t gAlsManualSeen;
 static bool gSlpiFlat = false;
 static int32_t gOrientCandidate = -1;
 static uint64_t gOrientCandidateSince = 0;
@@ -109,15 +111,21 @@ static void alsControlStep(uint64_t now) {
         sheng_als_ctrl_init(&gAlsCtrl);
         gAlsCtrlInit = true;
     }
+    gLastAlsTickMs = now;
     const int32_t autoOn = &native_als_auto ? __atomic_load_n(&native_als_auto, __ATOMIC_ACQUIRE) : 1;
     if (gLastAlsAutoSeen == 0 && autoOn != 0) {
-        // User just re-enabled Auto-Brightness: clear manual override pause and immediately snap curve.
+        // User just re-enabled Auto-Brightness: snap to the current curve and clear the pause.
+        gAlsCtrl.initialized = 0;
         gAlsCtrl.last_target_mnits = 0u;
-        gAlsCtrl.bias_mnits = 0;
-        gAlsCtrl.override_until_ms = 0u;
+        gAlsManualSeen = __atomic_load_n(&gAlsManualEpoch, __ATOMIC_ACQUIRE);
         if (&sheng_backlight_als_reset_manual) sheng_backlight_als_reset_manual();
     }
     gLastAlsAutoSeen = autoOn;
+    const uint32_t epoch = __atomic_load_n(&gAlsManualEpoch, __ATOMIC_ACQUIRE);
+    if (epoch != gAlsManualSeen) {
+        gAlsManualSeen = epoch;
+        gAlsCtrl.last_target_mnits = 0u;
+    }
     if (!autoOn) return;
 
     int32_t nits16 = 0;
@@ -127,7 +135,6 @@ static void alsControlStep(uint64_t now) {
             sheng_als_ctrl_commit(&gAlsCtrl, targetMnits);
         }
     }
-    gLastAlsTickMs = now;
 }
 
 static int32_t classifyOrientationDeg(int32_t ax, int32_t ay, int32_t az) {
@@ -1291,6 +1298,10 @@ void slpiThread(void *, wait_result_t) {
 }
 
 }  // namespace
+
+extern "C" void sheng_als_target_reset(void) {
+    __atomic_fetch_add(&gAlsManualEpoch, 1u, __ATOMIC_RELEASE);
+}
 
 extern "C" void sheng_slpi_probe(void) {
     unsigned mode = 4;  // default on in fix/screen-rotation-slpi; slpi=0 disables

@@ -37,7 +37,6 @@ extern "C" {
 #define SHENG_ALS_MIN_MILLINITS         1355u       /* kMacMarketingTable[0] = 0x00015ae1 */
 #define SHENG_ALS_MAX_NITS              500u
 #define SHENG_ALS_MAX_MILLILUX          100000000u  /* 100,000 lux */
-#define SHENG_ALS_OVERRIDE_PAUSE_MS     300000u     /* 5 min pause after manual slider change */
 
 typedef struct {
     uint64_t low;
@@ -337,8 +336,6 @@ typedef struct {
     uint8_t display_active;
     uint32_t smoothed_mnits;
     uint32_t last_target_mnits;
-    int32_t bias_mnits;
-    uint64_t override_until_ms;
 } ShengAlsController;
 
 static inline void sheng_als_ctrl_init(ShengAlsController *c)
@@ -347,8 +344,6 @@ static inline void sheng_als_ctrl_init(ShengAlsController *c)
     c->display_active = 1;
     c->smoothed_mnits = 140000u;
     c->last_target_mnits = 0u;
-    c->bias_mnits = 0;
-    c->override_until_ms = 0u;
 }
 
 static inline uint32_t sheng_als_clamp_mnits(int64_t v)
@@ -384,15 +379,6 @@ static inline uint32_t sheng_als_curve_mnits(uint32_t mlux)
     return kAnchors[n - 1].mnits;
 }
 
-static inline void sheng_als_ctrl_manual(ShengAlsController *c, int32_t nits_16_16, uint64_t now_ms)
-{
-    if (!c || nits_16_16 <= 0) return;
-    const uint32_t req_mnits = sheng_als_clamp_mnits(((int64_t)nits_16_16 * 1000LL) >> 16);
-    c->bias_mnits = (int32_t)req_mnits - (int32_t)c->smoothed_mnits;
-    c->last_target_mnits = req_mnits;
-    c->override_until_ms = now_ms + SHENG_ALS_OVERRIDE_PAUSE_MS;
-}
-
 /* Feed one ambient light sample in millilux (designed for both event-driven and 4 Hz periodic ticks).
  * Returns 1 and writes *out_nits_16_16 / *out_target_mnits when backlight should update; caller should
  * invoke sheng_als_ctrl_commit() once the backlight accepts the update so paused/ignored updates retry cleanly. */
@@ -412,10 +398,10 @@ static inline int sheng_als_ctrl_step(ShengAlsController *c, uint32_t mlux, uint
         c->smoothed_mnits -= (c->smoothed_mnits - raw_mnits + 7u) / 8u;
     }
 
+    (void)now_ms;
     if (!c->display_active) return 0;
-    if (c->override_until_ms != 0u && now_ms < c->override_until_ms) return 0;
 
-    const uint32_t target = sheng_als_clamp_mnits((int64_t)c->smoothed_mnits + (int64_t)c->bias_mnits);
+    const uint32_t target = sheng_als_clamp_mnits((int64_t)c->smoothed_mnits);
     int emit = 0;
     if (c->last_target_mnits == 0u) {
         emit = 1;
