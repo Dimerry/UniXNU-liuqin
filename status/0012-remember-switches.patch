@@ -1,0 +1,170 @@
+diff --git a/src/Controls.m b/src/Controls.m
+index 2d824e5..6b13c79 100644
+--- a/src/Controls.m
++++ b/src/Controls.m
+@@ -186,19 +186,23 @@ static void serviceMessage(void *control, io_service_t service, natural_t type,
+ 
+ #pragma mark - Keep awake
+ 
++// The choice is a preference, so that it holds over a restart of the app or the system; the assertion itself ends with the app.
+ @interface ErhaiKeepAwakeControl : ErhaiControl
+ @end
+ 
+ @implementation ErhaiKeepAwakeControl {
++    ErhaiPrefStore *_store;
+     IOPMAssertionID _assertion;
+ }
+ 
+-- (instancetype)init {
++- (instancetype)initWithStore:(ErhaiPrefStore *)store {
+     self = [super init];
+     if (!self) return nil;
++    _store = store;
+     self.identifier = @"keep-awake";
+     self.label = L(@"control.keepAwake");
+     self.symbol = @"cup.and.saucer";
++    [self apply];
+     return self;
+ }
+ 
+@@ -210,14 +214,29 @@ static void serviceMessage(void *control, io_service_t service, natural_t type,
+     return _assertion ? ErhaiControlOn : ErhaiControlOff;
+ }
+ 
+-- (void)toggle {
+-    if (_assertion) {
++- (void)apply {
++    BOOL wanted = _store.prefs.flags[ErhaiFlagKeepAwake];
++    if (wanted == (_assertion != 0)) return;
++    if (!wanted) {
+         IOPMAssertionRelease(_assertion);
+         _assertion = 0;
+     } else if (IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep, kIOPMAssertionLevelOn,
+                                            (__bridge CFStringRef)NSProcessInfo.processInfo.processName, &_assertion) != kIOReturnSuccess) {
+         _assertion = 0;
+     }
++}
++
++- (void)toggle {
++    ErhaiPrefs prefs = _store.prefs;
++    prefs.flags[ErhaiFlagKeepAwake] = !_assertion;
++    [_store save:prefs];
++    [self apply];
++    [self changed];
++}
++
++// The store may have been reset, or the system refused before.
++- (void)refresh {
++    [self apply];
+     [self changed];
+ }
+ 
+@@ -267,7 +286,7 @@ NSArray<ErhaiControl *> *ErhaiMakeControls(ErhaiProfile *profile, ErhaiPrefStore
+         [controls addObject:spec.levels.count > 0 ? [[ErhaiLevelControl alloc] initWithSpec:spec store:store]
+                                                  : [[ErhaiPreferenceControl alloc] initWithSpec:spec]];
+     }
+-    [controls addObject:[[ErhaiKeepAwakeControl alloc] init]];
++    [controls addObject:[[ErhaiKeepAwakeControl alloc] initWithStore:store]];
+     [controls addObject:[[ErhaiKeepInBarControl alloc] initWithStore:store]];
+     return controls;
+ }
+diff --git a/src/Prefs.h b/src/Prefs.h
+index 4b25b9c..ff40154 100644
+--- a/src/Prefs.h
++++ b/src/Prefs.h
+@@ -14,6 +14,7 @@ typedef NS_ENUM(NSUInteger, ErhaiFlag) {
+     ErhaiFlagBarNetDualStacked,
+     ErhaiFlagBarKeep,
+     ErhaiFlagBarCompact,
++    ErhaiFlagKeepAwake,
+     ErhaiFlagPanelCompute,
+     ErhaiFlagPanelNetwork,
+     ErhaiFlagPanelPower,
+diff --git a/src/Prefs.m b/src/Prefs.m
+index 6daf61c..dfca60d 100644
+--- a/src/Prefs.m
++++ b/src/Prefs.m
+@@ -15,6 +15,7 @@ static const struct {
+     [ErhaiFlagBarNetDualStacked] = { @"BarNetDualStacked", NO },
+     [ErhaiFlagBarKeep] = { @"KeepInMenuBar", YES },
+     [ErhaiFlagBarCompact] = { @"BarCompact", YES },
++    [ErhaiFlagKeepAwake] = { @"KeepAwake", NO },
+     [ErhaiFlagPanelCompute] = { @"ShowPanelCompute", YES },
+     [ErhaiFlagPanelNetwork] = { @"ShowPanelNetwork", YES },
+     [ErhaiFlagPanelPower] = { @"ShowPanelPower", YES },
+@@ -82,6 +83,7 @@ static NSString *const kLevelPrefix = @"ControlLevel.";
+ - (void)setControl:(NSString *)identifier inBar:(BOOL)bar shown:(BOOL)shown {
+     [self write:@(shown) forKey:[(bar ? kInBarPrefix : kInPanelPrefix) stringByAppendingString:identifier]
+        fallback:@(!bar)];
++    CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
+ }
+ 
+ - (NSInteger)levelOfControl:(NSString *)identifier {
+@@ -90,6 +92,7 @@ static NSString *const kLevelPrefix = @"ControlLevel.";
+ 
+ - (void)setLevel:(NSInteger)level ofControl:(NSString *)identifier {
+     [_defaults setInteger:level forKey:[kLevelPrefix stringByAppendingString:identifier]];
++    CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
+ }
+ 
+ - (void)reset {
+@@ -100,6 +103,7 @@ static NSString *const kLevelPrefix = @"ControlLevel.";
+     }
+     for (NSUInteger i = 0; i < ErhaiFlagCount; ++i) [_defaults removeObjectForKey:kFlags[i].key];
+     [_defaults removeObjectForKey:kRefreshKey];
++    CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
+     [self load];
+ }
+ 
+diff --git a/tests/popover_test.m b/tests/popover_test.m
+index 09cbb02..8e310bf 100644
+--- a/tests/popover_test.m
++++ b/tests/popover_test.m
+@@ -4,8 +4,8 @@
+ #import "StatusFormat.h"
+ #include <assert.h>
+ 
+-// Preferences come from the registration domain only, so a run writes nothing to the user's defaults; testKeepInBar writes
+-// one of this program's own and removes it.
++// Preferences come from the registration domain only, so a run writes nothing to the user's defaults; testKeepInBar and
++// testKeepAwake write one of this program's own each and remove it.
+ static ErhaiPrefStore *store(BOOL expanded, BOOL compute) {
+     return [[ErhaiPrefStore alloc] initWithProfileDefaults:@{
+         @"ShowPanelCompute": @(compute),
+@@ -467,6 +467,28 @@ static void testKeepInBar(ErhaiProfile *profile) {
+     [defaults removeObjectForKey:key];
+ }
+ 
++// Keeping awake is off from the start; once on, the next start of the app has it on again, and a reset turns it off.
++static void testKeepAwake(ErhaiProfile *profile) {
++    NSString *key = @"KeepAwake";
++    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
++    [defaults removeObjectForKey:key];
++    ErhaiPrefStore *prefs = store(NO, YES);
++    NSArray<ErhaiControl *> *made = ErhaiMakeControls(profile, prefs);
++    ErhaiControl *awake = made[made.count - 2];
++    assert([awake.identifier isEqual:@"keep-awake"] && awake.state == ErhaiControlOff);
++    [awake toggle];
++    assert(awake.state == ErhaiControlOn && [defaults boolForKey:key]);
++    NSArray<ErhaiControl *> *next = ErhaiMakeControls(profile, store(NO, YES));
++    assert(next[next.count - 2].state == ErhaiControlOn);
++    [prefs reset];
++    [awake refresh];
++    assert(awake.state == ErhaiControlOff);
++    [awake toggle];
++    [awake toggle];
++    assert(awake.state == ErhaiControlOff && ![defaults boolForKey:key]);
++    [defaults removeObjectForKey:key];
++}
++
+ int main(void) {
+     @autoreleasepool {
+         [NSApplication sharedApplication];
+@@ -479,6 +501,7 @@ int main(void) {
+         NSArray<ErhaiControl *> *made = ErhaiMakeControls(profile, store(NO, YES));
+         assert(made.count == 4 && [made[2].identifier isEqual:@"keep-awake"]);
+         testKeepInBar(profile);
++        testKeepAwake(profile);
+ 
+         ErhaiPrefStore *prefs = store(NO, YES);
+         ErhaiStatusPopoverController *controller = [[ErhaiStatusPopoverController alloc]
