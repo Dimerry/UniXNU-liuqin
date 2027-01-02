@@ -48,12 +48,14 @@ constexpr PenKey penKey(PenClick click) {
 }
 
 constexpr uint32_t kPenHoldMs = 400;   // longer is a hold
+constexpr uint32_t kPenLateMs = 250;
 
 // The buttons while the pen is near, one call for each of its frames. Bit 0 is the lower button, bit 1 the upper one.
 // - A short press without the tip is a click, done when the button is let go.
 // - The tip coming down while a button is held is its hold, however short. So is waiting: then the eraser shows before it touches.
 // - A hold lasts until the tip lifts, whatever the button does meanwhile, so that letting go early does not draw.
-// - A button pressed while the tip writes does nothing until the tip lifts: fingers slip.
+// - A button pressed while the tip writes does nothing until the tip lifts: fingers slip. One pressed before the tip has moved, or within
+//   kPenLateMs of its coming down, is a hold as if it had been first: over Bluetooth a press arrives later than the tip's frames.
 // - Scrolling is a finger of the touch screen at the tip, once the tip has moved; macOS makes the scrolling of it. A tap is the click.
 class PenSide {
 public:
@@ -83,26 +85,38 @@ public:
         }
         if (tip && !down) {
             mode = HoldNone;
-            moving = false;
+            moving = late = false;
+            downMs = nowMs;
             for (unsigned b = 0; b < 2; ++b) if (buttons[b].held) {
                 buttons[b].spent = true;
                 if (mode == HoldNone && (mode = nearHold(choices, b)) != HoldNone) owner = b;
             }
             fromX = sample.x; fromY = sample.y;
-            over = false;
-        } else if (!tip && down && mode == HoldScroll && !moving && !over) click(owner);
+            over = travelled = false;
+        } else if (tip && mode == HoldNone) {
+            travelled |= wandered(sample);
+            for (unsigned b = 0; b < 2; ++b) {
+                if (!buttons[b].held || buttons[b].sinceMs != nowMs || (travelled && nowMs - downMs >= kPenLateMs)) continue;
+                if ((mode = nearHold(choices, b)) == HoldNone) continue;
+                owner = b;
+                late = true;
+                out.away = mode == HoldScroll;     // the tracker has the tip down: it lets go
+                fromX = sample.x; fromY = sample.y;
+                break;
+            }
+        } else if (!tip && down && mode == HoldScroll && !moving && !over && !late) click(owner);
         down = tip;
         finger = false;
         uint8_t flags = tip ? kTip : 0;
         if (tip) {
             if (mode == HoldScroll) {
                 out.feed = false;
-                const int32_t dx = sample.x - fromX, dy = sample.y - fromY;
-                const bool moved = dx > kTapSlop || dx < -kTapSlop || dy > kTapSlop || dy < -kTapSlop;
+                const bool moved = wandered(sample);
                 x = sample.x; y = sample.y;
                 if (!buttons[owner].held) over |= moving || moved;   // let go: the rest of the stroke is nothing
                 else if (!moving && !over && moved) {
-                    moving = out.away = true;
+                    moving = true;
+                    out.away = !late;          // it has left already
                     x = fromX; y = fromY;      // the finger comes down where the tip did, so that what was under it stays under it
                 }
                 finger = moving && !over;
@@ -130,7 +144,14 @@ private:
     PenHold mode = HoldNone;      // of the stroke
     unsigned owner = 0;           // whose hold it is
     int32_t fromX = 0, fromY = 0, x = 0, y = 0;
+    uint64_t downMs = 0;
     bool down = false, moving = false, over = false, finger = false;
+    bool travelled = false;       // the tip went further than a tap since it came down
+    bool late = false;            // the button came after the tip
+    bool wandered(const PenSample &s) const {
+        const int32_t dx = s.x - fromX, dy = s.y - fromY;
+        return dx > kTapSlop || dx < -kTapSlop || dy > kTapSlop || dy < -kTapSlop;
+    }
 };
 
 // The presses away from the glass, from the Bluetooth side, which is another thread than the frames'.

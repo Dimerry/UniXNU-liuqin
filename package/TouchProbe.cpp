@@ -1444,7 +1444,7 @@ static void touchThread(void *, wait_result_t) {
             int penX, penY;
             if (!n && penNear && liuqin_pen_finger(&penX, &penY)) {   // the pen scrolls: one finger at its tip (LiuqinPenActions.h)
                 out[0] = {};
-                out[0].slot = 9; out[0].tracking_id = 10;             // the last a finger has: it is never the first finger's
+                out[0].slot = 0; out[0].tracking_id = 1;              // as the panel numbers its first finger; the real ones are held back
                 out[0].x = penX; out[0].y = penY;
                 out[0].area = 10; out[0].peak = 100; out[0].weight = 100;
                 n = 1;

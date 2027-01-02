@@ -60,6 +60,15 @@ inline PenSample turn(PenSample s, bool turned) {
     s.tiltX = s.tiltY; s.tiltY = -tx;
     return s;
 }
+// The display turned in System Settings or by userland/rotate: SkyLight turns the place by itself, the tilt it takes as it comes
+// (Dimerry/UniXNU-liuqin, package/LiuqinPenService.cpp).
+inline PenSample turnTilt(PenSample s, uint32_t degrees) {
+    const int32_t x = s.tiltX, y = s.tiltY;
+    if (degrees == 90) {s.tiltX = -y; s.tiltY = x;}
+    else if (degrees == 180) {s.tiltX = -x; s.tiltY = -y;}
+    else if (degrees == 270) {s.tiltX = y; s.tiltY = -x;}
+    return s;
+}
 
 // How far a tap wanders, and the next of a double-click lands beside it: 1.27 mm (Android's TOUCH_SLOP of 8 dp) of 8.2 um each.
 constexpr int32_t kTapSlop = 155;

@@ -1,0 +1,182 @@
+The pen's side buttons beside auto-rotate
+
+Asked for by the owner: the window opens from a button of its own in the panel, among the switches, not only from the More menu. The window
+also says how scrolling works.
+
+diff --git a/resources/en.lproj/Localizable.strings b/resources/en.lproj/Localizable.strings
+index c8700ef..56d369e 100644
+--- a/resources/en.lproj/Localizable.strings
++++ b/resources/en.lproj/Localizable.strings
+@@ -114,6 +114,7 @@
+ 
+ "control.keepAwake" = "Keep Awake";
+ "control.keepInBar" = "Keep in Bar";
++"control.pen" = "Pen Buttons";
+ "panel.cpu.cluster" = "Cluster %u";
+ "panel.cpu.cores" = "%u cores";
+ "cluster.Super" = "Super";
+@@ -191,7 +192,7 @@
+ "pen.click.missionControl" = "Mission Control";
+ "pen.hold.none" = "Nothing";
+ "pen.hold.eraser" = "Eraser";
+-"pen.hold.scroll" = "Scroll by dragging";
++"pen.hold.scroll" = "Scroll the page";
+ "pen.hold.right" = "Right button held";
+-"pen.hint" = "The buttons reach the tablet over Bluetooth, so the pen has to be connected. The eraser works only in apps that read a tablet's eraser, such as Krita; Freeform does not.";
++"pen.hint" = "To scroll, hold the button and drag the tip across the page, as with a finger. The buttons reach the tablet over Bluetooth, so the pen has to be connected. The eraser works only in apps that read a tablet's eraser, such as Krita; Freeform does not.";
+ "pen.reset" = "Restore Defaults";
+diff --git a/resources/zh-Hans.lproj/Localizable.strings b/resources/zh-Hans.lproj/Localizable.strings
+index b78a57c..f3a6e16 100644
+--- a/resources/zh-Hans.lproj/Localizable.strings
++++ b/resources/zh-Hans.lproj/Localizable.strings
+@@ -114,6 +114,7 @@
+ 
+ "control.keepAwake" = "保持唤醒";
+ "control.keepInBar" = "菜单栏常驻";
++"control.pen" = "触控笔侧键";
+ "panel.cpu.cluster" = "簇 %u";
+ "panel.cpu.cores" = "%u 核";
+ "cluster.Super" = "超大核";
+@@ -191,7 +192,7 @@
+ "pen.click.missionControl" = "调度中心";
+ "pen.hold.none" = "无";
+ "pen.hold.eraser" = "橡皮";
+-"pen.hold.scroll" = "拖动来滚动";
++"pen.hold.scroll" = "滚动页面";
+ "pen.hold.right" = "按住右键拖动";
+-"pen.hint" = "侧键通过蓝牙传到平板，笔要先连接。橡皮只在能识别数位笔橡皮的软件里有用，例如 Krita；无边记不识别。";
++"pen.hint" = "滚动页面：按住侧键，笔尖贴着屏幕拖，页面就跟着走，和手指滑动一样。侧键通过蓝牙传到平板，笔要先连接。橡皮只在能识别数位笔橡皮的软件里有用，例如 Krita；无边记不识别。";
+ "pen.reset" = "恢复默认";
+diff --git a/resources/zh-Hant.lproj/Localizable.strings b/resources/zh-Hant.lproj/Localizable.strings
+index 7f52227..2789220 100644
+--- a/resources/zh-Hant.lproj/Localizable.strings
++++ b/resources/zh-Hant.lproj/Localizable.strings
+@@ -114,6 +114,7 @@
+ 
+ "control.keepAwake" = "保持喚醒";
+ "control.keepInBar" = "選單列常駐";
++"control.pen" = "觸控筆側鍵";
+ "panel.cpu.cluster" = "叢集 %u";
+ "panel.cpu.cores" = "%u 核";
+ "cluster.Super" = "超大核";
+@@ -191,7 +192,7 @@
+ "pen.click.missionControl" = "指揮中心";
+ "pen.hold.none" = "無";
+ "pen.hold.eraser" = "橡皮擦";
+-"pen.hold.scroll" = "拖曳來捲動";
++"pen.hold.scroll" = "捲動頁面";
+ "pen.hold.right" = "按住右鍵拖曳";
+-"pen.hint" = "側鍵透過藍牙傳到平板，筆要先連接。橡皮擦只在能辨識數位筆橡皮擦的軟體裡有用，例如 Krita；無邊記不辨識。";
++"pen.hint" = "捲動頁面：按住側鍵，筆尖貼著螢幕拖，頁面就跟著走，和手指滑動一樣。側鍵透過藍牙傳到平板，筆要先連接。橡皮擦只在能辨識數位筆橡皮擦的軟體裡有用，例如 Krita；無邊記不辨識。";
+ "pen.reset" = "恢復預設";
+diff --git a/src/Controls.h b/src/Controls.h
+index ff07f72..3067add 100644
+--- a/src/Controls.h
++++ b/src/Controls.h
+@@ -27,6 +27,9 @@ typedef NS_ENUM(NSInteger, ErhaiControlState) {
+ - (void)refresh;
+ @end
+ 
++// A button among them that does something once, such as opening a window: never on.
++ErhaiControl *ErhaiMakeActionControl(NSString *identifier, NSString *label, NSString *symbol, void (^action)(void));
++
+ // The controls of this Mac: the profile's, then keeping the display awake and the readings in a full menu bar.
+ NSArray<ErhaiControl *> *ErhaiMakeControls(ErhaiProfile *profile, ErhaiPrefStore *store);
+ 
+diff --git a/src/Controls.m b/src/Controls.m
+index 6b13c79..4fbf3c7 100644
+--- a/src/Controls.m
++++ b/src/Controls.m
+@@ -280,6 +280,29 @@ static void serviceMessage(void *control, io_service_t service, natural_t type,
+ 
+ @end
+ 
++#pragma mark - Action
++
++@interface ErhaiActionControl : ErhaiControl
++@property (nonatomic, copy) void (^action)(void);
++@end
++
++@implementation ErhaiActionControl
++
++- (void)toggle {
++    self.action();
++}
++
++@end
++
++ErhaiControl *ErhaiMakeActionControl(NSString *identifier, NSString *label, NSString *symbol, void (^action)(void)) {
++    ErhaiActionControl *control = [[ErhaiActionControl alloc] init];
++    control.identifier = identifier;
++    control.label = label;
++    control.symbol = symbol;
++    control.action = action;
++    return control;
++}
++
+ NSArray<ErhaiControl *> *ErhaiMakeControls(ErhaiProfile *profile, ErhaiPrefStore *store) {
+     NSMutableArray<ErhaiControl *> *controls = [NSMutableArray array];
+     for (ErhaiControlSpec *spec in profile.controls) {
+diff --git a/src/main.m b/src/main.m
+index b95bbda..d217d50 100644
+--- a/src/main.m
++++ b/src/main.m
+@@ -97,6 +97,16 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+     _profile = [ErhaiProfile load];
+     _store = [[ErhaiPrefStore alloc] initWithProfileDefaults:_profile.defaultPrefs];
+     _controls = ErhaiMakeControls(_profile, _store);
++    __weak typeof(self) weakSelf = self;
++    // The pen's side buttons, beside the profile's own switches, where the driver knows them.
++    _penButtons = [[ErhaiPenButtons alloc] init];
++    if (_penButtons.available) {
++        NSMutableArray<ErhaiControl *> *all = [_controls mutableCopy];
++        [all insertObject:ErhaiMakeActionControl(@"pen-buttons", L(@"control.pen"), @"applepencil", ^{
++            [weakSelf showPenButtons:nil];
++        }) atIndex:_profile.controls.count];
++        _controls = all;
++    }
+ 
+     NSDictionary *info = [NSBundle mainBundle].infoDictionary;
+     _toolVersion = info[@"CFBundleShortVersionString"];
+@@ -108,7 +118,6 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+     _popoverController = [[ErhaiStatusPopoverController alloc]
+         initWithModel:[ErhaiPanelModel modelWithProfile:_profile metrics:_metrics controls:_controls] store:_store];
+     _popoverController.delegate = self;
+-    __weak typeof(self) weakSelf = self;
+     for (ErhaiControl *control in _controls) {
+         control.onChange = ^{
+             [weakSelf controlChanged];
+@@ -153,7 +162,6 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+         }
+     }
+ 
+-    _penButtons = [[ErhaiPenButtons alloc] init];
+     if (_sessionActive) [_penButtons apply];
+     [self buildStatusBarAndPopover];
+     [self buildMoreMenu];
+diff --git a/tests/popover_test.m b/tests/popover_test.m
+index d322522..4a4e813 100644
+--- a/tests/popover_test.m
++++ b/tests/popover_test.m
+@@ -20,7 +20,8 @@ static ErhaiPrefStore *store(BOOL expanded, BOOL compute) {
+ static ErhaiPanelModel *model(ErhaiProfile *profile, ErhaiPrefStore *prefs) {
+     ErhaiMetricsCollector *metrics = [[ErhaiMetricsCollector alloc] initWithProfile:profile];
+     ErhaiPanelModel *m = [ErhaiPanelModel modelWithProfile:profile metrics:metrics
+-                                                  controls:ErhaiMakeControls(profile, prefs)];
++                                                  controls:[ErhaiMakeControls(profile, prefs)
++        arrayByAddingObject:ErhaiMakeActionControl(@"pen-buttons", NSLocalizedString(@"control.pen", nil), @"applepencil", ^{})]];
+     m.deviceName = @"Tablet Pro";
+     m.macOSLabel = @"macOS 27.2.1";
+     m.platformVersion = @"0.14.0";
+@@ -500,6 +501,11 @@ int main(void) {
+         // After the profile's own controls only the display's and the menu bar's: nothing changes the scroll direction.
+         NSArray<ErhaiControl *> *made = ErhaiMakeControls(profile, store(NO, YES));
+         assert(made.count == 4 && [made[2].identifier isEqual:@"keep-awake"]);
++        __block unsigned opened = 0;
++        ErhaiControl *action = ErhaiMakeActionControl(@"pen-buttons", @"Pen", @"applepencil", ^{ ++opened; });
++        [action toggle];
++        [action toggle];
++        assert(opened == 2 && action.state == ErhaiControlOff && [action.label isEqual:@"Pen"]);
+         testKeepInBar(profile);
+         testKeepAwake(profile);
+ 

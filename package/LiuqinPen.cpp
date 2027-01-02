@@ -24,6 +24,7 @@
 extern "C" {
 // 1 while the display driver shows a landscape picture on the portrait panel (GopFramebuffer NativeLegacyDisplay.cpp).
 extern volatile uint32_t native_legacy_turned __attribute__((weak_import));
+extern volatile uint32_t native_touch_rot __attribute__((weak_import));
 void native_hid_pen_activity(void);   // HidInputProbe.cpp
 bool sheng_battery_pen_docked(void) __attribute__((weak_import));   // ShengBattery.cpp
 void native_hid_key(uint8_t modifiers, uint8_t usage) __attribute__((weak_import));   // NativeHidInput.cpp
