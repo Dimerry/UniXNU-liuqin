@@ -84,6 +84,14 @@ static void checkDecode() {
     s = {}; s.x = 0; s.y = 0; s.tiltX = 10; s.tiltY = 20;
     PenSample t = turn(s, true);
     CHECK(t.x == 0 && t.y == kPanelW - 1 && t.tiltX == 20 && t.tiltY == -10);
+    {
+        PenSample q; q.x = 5; q.y = 7; q.tiltX = 10; q.tiltY = 20;
+        const int want[4][2] = {{10, 20}, {-20, 10}, {-10, -20}, {20, -10}};
+        for (uint32_t i = 0; i < 4; ++i) {
+            const PenSample r = turnTilt(q, i * 90);
+            CHECK(r.tiltX == want[i][0] && r.tiltY == want[i][1] && r.x == 5 && r.y == 7);
+        }
+    }
     s.x = kPanelW - 1; s.y = kPanelH - 1; t = turn(s, true);
     CHECK(t.x == kPanelH - 1 && t.y == 0);
     t = turn(s, false);
@@ -239,9 +247,9 @@ static void checkSide() {
     expect(r.take(), "mL(E)(d)(g)(g)(u)(L)Em", __LINE__);                                              // the eraser to the tip's lift, and no undo
     r.frame(900, 0); expect(r.take(), "m", __LINE__);
     r.take(); r.frame(100, 0, U); r.frame(100, 0, U, 0, kPenHoldMs); r.frame(100, 0); expect(r.take(), "mL(E)(m)(L)Em", __LINE__);   // it shows before it touches
-    r.frame(100, 9); r.frame(300, 9, U); r.frame(400, 9); r.frame(400, 0); expect(r.take(), "dggu", __LINE__);        // a finger slips while writing
-    r.frame(100, 9); r.frame(300, 9, U); r.frame(400, 0, U); r.frame(400, 9, U); r.frame(400, 0); r.frame(400, 0);
-    expect(r.take(), "dguL(E)(d)(u)(L)Emm", __LINE__);
+    r.frame(100, 9); r.frame(300, 9, 0, 0, kPenLateMs); r.frame(350, 9, U); r.frame(400, 9); r.frame(400, 0); expect(r.take(), "dgggu", __LINE__);        // a finger slips while writing
+    r.frame(100, 9); r.frame(300, 9, 0, 0, kPenLateMs); r.frame(300, 9, U); r.frame(400, 0, U); r.frame(400, 9, U); r.frame(400, 0); r.frame(400, 0);
+    expect(r.take(), "dgguL(E)(d)(u)(L)Emm", __LINE__);
     r = {}; r.frame(100, 0); r.frame(100, 0, L); r.frame(100, 9, L); r.frame(far, 9, L); r.frame(900, 9, L); r.frame(950, 9); r.frame(990, 9); r.frame(990, 0); r.frame(990, 0);
     expect(r.take(), "EmmL|ffEmm", __LINE__);                                                     // scrolls; let go early, nothing more until the lift
     r.frame(100, 0, L); r.frame(100, 9, L); r.frame(110, 9, L); r.frame(110, 0, L); r.frame(110, 0, L); r.frame(110, 0); r.frame(110, 0);
@@ -250,6 +258,11 @@ static void checkSide() {
     r.frame(100, 9, L); r.frame(far, 9, L); r.take(); r.side.gone(); r.tracker.leave([](const PenEvent &) {}); r.frame(100, 0, L); r.frame(100, 0);
     expect(r.take(), "Emm", __LINE__);                                                            // gone in a scroll: no click afterwards
     r = {}; r.frame(100, 0, U); r.frame(100, 0, U, U, kPenHoldMs); r.frame(100, 0); expect(r.take(), "Emmm1", __LINE__);   // pressed anew between two frames
+    // The button after the tip: within a moment of it, or before it moved.
+    r = {}; r.frame(100, 0); r.frame(100, 9); r.frame(300, 9); r.frame(350, 9, L); r.frame(360, 9, L); r.frame(900, 9, L); r.frame(950, 9, L); r.frame(950, 0, L); r.frame(950, 0);
+    expect(r.take(), "EmdguL|ffEmm", __LINE__);
+    r.frame(100, 9); r.frame(110, 9, 0, 0, 5000); r.frame(110, 9, L); r.frame(110, 9); r.frame(110, 0); r.frame(110, 0); expect(r.take(), "dguL|Emm", __LINE__);   // no click of it
+    r.frame(100, 9); r.frame(300, 9); r.frame(350, 9, U); r.frame(400, 9); r.frame(400, 0); r.frame(400, 0); expect(r.take(), "dguL(E)(d)(g)(u)(L)Emm", __LINE__);
     r = {}; r.choices = penChoices(ClickNone, HoldRight, ClickNone, ClickNone, HoldNone, ClickNone);
     r.frame(100, 0); r.frame(100, 9, L); r.frame(900, 9, L); r.frame(900, 9); r.frame(900, 0); expect(r.take(), "EmDGGU", __LINE__);
     r.frame(100, 0, U); r.frame(100, 9, U); r.frame(100, 0, U); r.frame(100, 0); expect(r.take(), "mdum", __LINE__);
