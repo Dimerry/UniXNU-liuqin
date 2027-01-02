@@ -1956,9 +1956,9 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
   }
   if (&native_gpu_llcc) {
     static const char f_llcc[] BL_DC_STR =
-      "[gpu llcc] en=%u gpu=%u htw=%u rep=%u ver=0x%x banks=%u r0=0x%x r1=0x%x st=%x>%x/%x>%x fail=%u:0x%x:0x%x\n";
+      "[gpu llcc] en=%u gpu=%u htw=%u cpuss=%u:%x>%x rep=%u ver=0x%x banks=%u r0=0x%x r1=0x%x st=%x>%x/%x>%x fail=%u:0x%x:0x%x\n";
     const volatile uint32_t *lc = native_gpu_llcc;
-    DD_PUT(f_llcc, lc[0], lc[1], lc[2], lc[3], lc[4], lc[5], lc[10], lc[11],
+    DD_PUT(f_llcc, lc[0], lc[1], lc[2], (lc[15] >> 8) & 0xfu, (lc[15] >> 4) & 0xfu, lc[15] & 0xfu, lc[3], lc[4], lc[5], lc[10], lc[11],
            lc[6], lc[7], lc[8], lc[9], lc[12], lc[13], lc[14]);
   }
   if (&native_gpu_ifpc) {

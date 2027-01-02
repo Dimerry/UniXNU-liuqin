@@ -103,6 +103,7 @@ aarch64-linux-gnu-strip --strip-debug linux-apfs-rw/apfs.ko
 | `scripts/check-installer.py --core UniXNU --seed pack/0.1.5/seed` | 各种内存、存储和屏幕的检测与拒绝，两种内存的版本放在一个安装包里；分区表（含损坏的和不认识的）、断线续传、文件损坏、每一种大小的数据卷；用内核自己的代码读结果 |
 | `scripts/check-start-stage.py`、`scripts/check-start-menu.py`、`scripts/check-start-touch.py` | 选择页在 QEMU 里用按键和触摸启动三种系统，按键和手指的各种顺序，触摸芯片的模型收到完整固件并报出手指的位置 |
 | `scripts/check-cpu-levels.py`、`scripts/check-gpu-levels.py`、`scripts/check-heat-limit.py` | 处理器、三级缓存、显卡的升降频规则和过热限频。前两个在寄存器和负载的模型上跑真正的调频代码；电压是假设的，省多少电要在平板上量（`scripts/compare-sched.sh`） |
+| `scripts/check-gpu-llcc.py` | 系统缓存给显卡和处理器各分一块的步骤，在寄存器模型上跑。默认不开：启动参数 `gpu-llcc=1` 只开显卡那块，`2` 只开处理器那块，`3` 两块都开；有没有生效看 `kern.unixnu_disp_diag` 里的 `[gpu llcc]` 一行 |
 | `scripts/check-video.py` | 硬件编解码：时钟和内存映射在寄存器模型上运行；QcomIris 自己的全部测试按这颗芯片的设置再跑一遍，包括 2880×1800 的编码。第一次会下载固定版本的源码 |
 | `scripts/check-copy-wait.py` | 内屏上由处理器复制的画面（分辨率和屏幕不同时）：显卡画完才复制，最多等 0.25 秒，不影响显卡自己的复制 |
 | `scripts/check-als.py` | 自动亮度控制器的光线曲线、平滑、提交与重试、阈值和重新启用时的贴合 |

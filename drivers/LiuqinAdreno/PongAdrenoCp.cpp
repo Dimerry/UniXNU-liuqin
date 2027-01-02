@@ -9,6 +9,7 @@
 #include "NativeAdrenoIrq.h"
 #include "NativeAdrenoPwrup.h"
 #include "AdrenoPM4.h"
+#include "../../package/GpuLlcc.h"
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOLocks.h>
@@ -26,6 +27,8 @@ extern "C" const size_t PongAdrenoSqeFirmwareBytes, PongAdrenoZapMdtBytes, PongA
 extern "C" volatile uint32_t native_adreno_wc_enabled;
 extern "C" volatile uint32_t native_adreno_io_coherent, native_adreno_owned_coherent;
 extern "C" volatile uint32_t native_adreno_cp_aperture[4];
+extern "C" volatile uint32_t native_gpu_llcc[SHENG_LLCC_TEL_COUNT];
+volatile uint32_t native_gpu_llcc[SHENG_LLCC_TEL_COUNT] = {};
 extern "C" uint64_t (*native_adreno_vm_now_us)(void);
 extern "C" void native_adreno_gpu_interrupt(uint32_t status);
 extern "C" IOReturn armcpu_spi_attach(uint32_t, bool, void (*)(void *), void *, uint32_t *, uint64_t *);
@@ -67,6 +70,10 @@ struct Device {
     unsigned slots[gpu_stream_count] = {};
     uint32_t stream_off = 0;
     bool prepared = false, started = false, poisoned = false, irq_attached = false;
+    bool llcc_enabled = false;
+    ShengGpuLlccSliceState llcc_gpu{};
+    ShengGpuLlccSliceState llcc_htw{};
+    uint32_t llcc_reprograms = 0;
 };
 
 Device *gpu = nullptr;
@@ -127,6 +134,98 @@ static uint32_t sr(size_t at)
 static bool sw(size_t at, uint32_t v)
 {
     return !gpu->ops.smmu.write32(gpu->ops.smmu.cookie, at, v);
+}
+
+struct LlccWindows {
+    OSSharedPtr<IOMemoryMap> maps[SHENG_LLCC_BANKS + 1];
+    uintptr_t va[SHENG_LLCC_BANKS + 1]{};
+    uint64_t pa[SHENG_LLCC_BANKS + 1]{};
+};
+
+static volatile uint32_t *llcc_resolve(const LlccWindows *w, uint64_t phys)
+{
+    if (!w) return nullptr;
+    for (unsigned i = 0; i < SHENG_LLCC_BANKS + 1; ++i) {
+        if (w->va[i] && phys >= w->pa[i] && phys + 4 <= w->pa[i] + SHENG_LLCC_WINDOW_SIZE)
+            return reinterpret_cast<volatile uint32_t *>(w->va[i] + size_t(phys - w->pa[i]));
+    }
+    return nullptr;
+}
+static int llcc_read32(void *cookie, uint64_t phys, uint32_t *out)
+{
+    volatile uint32_t *p = llcc_resolve(static_cast<const LlccWindows *>(cookie), phys);
+    if (!p) return 1;
+    *out = *p;
+    return 0;
+}
+static int llcc_write32(void *cookie, uint64_t phys, uint32_t value)
+{
+    volatile uint32_t *p = llcc_resolve(static_cast<const LlccWindows *>(cookie), phys);
+    if (!p) return 1;
+    __asm__ volatile("dsb sy" ::: "memory");
+    *p = value;
+    __asm__ volatile("dsb sy" ::: "memory");
+    return 0;
+}
+static int llcc_gpu_read32(void *, uint32_t reg_dword, uint32_t *out)
+{
+    return gpu->ops.registers.read32(gpu->ops.registers.cookie, reg_dword, out);
+}
+static int llcc_gpu_write32(void *, uint32_t reg_dword, uint32_t value)
+{
+    return gpu->ops.registers.write32(gpu->ops.registers.cookie, reg_dword, value);
+}
+static void llcc_barrier(void *)
+{
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+static void llcc_delay_us(void *, unsigned us)
+{
+    IODelay(us);
+}
+
+static void configure_llcc()
+{
+    // gpu-llcc: 1 the GPU's slice of the system cache, 2 the processor's, 3 both. Without it nothing is touched.
+    unsigned mode = 0;
+    PE_parse_boot_argn("gpu-llcc", &mode, sizeof(mode));
+    mode &= SHENG_LLCC_MODE_GPU | SHENG_LLCC_MODE_CPU;
+    gpu->llcc_enabled = mode != 0;
+    if (!gpu->llcc_enabled) {
+        sheng_gpu_llcc_configure(nullptr, 0, &gpu->llcc_gpu, &gpu->llcc_htw, &gpu->llcc_reprograms, native_gpu_llcc);
+        return;
+    }
+    LlccWindows win{};
+    bool mapped_ok = true;
+    for (unsigned i = 0; i < SHENG_LLCC_BANKS + 1; ++i) {
+        const uint64_t phys = (i < SHENG_LLCC_BANKS) ? sheng_llcc_bank_bases[i] : uint64_t(SHENG_LLCC_BROADCAST);
+        OSSharedPtr<IOMemoryDescriptor> md(
+            IOMemoryDescriptor::withPhysicalAddress(phys, SHENG_LLCC_WINDOW_SIZE, kIODirectionInOut), OSNoRetain);
+        if (md) win.maps[i] = OSSharedPtr<IOMemoryMap>(md->map(kIOMapAnywhere | kIOMapInhibitCache), OSNoRetain);
+        if (!win.maps[i] || !win.maps[i]->getVirtualAddress()) {
+            mapped_ok = false;
+            break;
+        }
+        win.pa[i] = phys;
+        win.va[i] = win.maps[i]->getVirtualAddress();
+    }
+    if (!mapped_ok) {
+        sheng_gpu_llcc_publish_telemetry(native_gpu_llcc, true, &gpu->llcc_gpu, &gpu->llcc_htw, gpu->llcc_reprograms);
+        note("GPU LLCC map fail", 1);
+        return;
+    }
+    const ShengGpuLlccIo io = {&win, llcc_read32, llcc_write32, llcc_gpu_read32, llcc_gpu_write32, llcc_barrier, llcc_delay_us};
+    sheng_gpu_llcc_configure(&io, mode, &gpu->llcc_gpu, &gpu->llcc_htw, &gpu->llcc_reprograms, native_gpu_llcc);
+    note("GPU LLCC", !(mode & SHENG_LLCC_MODE_GPU) || gpu->llcc_gpu.stage == 4u ? 0u : 1u,
+         (uint64_t(gpu->llcc_gpu.version) << 32) | (uint64_t(gpu->llcc_gpu.stage) << 8) | gpu->llcc_htw.stage,
+         (uint64_t(gpu->llcc_gpu.route[0]) << 32) | gpu->llcc_gpu.route[1]);
+}
+
+static void reprogram_llcc_on_restart()
+{
+    if (!gpu->llcc_enabled || gpu->llcc_gpu.stage != 4u) return;
+    const ShengGpuLlccIo io = {nullptr, nullptr, nullptr, llcc_gpu_read32, llcc_gpu_write32, llcc_barrier, llcc_delay_us};
+    (void)sheng_gpu_llcc_reprogram_on_restart(&io, true, &gpu->llcc_gpu, &gpu->llcc_htw, &gpu->llcc_reprograms, native_gpu_llcc);
 }
 
 static uint32_t classifyIrq(uint32_t status, uint32_t cp_status)
@@ -525,6 +624,7 @@ static IOReturn shared_start()
     NativeAdrenoCpInit init;
     unsigned step = 1;
     IOReturn status = hardware_init(false) ? kIOReturnSuccess : kIOReturnIOError;
+    if (!status) reprogram_llcc_on_restart();
     if (!status) step = 2, status = gpu->ring.restart(gpu->ring.lastSubmitted());
     if (!status) step = 3, status = cp_boot(&init);
     if (!status) step = 4, status = gpu->ring.idle(&clock, 1000000);
@@ -723,6 +823,7 @@ IOReturn PongAdrenoCpStart(PongGpuGmuDevice *gmu)
         note("CP hw_init failed", 1, rd(GEN7_RBBM_CLOCK_CNTL), gpu->poisoned);
         return kIOReturnIOError;
     }
+    configure_llcc();
     NativeAdrenoRingCache cache = {nullptr, publish_ring, acquire_fence};
     auto status = gpu->ring.attach(&gpu->ops.registers, &cache,
                                    const_cast<uint8_t *>(gpu->gpu_cpu[1]), gpu->gpu_buffers[1].bytes, gpu->gpu_buffers[1].iova,
