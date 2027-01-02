@@ -327,8 +327,64 @@ static bool isAutoBrightnessEnabled(void) {
     return !prefBool(CFSTR("AutoBrightnessOff"), false);
 }
 
-static bool isRefresh60Preferred(void) {
-    return prefBool(CFSTR("Refresh60Hz"), false);
+static int normalizeRefreshHz(int hz) {
+    if (hz == 60 || hz == 120 || hz == 144) return hz;
+    if (hz > 0 && hz < 90) return 60;
+    if (hz >= 132) return 144;
+    if (hz >= 90) return 120;
+    return 120;
+}
+
+static int prefInt(CFStringRef key, int fallback, bool *foundOut) {
+    if (foundOut) *foundOut = false;
+    CFPreferencesAppSynchronize(ROT_DOMAIN);
+    CFPropertyListRef value = CFPreferencesCopyAppValue(key, ROT_DOMAIN);
+    if (!value) {
+        CFPreferencesAppSynchronize(ROT_LEGACY_DOMAIN);
+        value = CFPreferencesCopyAppValue(key, ROT_LEGACY_DOMAIN);
+    }
+    if (!value) return fallback;
+    int result = fallback;
+    bool found = false;
+    if (CFGetTypeID(value) == CFNumberGetTypeID()) {
+        long long n = 0;
+        if (CFNumberGetValue((CFNumberRef)value, kCFNumberLongLongType, &n)) {
+            result = (int)n;
+            found = true;
+        }
+    } else if (CFGetTypeID(value) == CFStringGetTypeID()) {
+        result = [(__bridge NSString *)value intValue];
+        found = true;
+    }
+    CFRelease(value);
+    if (foundOut) *foundOut = found;
+    return found ? result : fallback;
+}
+
+static void prefSetInt(CFStringRef key, int value) {
+    CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &value);
+    if (!n) return;
+    CFPreferencesSetAppValue(key, n, ROT_DOMAIN);
+    CFRelease(n);
+    CFPreferencesAppSynchronize(ROT_DOMAIN);
+}
+
+static int preferredRefreshHz(void) {
+    bool found = false;
+    int hz = prefInt(CFSTR("RefreshHz"), 0, &found);
+    if (found && (hz == 60 || hz == 120 || hz == 144)) return hz;
+    // Legacy bool preference: on => 60 Hz, off => 120 Hz.
+    bool legacyFound = false;
+    bool legacy60 = readDomainBool(ROT_DOMAIN, CFSTR("Refresh60Hz"), &legacyFound);
+    if (!legacyFound) legacy60 = readDomainBool(ROT_LEGACY_DOMAIN, CFSTR("Refresh60Hz"), &legacyFound);
+    if (legacyFound) return legacy60 ? 60 : 120;
+    return 120;
+}
+
+static void setPreferredRefreshHz(int hz) {
+    hz = normalizeRefreshHz(hz);
+    prefSetInt(CFSTR("RefreshHz"), hz);
+    prefSetBool(CFSTR("Refresh60Hz"), hz == 60);
 }
 
 static bool hasBootArg(const char *wanted) {
@@ -385,25 +441,61 @@ static void syncAutoBrightness(int *lastApplied) {
     }
 }
 
-// Bidirectional sync between MiPadTools's `Refresh60Hz` toggle and System Settings -> Displays -> Refresh Rate.
-// - On MiPadTools notify / startup / wake: apply the preference (60 Hz or 120 Hz).
+static bool displaySupportsRefreshRate(CGDirectDisplayID d, int hz) {
+    if (!d || hz <= 0) return false;
+    CGDisplayModeRef now = CGDisplayCopyDisplayMode(d);
+    if (!now) return false;
+    const size_t w = CGDisplayModeGetWidth(now), h = CGDisplayModeGetHeight(now);
+    const size_t pw = CGDisplayModeGetPixelWidth(now), ph = CGDisplayModeGetPixelHeight(now);
+    CGDisplayModeRelease(now);
+
+    const void *key = kCGDisplayShowDuplicateLowResolutionModes;
+    const void *yes = kCFBooleanTrue;
+    CFDictionaryRef opts = CFDictionaryCreate(NULL, &key, &yes, 1,
+                                              &kCFTypeDictionaryKeyCallBacks,
+                                              &kCFTypeDictionaryValueCallBacks);
+    CFArrayRef modes = CGDisplayCopyAllDisplayModes(d, opts);
+    if (opts) CFRelease(opts);
+    if (!modes) return false;
+    bool ok = false;
+    const CFIndex count = CFArrayGetCount(modes);
+    for (CFIndex i = 0; i < count && !ok; ++i) {
+        CGDisplayModeRef m = (CGDisplayModeRef)CFArrayGetValueAtIndex(modes, i);
+        ok = CGDisplayModeGetWidth(m) == w && CGDisplayModeGetHeight(m) == h &&
+             CGDisplayModeGetPixelWidth(m) == pw && CGDisplayModeGetPixelHeight(m) == ph &&
+             isRefreshRate(m, (double)hz);
+    }
+    CFRelease(modes);
+    return ok;
+}
+
+// Bidirectional sync between MiPadTools's refresh-rate preference and System Settings -> Displays -> Refresh Rate.
+// Preference: RefreshHz = 60/120/144 (legacy Refresh60Hz bool still accepted).
+// - On MiPadTools notify / startup / wake: apply the preference.
 // - While awake with no pref change: if the user switched rates directly in System Settings,
-//   mirror that choice back into `Refresh60Hz` instead of fighting it.
+//   mirror that choice back into the preference instead of fighting it.
 static void syncRefreshRate(CGDirectDisplayID d, bool fromNotify, bool justWoke,
-                            int *lastPref60, int *lastObservedHz) {
+                            int *lastPrefHz, int *lastObservedHz) {
     if (!d || CGDisplayIsAsleep(d)) return;
-    const int pref60 = isRefresh60Preferred() ? 1 : 0;
+    int prefHz = normalizeRefreshHz(preferredRefreshHz());
+    if (prefHz == 144 && !displaySupportsRefreshRate(d, 144)) prefHz = 120;
     const int curHz = (int)(currentDisplayHz(d) + 0.5);
     if (curHz <= 0) return;
 
-    const int wantHz = pref60 ? 60 : 120;
-    if (*lastPref60 == -1 || fromNotify || pref60 != *lastPref60 || justWoke) {
-        *lastPref60 = pref60;
+    const int wantHz = prefHz;
+    if (*lastPrefHz == -1 || fromNotify || prefHz != *lastPrefHz || justWoke) {
+        *lastPrefHz = prefHz;
         if (abs(curHz - wantHz) >= 5) {
             if (setDisplayRefreshRate(d, (double)wantHz)) {
                 const int nowHz = (int)(currentDisplayHz(d) + 0.5);
                 *lastObservedHz = nowHz > 0 ? nowHz : wantHz;
-                note("refresh rate -> %d Hz (pref60=%d, actual=%d Hz)", wantHz, pref60, *lastObservedHz);
+                note("refresh rate -> %d Hz (pref=%d Hz, actual=%d Hz)", wantHz, prefHz, *lastObservedHz);
+            } else if (wantHz == 144 && displaySupportsRefreshRate(d, 120) && setDisplayRefreshRate(d, 120.0)) {
+                setPreferredRefreshHz(120);
+                *lastPrefHz = 120;
+                const int nowHz = (int)(currentDisplayHz(d) + 0.5);
+                *lastObservedHz = nowHz > 0 ? nowHz : 120;
+                note("refresh rate 144 Hz unavailable, fell back to 120 Hz");
             } else {
                 *lastObservedHz = curHz;
                 note("refresh rate switch to %d Hz failed (still %d Hz)", wantHz, curHz);
@@ -415,12 +507,12 @@ static void syncRefreshRate(CGDirectDisplayID d, bool fromNotify, bool justWoke,
     }
 
     if (*lastObservedHz > 0 && abs(curHz - *lastObservedHz) >= 5) {
-        const int newPref60 = (curHz < 90) ? 1 : 0;
+        const int newPrefHz = normalizeRefreshHz(curHz);
         *lastObservedHz = curHz;
-        if (newPref60 != pref60) {
-            prefSetBool(CFSTR("Refresh60Hz"), newPref60 != 0);
-            *lastPref60 = newPref60;
-            note("refresh rate changed externally to %d Hz (synced Refresh60Hz=%d)", curHz, newPref60);
+        if (newPrefHz != prefHz) {
+            setPreferredRefreshHz(newPrefHz);
+            *lastPrefHz = newPrefHz;
+            note("refresh rate changed externally to %d Hz (synced pref=%d Hz)", curHz, newPrefHz);
         }
     }
 }
@@ -446,21 +538,21 @@ int main(int argc, char **argv) {
                 double dispHz = currentDisplayHz(d);
                 char avail[64];
                 formatAvailableRates(d, avail, sizeof avail);
-                printf("display=%#x disp_deg=%d slpi_deg=%d slpi_seq=%d touch_rot=%d kbd=%d mp_ready=%d locked=%d als_auto=%d hz=%.0f kern_hz=%d pref60=%d avail=[%s]\n",
+                printf("display=%#x disp_deg=%d slpi_deg=%d slpi_seq=%d touch_rot=%d kbd=%d mp_ready=%d locked=%d als_auto=%d hz=%.0f kern_hz=%d pref_hz=%d avail=[%s]\n",
                        d, dispDeg, slpiDeg, slpiSeq, touchRot, kbd, gMp.ready ? 1 : 0,
-                       isLocked() ? 1 : 0, alsAuto, dispHz, kernHz, isRefresh60Preferred() ? 1 : 0, avail);
+                       isLocked() ? 1 : 0, alsAuto, dispHz, kernHz, preferredRefreshHz(), avail);
                 return 0;
             } else if (!strcmp(argv[i], "--hz") && i + 1 < argc) {
                 gStderr = true;
                 int hz = atoi(argv[++i]);
-                if (hz != 60 && hz != 120) {
-                    fprintf(stderr, "invalid hz: %d (expected 60 or 120)\n", hz);
+                if (hz != 60 && hz != 120 && hz != 144) {
+                    fprintf(stderr, "invalid hz: %d (expected 60, 120, or 144)\n", hz);
                     return 2;
                 }
                 CGDirectDisplayID d = builtinDisplay();
                 bool ok = setDisplayRefreshRate(d, (double)hz);
                 if (ok) {
-                    prefSetBool(CFSTR("Refresh60Hz"), hz == 60);
+                    setPreferredRefreshHz(hz);
                     notify_post("org.liuqin.rotated.changed");
                 }
                 printf("set hz=%d ok=%d now=%.0f kern_hz=%d\n",
@@ -491,7 +583,7 @@ int main(int argc, char **argv) {
         __block int lastShownDeg = -1;
         __block bool orientationResolved = false;
         __block int lastAlsAuto = -1;
-        __block int lastPref60 = -1;
+        __block int lastPrefHz = -1;
         __block int lastObservedHz = 0;
         __block bool wasAsleep = false;
 
@@ -499,7 +591,7 @@ int main(int argc, char **argv) {
         notify_register_dispatch("org.liuqin.rotated.changed", &notifyTok, dispatch_get_main_queue(), ^(int tok) {
             (void)tok;
             syncAutoBrightness(&lastAlsAuto);
-            syncRefreshRate(builtinDisplay(), true, false, &lastPref60, &lastObservedHz);
+            syncRefreshRate(builtinDisplay(), true, false, &lastPrefHz, &lastObservedHz);
         });
 
         dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
@@ -516,7 +608,7 @@ int main(int argc, char **argv) {
             }
             const bool justWoke = wasAsleep;
             wasAsleep = false;
-            syncRefreshRate(d, false, justWoke, &lastPref60, &lastObservedHz);
+            syncRefreshRate(d, false, justWoke, &lastPrefHz, &lastObservedHz);
 
             int shown = currentDisplayDeg(d);
             if (validDeg(shown) && shown != readSysctlInt("kern.liuqin_touch_rot", -1)) {

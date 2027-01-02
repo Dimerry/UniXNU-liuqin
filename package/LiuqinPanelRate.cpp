@@ -129,6 +129,9 @@ char gWhy[96] = "not looked at yet";
 
 uint64_t since(uint64_t ns) {return (nowNs() - ns) / 1000000;}
 
+// Where the links fetch the panel's setting from (tell below).
+bool pageIsFree() {return !pmap_valid_page(ppnum_t(kPage >> PAGE_SHIFT));}
+
 // Both timings from what the registers hold, or the reason why not. Reading only.
 bool plan(const Window &cc, const Panel &p) {
     for (unsigned k = 0; k < 2; ++k) {
@@ -153,6 +156,10 @@ bool plan(const Window &cc, const Panel &p) {
     gFastMdp = lq_panel_mdp_144(lq_panel_pll_khz(cc.at(0x10), cc.at(0x14)), gHomeMdp);
     if (!gFastMdp) {
         snprintf(gWhy, sizeof gWhy, "no: display clock %#x of PLL %#x %#x", gHomeMdp, cc.at(0x10), cc.at(0x14));
+        return false;
+    }
+    if (!pageIsFree()) {
+        snprintf(gWhy, sizeof gWhy, "no: the page for the panel's setting is the kernel's");
         return false;
     }
     snprintf(gWhy, sizeof gWhy, "ready");
@@ -203,19 +210,33 @@ bool divide(const Window &cc, uint32_t cfg) {
     return false;
 }
 
+const char *gTold = "";         // why the last setting was not sent
+
 uint32_t touchStops() {return &native_touch_wake_diag ? native_touch_wake_diag[2] : 0;}
 
 // The panel's setting for a rate, over both links at once, in low power below the picture, as the vendor's driver sends it. The controllers
-// fetch it from memory by themselves: from a page that board.toml keeps back from the kernel, where the display may read.
+// fetch it from memory by themselves: from a page below 4 GiB that is not the kernel's, where the display may read. board.toml keeps it back
+// on the tablets with 12 and 16 GB. With 8 GB the kernel has no memory down there at all; the page is ordinary memory of the "HLOS High"
+// range that the 8 GB table leaves out. It gets back what it held.
 bool tell(const Panel &p, bool fast) {
+    gTold = "the display's memory is translated";
     if (!&native_ufs_dpu_smmu || !sheng_dp_smmu_untranslated(native_ufs_dpu_smmu) || (&native_ufs_dpu_state && native_ufs_dpu_state >> 31)) return false;
-    if (pmap_valid_page(ppnum_t(kPage >> PAGE_SHIFT)) || !pmap_valid_page(ppnum_t((0xf4000000u - PAGE_SIZE) >> PAGE_SHIFT))) return false;
+    gTold = "the page for it is the kernel's";
+    if (!pageIsFree()) return false;
     const Window page(kPage);
+    gTold = "the links are busy or off";
     if (!page.map) return false;
     for (const auto &d : p.dsi) if ((d.at(kDsiControl) & 7u) != 7u || (d.at(kDsiStatus) & 2u)) return false;   // video and commands on, idle
     uint32_t words[LQ_PANEL_SETTING_WORDS];
     lq_panel_setting(fast, words);
-    for (unsigned i = 0; i < LQ_PANEL_SETTING_WORDS; ++i) page.at(4 * i) = words[i];
+    gTold = "the page for it keeps nothing";
+    uint32_t held[LQ_PANEL_SETTING_WORDS];
+    bool kept = true;
+    for (unsigned i = 0; i < LQ_PANEL_SETTING_WORDS; ++i) {held[i] = page.at(4 * i); page.at(4 * i) = words[i];}
+    __asm__ volatile("dsb sy" ::: "memory");
+    for (unsigned i = 0; i < LQ_PANEL_SETTING_WORDS; ++i) kept &= page.at(4 * i) == words[i];
+    if (!kept) return false;
+    gTold = "the links did not finish it";
     uint32_t dma[2], when[2], trigger[2];
     for (unsigned k = 0; k < 2; ++k) {
         const Window &d = p.dsi[k];
@@ -243,6 +264,7 @@ bool tell(const Panel &p, bool fast) {
     }
     IOLog("liuqin panel: setting for %u Hz %s, interrupts %#x %#x, status %#x %#x\n", fast ? 144u : 120u, done ? "sent" : "not sent",
           p.dsi[0].at(kDsiInt), p.dsi[1].at(kDsiInt), p.dsi[0].at(kDsiStatus), p.dsi[1].at(kDsiStatus));
+    if (done) for (unsigned i = 0; i < LQ_PANEL_SETTING_WORDS; ++i) page.at(4 * i) = held[i];
     if (done) for (unsigned k = 0; k < 2; ++k) {
         p.dsi[k].at(kDsiInt) = (p.dsi[k].at(kDsiInt) & 0x02020202u) | 1u;
         p.dsi[k].at(kDsiDma) = dma[k];
@@ -356,7 +378,7 @@ extern "C" unsigned liuqin_panel_set(unsigned hz) {
     if (!tell(p, true)) {
         divide(cc, gHomeMdp);
         gRefused = true;
-        snprintf(gWhy, sizeof gWhy, "no: the panel's setting was not sent");
+        snprintf(gWhy, sizeof gWhy, "no: the panel's setting was not sent, %s", gTold);
         return 120;
     }
     if (!write(p, gFast)) {

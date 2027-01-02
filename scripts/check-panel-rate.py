@@ -42,7 +42,7 @@ inline unsigned gNo144;
 typedef uint32_t ppnum_t; typedef int boolean_t;
 #define PAGE_SHIFT 14
 #define PAGE_SIZE 16384u
-inline uint32_t gPage[0x400]; inline bool gKernels;
+inline uint32_t gPage[0x400]; inline bool gKernels, gEight;   // the page is the kernel's; 8 GB, where nothing below 4 GiB is
 inline bool PE_parse_boot_argn(const char *name, void *to, unsigned) {if (strcmp(name, "panel-144") || !gNo144) return false; *(unsigned *)to = 0; return true;}
 enum {kIOMapAnywhere = 1, kIOMapInhibitCache = 2};
 inline uint32_t gCc[0x4000], gIntf[2][0x400], gDsi[2][0x400], gTop[0x400], gCtl[0x400], gRsc[0x4000], gDb[0x8000];
@@ -77,7 +77,7 @@ unsigned qcom_rpmh_active_request(const QcomRscLayout *, unsigned tcs, const uin
 	assert(tcs == 2 && n == 1 && *v == 7); gVotes |= *a; *w = {0, 0}; return 1;}
 unsigned qcom_rpmh_finish(const QcomRscLayout *, unsigned, QcomRpmhWrite *w, unsigned) {*w = {0, 0}; return 1;}
 volatile uint32_t native_legacy_panel_off, native_touch_wake_diag[6];
-boolean_t pmap_valid_page(ppnum_t page) {return gKernels || page != 0xf5fff000u >> 14;}
+boolean_t pmap_valid_page(ppnum_t page) {return gKernels || (!gEight && page != 0xf5fff000u >> 14);}
 volatile uint32_t native_ufs_dpu_smmu[24] = {1u << 31, 0, 0, 0, 0, 0, 1u << 16}, native_ufs_dpu_state;
 static unsigned gFollowed;
 void native_legacy_panel_follow(unsigned hz) {gFollowed = hz;}
@@ -220,8 +220,11 @@ int main() {
 	assert(liuqin_panel_set(144) == 144); native_touch_wake_diag[2] = native_touch_wake_diag[2] + 2; gThread(nullptr, 0);
 	assert(gFollowed == 120 && strstr(gWhy, "touch stopped") && gSetting == 120 && liuqin_panel_set(144) == 120); assert(slow());
 	const unsigned latches = gLatches; gSettingLost = true; assert(liuqin_panel_set(144) == 120 && gLatches == latches && strstr(gWhy, "not sent")); gSettingLost = false; vendor120();
-	gKernels = true; assert(liuqin_panel_set(144) == 120 && gLatches == latches); gKernels = false; assert(slow());
-	native_ufs_dpu_state = 1u << 31; assert(liuqin_panel_set(144) == 120 && gLatches == latches); native_ufs_dpu_state = 0; assert(slow());
+	gKernels = true; assert(liuqin_panel_set(144) == 120 && gLatches == latches && strstr(gWhy, "is the kernel's")); assert(slow());
+	assert((ask(120, 448, 448 * 3122) == V{60, 120})); gKernels = false; vendor120();
+	gEight = true; gPage[3] = 0x1234; assert((ask(120, 448, 448 * 3122) == V{60, 120, 144}) && liuqin_panel_set(144) == 144 && gSetting == 144 && gPage[3] == 0x1234);
+	assert(liuqin_panel_set(60) == 60); gThread(nullptr, 0); gEight = false; vendor120();
+	native_ufs_dpu_state = 1u << 31; assert(liuqin_panel_set(144) == 120 && gLatches == latches + 2 && strstr(gWhy, "translated")); native_ufs_dpu_state = 0; assert(slow());
 	// Few looks on a busy processor: it goes on until there is a measurement.
 	gBusy2 = true; gRan = gNow; assert(liuqin_panel_set(144) == 144 && gRuns); gBusy2 = false; assert(liuqin_panel_set(120) == 120 && strstr(gWhy, "back at 120")); gThread(nullptr, 0); assert(slow());
 	// Any register that is something else: 144 is not offered, and choosing it does nothing.
