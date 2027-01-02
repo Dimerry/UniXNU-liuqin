@@ -1,18 +1,17 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
-/* The SM8550 temperature sensors, as data and arithmetic a host test can run (tests/thermal_host.c); ThermalProbe.cpp does the register
- * access. Everything here is read only.
+/* The SM8475 temperature sensors, as data and arithmetic a host test can run (scripts/check-thermal-map.py); ThermalProbe.cpp does the
+ * register access. Everything here is read only.
  *
- * Three TSENS v2 controllers (sm8550.dtsi thermal-sensor@c271000, @c272000, @c273000, "qcom,tsens-v2", 16 sensors each). Each has a TM
+ * Two TSENS v2 controllers (sm8450.dtsi tsens0 thermal-sensor@c263000 and tsens1 @c265000, "qcom,tsens-v2", 16 sensors each). Each has a TM
  * block and an SROT block. tsens-v2.c: TM Sn_STATUS at 0xa0 + 4 * n holds the last temperature in bits 11:0 (signed, tenths of a degree
  * Celsius), the valid bit 21 and the threshold bits 16 to 20 (min, lower, upper, critical, max: 1 = violated); SROT 0x0 is the hardware
  * version (major in 31:28, minor in 27:16), SROT 0x4 the control word (bit 0 controller enabled, bits 18:3 one enable per sensor).
  * tsens.c reads a status word up to three times until the valid bit is set, and otherwise takes a value two consecutive reads agree on.
  *
- * What each sensor measures is the thermal-zones table of sm8550.dtsi. That table names sensors 4 to 7 of the third controller twice
- * (cdsp0..3 and gpuss-3..6) and gives no zone to sensors 4 to 7 of the second and 9 to 15 of the third; those are kept as unnamed. The
- * CPU numbers are the device tree's, which are XNU's: cpus 0 to 2 are frequency domain 0, cpus 3 to 6 domain 1, cpu 7 domain 2
- * (qcom,freq-domain in sm8550.dtsi). The zones' trip points there: CPU cores 90 and 95 degrees passive, 110 critical; GPU 85 passive,
- * 90 hot, 110 critical. */
+ * What each sensor measures is the thermal-zones table of sm8450.dtsi; its CPU numbers are XNU's: cpus 0 to 3 are frequency domain 0, cpus
+ * 4 to 6 domain 1, cpu 7 domain 2. Up to 0.6.0 this table was wrong: what it called the GPU were cores 0 to 3 and two of the compute
+ * DSP's sensors, the GPU's own two counted for core 7, and core 4's for nothing. Found by menglilongxia/xiaomi-pad-6pro-macos-turbo
+ * (db1b923). */
 #ifndef SHENG_THERMAL_PROBE_H
 #define SHENG_THERMAL_PROBE_H
 #include <stdint.h>
@@ -45,15 +44,17 @@ enum {
 };
 static const char *const thermal_group_name[THERMAL_GROUPS] = {"cpu0-3", "cpu4-6", "cpu7", "cpuss", "gpu", "modem", "other", "unnamed"};
 
-/* The group of each sensor, [controller][sensor] for SM8475 (tsens0: CPU clusters & CPUSS; tsens1: GPU & subsystems). */
+/* The group of each sensor, [controller][sensor] for SM8475 (verified against mainline Linux sm8450.dtsi thermal-zones):
+ *   tsens0 (0x0c263000): 0=aoss0, 1..4=cpuss0/1/3/4, 5..10=cpu4..6 (top/bottom, A710 d1),
+ *                        11..13=cpu7 (top/mid/bottom, X2 d2), 14..15=gpu (top/bottom).
+ *   tsens1 (0x0c265000): 0=aoss1, 1..4=cpu0..3 (A510 d0), 5..9=cdsp0..2/video/mem,
+ *                        10..13=modem0..3, 14..15=camera0..1. */
 #define TG(x) THERMAL_GROUP_##x
 static const uint8_t thermal_group_of[THERMAL_CONTROLLERS][THERMAL_SENSORS] = {
-    /* tsens0: aoss0, cpu0..3 (E), cpuss0..2, cpu4..6 (Gold), cpu7 (Prime) */
-    {TG(OTHER), TG(CPU_D0), TG(CPU_D0), TG(CPU_D0), TG(CPU_D0), TG(CPUSS), TG(CPUSS), TG(CPUSS), TG(CPU_D1), TG(CPU_D1), TG(CPU_D1),
-     TG(CPU_D1), TG(CPU_D1), TG(CPU_D2), TG(CPU_D2), TG(CPU_D2)},
-    /* tsens1: aoss1, gpuss-0..5, cdsp/video/camera/mem/ddr/other */
-    {TG(OTHER), TG(GPU), TG(GPU), TG(GPU), TG(GPU), TG(GPU), TG(GPU), TG(OTHER), TG(OTHER), TG(OTHER), TG(OTHER),
-     TG(OTHER), TG(OTHER), TG(OTHER), TG(OTHER), TG(OTHER)},
+    {TG(OTHER), TG(CPUSS), TG(CPUSS), TG(CPUSS), TG(CPUSS), TG(CPU_D1), TG(CPU_D1), TG(CPU_D1), TG(CPU_D1), TG(CPU_D1), TG(CPU_D1),
+     TG(CPU_D2), TG(CPU_D2), TG(CPU_D2), TG(GPU), TG(GPU)},
+    {TG(OTHER), TG(CPU_D0), TG(CPU_D0), TG(CPU_D0), TG(CPU_D0), TG(OTHER), TG(OTHER), TG(OTHER), TG(OTHER), TG(OTHER), TG(MODEM),
+     TG(MODEM), TG(MODEM), TG(MODEM), TG(OTHER), TG(OTHER)},
 };
 #undef TG
 
@@ -65,14 +66,18 @@ static inline int32_t thermal_status_mc(uint32_t status)
     return tenths * 100;
 }
 
-/* One sensor from up to three reads of its status word, in the order read: the first valid one, otherwise the value two consecutive
- * reads agree on (the later of the two), otherwise none. Returns 1 with *mc set, 0 for none. */
+/* Prefer the first valid reading. Otherwise require two consecutive nonzero words with matching temperatures:
+ * a silent bus can return repeated zeros. Returns 1 with *mc set, 0 for none. */
 static inline int thermal_pick(const uint32_t *status, unsigned reads, int32_t *mc)
 {
     for (unsigned i = 0; i < reads; ++i)
         if (status[i] & THERMAL_STATUS_VALID) {*mc = thermal_status_mc(status[i]); return 1;}
     for (unsigned i = 1; i < reads; ++i)
-        if ((status[i] & THERMAL_STATUS_TEMP_MASK) == (status[i - 1] & THERMAL_STATUS_TEMP_MASK)) {*mc = thermal_status_mc(status[i]); return 1;}
+        if (status[i] != 0 && status[i - 1] != 0 &&
+            (status[i] & THERMAL_STATUS_TEMP_MASK) == (status[i - 1] & THERMAL_STATUS_TEMP_MASK)) {
+            *mc = thermal_status_mc(status[i]);
+            return 1;
+        }
     return 0;
 }
 

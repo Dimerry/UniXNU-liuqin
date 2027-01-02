@@ -80,6 +80,7 @@ static inline uint32_t heat_limit_saver(unsigned part)
  * after the cores had less to do it was at 73 degrees and had all its clock again. So one more limit follows the GPU's sensor from 82
  * degrees on, and holds only the cores that do the background's work, down to where their voltage is low. The processor's own sensors do not
  * count: they jump past 90 at every burst.
+ * These numbers come from starts in which ThermalProbe.h took the sensors of cores 0 to 3 for the GPU's. They are to be measured again.
  * What that limit PM leaves to a part. Core 7 and the GPU draw the screen: they do not give way here. */
 static inline uint32_t heat_limit_yield(unsigned part, uint32_t pm)
 {
